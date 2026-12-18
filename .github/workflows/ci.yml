@@ -1,0 +1,53 @@
+name: CI
+
+# Automatic GitHub Actions triggers are disabled to conserve private-repo
+# minutes; invoke manually via Actions -> Run workflow (or migrate to Buildkite).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l .)"
+      - run: CGO_ENABLED=1 go test -short -race ./...
+      - run: CGO_ENABLED=0 go build -trimpath -o bin/swarm ./cmd/swarm
+
+  sandbox-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install bubblewrap and passt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap passt
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run real bwrap/pasta sandbox tests
+        run: |
+          bwrap --version
+          pasta --version
+          command -v aa-status >/dev/null && sudo aa-status --enabled 2>&1 || true
+          go test -v ./internal/runtime -run '^TestSandbox'
+      - name: Build and verify doctor JSON output
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o bin/swarm ./cmd/swarm
+          ./bin/swarm version
+          ./bin/swarm doctor --json > /tmp/doctor.json || true
+          python3 -c 'import json; d=json.load(open("/tmp/doctor.json")); assert "host" in d and "harnesses" in d, d.keys()'
