@@ -54,6 +54,7 @@ type Workspace struct {
 	Origin        *Origin  `json:"origin,omitempty"`         // for DepsBind
 	AllowBinaries []string `json:"allow_binaries,omitempty"` // host tools exposed in the sandbox, by name
 	GitBaseline   bool     `json:"git_baseline"`             // give the worker a local one-commit .git
+	IsolateCaches bool     `json:"isolate_caches,omitempty"` // disable host shared package/build caches for hermetic runs
 }
 
 // CheckSpec is a named command that gives evidence about a tree.

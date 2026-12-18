@@ -194,6 +194,9 @@ bind_dirs = ["node_modules", ".venv"]
 allow_binaries = ["uv"]
 # Give the worker a local one-commit .git so git status and diff work.
 git_baseline = true
+# Opt out of the node's shared host package/build caches (/opt/caches/*) for
+# hermetic runs (reproducible builds or benchmarks that must not read host caches).
+isolate_caches = false
 
 [workspace.setup]
 # Command run by /bin/sh -c in the workspace, inside the sandbox and under the

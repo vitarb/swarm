@@ -27,7 +27,11 @@ func (e *prepareError) Unwrap() error { return e.err }
 func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit, error) {
 	n, d, t := a.n, a.dir, a.asg.Task
 	cfg := n.o.Config
-	mounts := runtime.HostTools{Toolchains: cfg.Toolchains, Caches: cfg.Caches, AllowBinaries: a.asg.Workspace.AllowBinaries}.Mounts()
+	mounts := runtime.HostTools{
+		Toolchains:    cfg.Toolchains,
+		Caches:        cfg.Caches && !a.asg.Workspace.IsolateCaches,
+		AllowBinaries: a.asg.Workspace.AllowBinaries,
+	}.Mounts()
 	sb := runtime.Sandbox{
 		Workspace: d.Work(), Home: d.Home(), Inputs: d.Inputs(), Publish: d.Publish(), Inbox: d.Inbox(),
 		SwarmBinary: n.o.Self, CPUs: t.Resources.CPU, ReadOnlyWorkspace: t.ReadOnly, Env: map[string]string{},

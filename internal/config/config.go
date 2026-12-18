@@ -216,6 +216,7 @@ type Workspace struct {
 	BindDirs      []string       `toml:"bind_dirs"`
 	AllowBinaries []string       `toml:"allow_binaries"`
 	GitBaseline   bool           `toml:"git_baseline"`
+	IsolateCaches bool           `toml:"isolate_caches"`
 	Setup         Setup          `toml:"setup"`
 }
 

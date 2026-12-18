@@ -291,6 +291,7 @@ func TestOverrideValues(t *testing.T) {
 		{"defaults.cpu=2", "defaults.cpu", 2.0},
 		{"defaults.cpu=0.5", "defaults.cpu", 0.5},
 		{"workspace.git_baseline=false", "workspace.git_baseline", false},
+		{"workspace.isolate_caches=true", "workspace.isolate_caches", true},
 		{`workspace.bind_dirs=["x", "y"]`, "workspace.bind_dirs", []string{"x", "y"}},
 		{"workspace.bind_dirs=[]", "workspace.bind_dirs", []string{}},
 		{`placement.labels={gpu="a100"}`, "placement.labels", map[string]string{"gpu": "a100"}},
