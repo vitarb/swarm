@@ -59,7 +59,10 @@ summary_model = "auto"
 # Automatically update this remote node's binary when the server runs a newer
 # build for the same OS/arch, waiting until active attempts finish first.
 auto_update = true
-# Attempts this node runs at once.
+# Total sandboxes this node runs at once across all harnesses (local + cloud)
+# and checks. Set this for host CPU/RAM capacity, and use
+# [node.harness.<h>].max_concurrent or [node.model.<sel>].max_concurrent to cap
+# local GPU/DDR5 concurrency so cloud API tasks do not starve local model slots.
 max_tasks = 4
 # Scheduling preference weight (higher preferred within a residency tier;
 # 0 spreads evenly across equal nodes, e.g. 10 for primary GPU, -10 for cloud burst).
@@ -157,13 +160,13 @@ effort = ""
 # timeout_seconds = 600
 
 # Flow presets bind a built-in DAG flow (plan-review, implement-review,
-# scout-build, compare-judge) to reusable role and gate defaults.
+# implement-accept, scout-build, compare-judge) to reusable role and gate defaults.
 #
 # [flows.fast-impl]
-# flow = "implement-review"
-# description = "Fast local build + heavy review"
-# gate = true
-# roles = { impl = "worker", review = "reviewer", fix = "worker" }
+# flow = "implement-accept"
+# description = "Fast local build + writable frontier acceptance"
+# gate = false
+# roles = { impl = "worker", integrate = "worker", accept = "architect" }
 
 # Checks are named commands that give evidence about a tree. None by default.
 # Every check runs once after each successful agent task. cpu, memory_mib,

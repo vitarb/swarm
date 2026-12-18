@@ -38,7 +38,7 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 	if view == ViewHistory {
 		filter = s.visible
 	}
-	id, err := InspectTargetID(r.ID, r.Run)
+	id, err := TargetID(r.ID, r.Run)
 	if err != nil {
 		return nil, err
 	}
@@ -93,10 +93,10 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 	return s.filesView(ctx, f.task, a, r.Path, max)
 }
 
-// InspectTargetID qualifies a bare agent id with an explicit run, or reports
-// the conflict when the id already names a different run. It is the shared
-// rule behind --run for inspect and follow.
-func InspectTargetID(id, run string) (string, error) {
+// TargetID qualifies a bare agent id with an explicit run, or reports the
+// conflict when the id already names a different run. It is the shared rule
+// behind --run across CLI and MCP commands.
+func TargetID(id, run string) (string, error) {
 	if run == "" {
 		return id, nil
 	}

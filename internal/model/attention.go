@@ -57,7 +57,7 @@ func (r *Run) LeadAttention() []LeadItem {
 		}
 		// Unstarted held gate (e.g., implement-review's optional fix gate) has not
 		// committed to running yet, so its upstream patch and checks stay visible.
-		if t.Spec.Hold && len(t.Attempts) == 0 {
+		if t.Spec.Hold && !t.HasStartedAttempt() {
 			continue
 		}
 		// Unstarted live unheld successor: carries declared from inputs.

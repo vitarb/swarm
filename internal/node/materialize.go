@@ -96,7 +96,13 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	a.st.Start, a.st.StartTree, a.st.Demoted, a.st.Excludes = start, startTree, demotedIDs, deps.excludes
 	a.save()
 	a.mu.Unlock()
-	opts := repo.CheckoutOptions{LocalGit: as.Workspace.GitBaseline, Excludes: deps.excludes}
+	opts := repo.CheckoutOptions{
+		LocalGit:  as.Workspace.GitBaseline,
+		Excludes:  deps.excludes,
+		BaseHead:  as.Base.Head,
+		BaseDirty: as.Base.Dirty,
+		HasFrom:   len(as.From) > len(demoted),
+	}
 	if err := store.Checkout(ctx, start, d.Work(), opts); err != nil {
 		return runtime.Unit{}, fmt.Errorf("checking out the start tree: %w", err)
 	}

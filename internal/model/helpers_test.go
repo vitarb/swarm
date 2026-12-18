@@ -323,7 +323,7 @@ func checkTask(tb testing.TB, r *Run, t *Task) {
 	if (t.State == StateDone) != (t.Winner != "") {
 		tb.Fatalf("task %s is %s with winner %q", id, t.State, t.Winner)
 	}
-	heldUnstarted := len(t.Attempts) == 0 && t.Spec.Hold && t.Cancelled == nil
+	heldUnstarted := t.GoverningAttempt() == nil && !t.HasStartedAttempt() && t.Spec.Hold && t.Cancelled == nil
 	if (t.State == StateBlocked) != (len(t.BlockedOn) > 0 || heldUnstarted) {
 		tb.Fatalf("task %s is %s, blocked on %v, hold=%v", id, t.State, t.BlockedOn, t.Spec.Hold)
 	}

@@ -63,8 +63,16 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 			if t.Accepted != nil {
 				resp.Summary.AcceptedPartial++
 			}
+			execN := 0
 			for _, a := range t.Attempts {
-				if a.N > 1 {
+				// Skip unplaced attempts retired before ever executing on a node
+				// (e.g. retargeted via update/retry while pending): they neither
+				// consumed a run slot nor represent a model retry/failure.
+				if a.Node == "" && a.Phase == model.PhaseFinished && a.Result != nil && a.Result.Outcome == model.OutcomeStopped {
+					continue
+				}
+				execN++
+				if execN > 1 {
 					resp.Summary.Retries++
 					if a.ID == t.Winner {
 						resp.Summary.RetryWins++
@@ -76,14 +84,20 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 				}
 				resp.Summary.Attempts++
 				spec := t.SpecAt(a.SpecRev)
+				modelName := a.ResolvedModel(spec)
+				// Do not attribute an unplaced unschedulable failure to an
+				// arbitrary first preference when multiple candidate models exist.
+				if a.Node == "" && a.Model == "" && len(spec.Models) > 1 {
+					modelName = strings.Join(spec.Models, ",")
+				}
 				b := bucketFor(statsKey{
 					repo:    r.Spec.Repo,
 					role:    spec.Role,
 					harness: spec.Harness,
-					model:   a.ResolvedModel(spec),
+					model:   modelName,
 				})
 				b.row.Attempts++
-				if a.N == 1 {
+				if execN == 1 {
 					b.row.FirstAttempts++
 					if a.Result.Outcome == model.OutcomeDone {
 						b.row.FirstDone++

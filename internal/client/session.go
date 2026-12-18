@@ -19,19 +19,22 @@ import (
 // Options say where a session finds its repository, server and state. Every
 // field may be left zero.
 type Options struct {
-	Dir      string         // the Lead's working directory; empty = the current one
-	Session  string         // empty = detected from the environment or the repository
-	Instance string         // empty = detected from harness env vars (plain terminal when "")
-	Config   *config.Config // nil = config.Load for Dir
-	API      *api.Client    // nil = from the config, starting the local server when needed
-	Cache    string         // snapshot stores; empty = $XDG_CACHE_HOME/<AppName>/snapshots
-	State    string         // session cursors; empty = <state dir>/sessions
-	Self     string         // the swarm binary, for starting the server; empty = os.Executable()
-	Version  string         // this build of swarm; a local server of another release is restarted
-	Stderr   io.Writer      // for the one line a restart prints; nil = os.Stderr
-	Hints    Hints          // the surface next-step hints are written for; zero = the CLI
-	Getenv   func(string) string
-	Now      func() time.Time
+	Dir           string         // the Lead's working directory; empty = the current one
+	Session       string         // empty = detected from the environment or the repository
+	Instance      string         // empty = detected from harness env vars (plain terminal when "")
+	Config        *config.Config // nil = config.Load for Dir
+	API           *api.Client    // nil = from the config, starting the local server when needed
+	Cache         string         // snapshot stores; empty = $XDG_CACHE_HOME/<AppName>/snapshots
+	State         string         // session cursors; empty = <state dir>/sessions
+	Self          string         // the swarm binary, for starting the server; empty = os.Executable()
+	SelfSHA       string         // optional hex SHA-256 of this process's binary (used by long-lived MCP processes)
+	NoAutoRestart bool           // do not restart a running local server even if version/protocol differs
+	CheckStale    func() string  // optional fast local check reporting if this process's binary was replaced on disk
+	Version       string         // this build of swarm; a local server of another release is restarted
+	Stderr        io.Writer      // for the one line a restart prints; nil = os.Stderr
+	Hints         Hints          // the surface next-step hints are written for; zero = the CLI
+	Getenv        func(string) string
+	Now           func() time.Time
 }
 
 // Session is the Lead's side of swarm. It implements Lead.
@@ -40,24 +43,28 @@ type Options struct {
 // calling attempt: its run is fixed, spawned agents are its children, and it
 // sees only its own descendants.
 type Session struct {
-	id         string
-	instance   string       // the Lead instance whose cursors this is; "" for a plain terminal
-	dir        string       // the working directory
-	root       string       // repository root; empty when Dir is not in a repository
-	repoKey    string       // canonical cross-worktree/cross-host repo identifier
-	checkoutID string       // canonical <node>:<realpath(root)> for patch receipts
-	gitDir     string       // canonical per-worktree git dir for swarm-checkout.lock
-	node       model.NodeID // origin of the Lead's checkout
-	cfg        *config.Config
-	cfgFixed   bool // true when Options.Config was handed in (do not reload from disk)
-	getenv     func(string) string
-	api        *api.Client
-	cache      string
-	state      string
-	now        func() time.Time
-	attempt    *attemptID // non-nil in attempt mode
-	me         string     // model.AddrLead, or the calling attempt's task
-	hints      Hints
+	id           string
+	instance     string       // the Lead instance whose cursors this is; "" for a plain terminal
+	dir          string       // the working directory
+	root         string       // repository root; empty when Dir is not in a repository
+	repoKey      string       // canonical cross-worktree/cross-host repo identifier
+	checkoutID   string       // canonical <node>:<realpath(root)> for patch receipts
+	gitDir       string       // canonical per-worktree git dir for swarm-checkout.lock
+	node         model.NodeID // origin of the Lead's checkout
+	cfg          *config.Config
+	cfgFixed     bool // true when Options.Config was handed in (do not reload from disk)
+	getenv       func(string) string
+	api          *api.Client
+	cache        string
+	state        string
+	now          func() time.Time
+	attempt      *attemptID // non-nil in attempt mode
+	me           string     // model.AddrLead, or the calling attempt's task
+	hints        Hints
+	version      string
+	selfSHA      string
+	checkStale   func() string
+	serverHealth *api.Health
 	// byDir: the session is the checkout's (not named), so without a
 	// checkout there is nothing to show unless scratch runs exist.
 	byDir bool
@@ -115,6 +122,7 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	}
 	s := &Session{
 		dir: dir, now: o.Now, getenv: o.Getenv, me: model.AddrLead, hints: o.Hints,
+		version: o.Version, selfSHA: o.SelfSHA, checkStale: o.CheckStale,
 		views: map[model.RunID]*api.RunView{}, answers: map[model.Digest]answerSummary{},
 	}
 	if a, sock, ok, err := detectAttempt(o.Getenv, o.API != nil); err != nil {
@@ -164,10 +172,10 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	}
 	pruneCursors(s.state, s.cursorFile(), time.Now())
 	if s.api = o.API; s.api == nil {
-		if s.api, s.server, err = connect(ctx, s.cfg, o); err != nil {
+		if s.api, s.server, s.serverHealth, err = connect(ctx, s.cfg, o); err != nil {
 			return nil, err
 		}
-		if addr := s.cfg.Client.Server; loopback(addr) && o.Getenv("SWARM_NO_AUTOSTART") != "1" {
+		if addr := s.cfg.Client.Server; loopback(addr) && !o.NoAutoRestart && o.Getenv("SWARM_NO_AUTOSTART") != "1" {
 			s.restart = func(ctx context.Context) error {
 				probe, err := api.New(addr, "", api.WithTimeout(5*time.Second))
 				if err != nil {

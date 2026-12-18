@@ -28,7 +28,7 @@ func (r *Run) effectiveBaseSpec(s *TaskSpec) Base {
 }
 
 // Deciding is the attempt whose result stands for the task: the winner once
-// there is one, else the accepted attempt, else the newest.
+// there is one, else the accepted attempt, else the governing attempt.
 func (r *Run) Deciding(t *Task) *Attempt {
 	if t.Winner != "" {
 		if a := r.Attempt(t.Winner); a != nil {
@@ -40,7 +40,7 @@ func (r *Run) Deciding(t *Task) *Attempt {
 			return a
 		}
 	}
-	return t.Current()
+	return t.GoverningAttempt()
 }
 
 // UsableOutput reports whether a finished attempt produced something usable
@@ -80,7 +80,7 @@ func (r *Run) CheckAcceptance(t *Task) error {
 	if !a.HasCommit() {
 		for _, id := range r.Order {
 			d := r.Tasks[id]
-			if d.Cancelled == nil && len(d.Attempts) == 0 && slices.Contains(d.Spec.From, t.Spec.ID) {
+			if d.Cancelled == nil && !d.HasStartedAttempt() && slices.Contains(d.Spec.From, t.Spec.ID) {
 				return errf(ErrIllegal, "cannot accept %s without a commit because %s needs it via from. Rewire %s first", t.Spec.ID, id, id)
 			}
 		}
@@ -154,7 +154,7 @@ func (r *Run) CheckNewInput(consumer, src *Task, from bool) error {
 // dependencies are all satisfied and is waiting solely for release.
 func (r *Run) ReadyGate(t *Task) bool {
 	return t != nil && t.Spec.Kind == KindAgent && t.Spec.Hold &&
-		len(t.Attempts) == 0 && t.Cancelled == nil && len(t.BlockedOn) == 0
+		t.GoverningAttempt() == nil && !t.HasStartedAttempt() && t.Cancelled == nil && len(t.BlockedOn) == 0
 }
 
 // CheckTask finds the run-owned task that runs a required check on agent: a
@@ -388,14 +388,22 @@ func (a *Attempt) HasPatch() bool {
 	return p != nil && (p.Bytes > 0 || p.Files > 0)
 }
 
+// WithinAutoRetryBudget reports whether the reconciler still has automatic
+// replacement/retry budget remaining under policy.max_attempts. Only placed
+// attempts consume execution budget; unplaced attempts retired before placement
+// do not.
+func (r *Run) WithinAutoRetryBudget(t *Task) bool {
+	return t != nil && t.PlacedAttempts() < r.Spec.Policy.MaxAttempts
+}
+
 // AutoRetryable reports whether the reconciler will automatically retry t
 // (an infra failure or lost attempt within policy.max_attempts).
 func (r *Run) AutoRetryable(t *Task) bool {
 	if r.Status != StatusOpen || t == nil || t.Cancelled != nil || t.Winner != "" || t.Accepted != nil || t.Applied {
 		return false
 	}
-	a := t.Current()
-	if a == nil || len(t.Attempts) >= r.Spec.Policy.MaxAttempts {
+	a := t.GoverningAttempt()
+	if a == nil || !r.WithinAutoRetryBudget(t) {
 		return false
 	}
 	if a.Active() {

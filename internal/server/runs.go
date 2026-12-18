@@ -245,6 +245,9 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 			} else {
 				batchBases[prev.ID] = rs.run.Base
 			}
+			if w := e.offlineWarning(rs.run, &prev); w != "" {
+				resp.Warnings = append(resp.Warnings, w)
+			}
 			continue
 		}
 		if err := e.validateTaskBase(tr); err != nil {
@@ -274,6 +277,9 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 		})
 		if why := e.unrunnable(rs.run, &spec); why != "" {
 			return api.DeclareResponse{}, invalidf("%s", why)
+		}
+		if w := e.offlineWarning(rs.run, &spec); w != "" {
+			resp.Warnings = append(resp.Warnings, w)
 		}
 		if spec.Base != nil {
 			batchBases[spec.ID] = *spec.Base
@@ -380,11 +386,19 @@ func (e *Engine) UpdateTask(run model.RunID, c Caller, task model.TaskID, req ap
 	if t.Spec.Kind != model.KindAgent {
 		return 0, conflict("task %s is not an agent task", task)
 	}
-	if len(t.Attempts) > 0 {
-		return 0, conflict("task %s already has attempts; use retry to override and re-run", task)
-	}
 	if t.State.Terminal() || t.Accepted != nil {
 		return 0, conflict("task %s is %s", task, t.State)
+	}
+	var retirePending model.AttemptID
+	if t.HasStartedAttempt() {
+		return 0, conflict("task %s already has attempts; use retry to override and re-run", task)
+	}
+	if cur := t.GoverningAttempt(); cur != nil {
+		if t.State == model.StatePending && cur.Phase == model.PhaseCreated && cur.Node == "" {
+			retirePending = cur.ID
+		} else {
+			return 0, conflict("task %s already has attempts; use retry to override and re-run", task)
+		}
 	}
 	for p := t.Spec.Parent; p != ""; {
 		pt := rs.run.Tasks[p]
@@ -408,6 +422,18 @@ func (e *Engine) UpdateTask(run model.RunID, c Caller, task model.TaskID, req ap
 	}
 	if why := e.unrunnable(rs.run, &spec); why != "" {
 		return 0, invalidf("%s", why)
+	}
+	if retirePending != "" {
+		evs := []model.Event{
+			{Actor: rc.actor(), Body: &model.AttemptFinished{Attempt: retirePending, Outcome: model.OutcomeStopped}},
+			{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}},
+		}
+		seq, err := e.appendBatch(rs, evs)
+		if err != nil {
+			return 0, apiError(err)
+		}
+		e.commit()
+		return seq, nil
 	}
 	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}})
 }
@@ -629,10 +655,37 @@ func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverri
 // ever take, so that it does not wait out the pending timeout for nothing.
 // What changes later (a node leaving, a login expiring) is left to the
 // unschedulable rule. Tasks the reconciler declares do not come this way.
+func (e *Engine) wantForSpec(run *model.Run, spec *model.TaskSpec) Want {
+	return Want{
+		Harness:   harnessOf(spec),
+		Model:     spec.Model,
+		Models:    spec.Models,
+		Res:       spec.Resources,
+		Placement: spec.Placement,
+		Pin:       originPin(run),
+	}
+}
+
 func (e *Engine) unrunnable(run *model.Run, spec *model.TaskSpec) string {
-	w := Want{Harness: harnessOf(spec), Model: spec.Model, Res: spec.Resources, Placement: spec.Placement, Pin: originPin(run)}
+	w := e.wantForSpec(run, spec)
 	now, lease := e.now(), e.cfg.timing().Lease
 	return unrunnable(w, e.nodes, func(n *NodeState) bool { return n.Live(now, lease) })
+}
+
+func (e *Engine) offlineWarning(run *model.Run, spec *model.TaskSpec) string {
+	if spec.Kind != model.KindAgent {
+		return ""
+	}
+	w := e.wantForSpec(run, spec)
+	now, lease := e.now(), e.cfg.timing().Lease
+	why := offlineDeclarationWarning(w, e.nodes, now, func(n *NodeState) bool { return n.Live(now, lease) })
+	if why == "" {
+		return ""
+	}
+	if spec.Hold || len(spec.From) > 0 || len(spec.Ref) > 0 {
+		return fmt.Sprintf("task %s: %s (currently held/blocked; ensure it is online before running or retarget with update)", spec.ID, why)
+	}
+	return fmt.Sprintf("task %s: %s; it will stay pending until online or retargeted with update", spec.ID, why)
 }
 
 func (e *Engine) validateTaskBase(tr api.TaskRequest) error {

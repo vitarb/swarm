@@ -47,6 +47,27 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 	default:
 		line(`You are agent %q on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/tests in /tmp (no need to commit).`, as.Task.ID)
 	}
+	if !as.Workspace.Scratch && as.Workspace.GitBaseline {
+		origin := "the materialized workspace"
+		if as.Base.Head != "" {
+			short := string(as.Base.Head)
+			if len(short) > 12 {
+				short = short[:12]
+			}
+			origin = "source " + short
+			if as.Base.Dirty {
+				origin += " (+ dirty tree)"
+			}
+		}
+		if len(as.From) > len(demoted) {
+			origin += " and merged inputs"
+		}
+		if as.Task.ReadOnly {
+			line(`Git HEAD in /workspace is a synthetic one-commit baseline derived from %s; prior git history is unavailable (inspect upstream patches under /inputs/).`, origin)
+		} else {
+			line(`Git HEAD in /workspace is a synthetic one-commit baseline derived from %s; prior git history is unavailable (use git diff HEAD and git status --short for your edits, and /inputs/ for upstream patches).`, origin)
+		}
+	}
 	demotedSet := map[model.TaskID]bool{}
 	for _, d := range demoted {
 		demotedSet[d.Task] = true

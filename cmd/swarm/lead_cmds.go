@@ -219,7 +219,7 @@ func runWait(c *cli, args []string) int {
 	}
 	// Positional ids are qualified against --run up front, like inspect.
 	for _, id := range ids {
-		if _, err := client.InspectTargetID(id, r.Run); err != nil {
+		if _, err := client.TargetID(id, r.Run); err != nil {
 			fmt.Fprintln(c.stderr, "swarm wait:", err)
 			return exitUsage
 		}
@@ -329,7 +329,7 @@ func runStatus(c *cli, args []string) int {
 	}
 	if len(pos) == 1 {
 		// The same --run conflict rule as inspect applies to the positional form.
-		id, err := client.InspectTargetID(pos[0], *runID)
+		id, err := client.TargetID(pos[0], *runID)
 		if err != nil {
 			fmt.Fprintln(c.stderr, "swarm status:", err)
 			return exitUsage
@@ -417,6 +417,9 @@ func runStatus(c *cli, args []string) int {
 	}
 	for _, m := range st.UnreadMessages {
 		fmt.Fprintln(c.stdout, messageLine(m, scopeFlags(lf)))
+	}
+	for _, w := range st.Warnings {
+		fmt.Fprintf(c.stdout, "warning: %s\n", w)
 	}
 	if len(st.RepoRuns) > 0 {
 		var remote []string
@@ -530,7 +533,7 @@ func runInspect(c *cli, args []string) int {
 	if !ok {
 		return code
 	}
-	id, err := client.InspectTargetID(pos[0], *runID)
+	id, err := client.TargetID(pos[0], *runID)
 	if err != nil {
 		fmt.Fprintln(c.stderr, "swarm inspect:", err)
 		return exitUsage
@@ -666,6 +669,7 @@ func runAsk(c *cli, args []string) int {
 func runUpdate(c *cli, args []string) int {
 	fs, lf := c.leadFlags("update")
 	var (
+		runID                                            string
 		release, hold                                    bool
 		title, role, stage, harness, modelName, effort   string
 		task, file, promptAppend, fromConflict, diffBase string
@@ -677,6 +681,7 @@ func runUpdate(c *cli, args []string) int {
 		labels                                           = labelFlag{}
 		clearLabels                                      bool
 	)
+	fs.StringVar(&runID, "run", "", "target run id (disambiguate an agent id across runs)")
 	fs.BoolVar(&release, "release", false, "release a held gate so the agent can start")
 	fs.BoolVar(&hold, "hold", false, "hold the agent at a gate (pass --hold=false to release)")
 	fs.Uint64Var(&expectedRev, "expected-rev", 0, "expected spec_rev (required when releasing another member's held gate)")
@@ -713,7 +718,12 @@ func runUpdate(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm update: --task and --file cannot both be set")
 		return exitUsage
 	}
-	r := client.UpdateRequest{ID: pos[0], ExpectedRev: expectedRev, PromptAppend: promptAppend}
+	targetID, err := client.TargetID(pos[0], runID)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "swarm update:", err)
+		return exitUsage
+	}
+	r := client.UpdateRequest{ID: targetID, ExpectedRev: expectedRev, PromptAppend: promptAppend}
 	if set["release"] && release {
 		f := false
 		r.Hold = &f
@@ -808,17 +818,23 @@ func runUpdate(c *cli, args []string) int {
 
 func runCancel(c *cli, args []string) int {
 	fs, lf := c.leadFlags("cancel")
+	runID := fs.String("run", "", "target run id (disambiguate an agent id across runs)")
 	reason := fs.String("reason", "", "why, for the record")
 	pos, code, ok := c.parseMixed(fs, args, 1, 1)
 	if !ok {
 		return code
+	}
+	targetID, err := client.TargetID(pos[0], *runID)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "swarm cancel:", err)
+		return exitUsage
 	}
 	ctx, s, done, err := c.lead(lf)
 	if err != nil {
 		return c.fail(err)
 	}
 	defer done()
-	ag, err := s.Cancel(ctx, client.CancelRequest{ID: pos[0], Reason: *reason})
+	ag, err := s.Cancel(ctx, client.CancelRequest{ID: targetID, Reason: *reason})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -832,6 +848,7 @@ func runCancel(c *cli, args []string) int {
 func runRetry(c *cli, args []string) int {
 	fs, lf := c.leadFlags("retry")
 	var (
+		runID                                  string
 		role, harness, modelName, effort       string
 		task, file, promptAppend, fromConflict string
 		nodeName                               string
@@ -840,6 +857,7 @@ func runRetry(c *cli, args []string) int {
 		labels                                 = labelFlag{}
 		clearLabels                            bool
 	)
+	fs.StringVar(&runID, "run", "", "target run id (disambiguate an agent id across runs)")
 	fs.StringVar(&role, "role", "", "override [roles.<name>] preset")
 	fs.StringVar(&harness, "harness", "", "override harness: claude, codex, agy or pi")
 	fs.StringVar(&modelName, "model", "", "override model name")
@@ -863,7 +881,12 @@ func runRetry(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm retry: --task and --file cannot both be set")
 		return exitUsage
 	}
-	r := client.RetryRequest{ID: pos[0], PromptAppend: promptAppend}
+	targetID, err := client.TargetID(pos[0], runID)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "swarm retry:", err)
+		return exitUsage
+	}
+	r := client.RetryRequest{ID: targetID, PromptAppend: promptAppend}
 	if set["role"] {
 		r.Role = &role
 	}
@@ -932,18 +955,24 @@ func runRetry(c *cli, args []string) int {
 
 func runAccept(c *cli, args []string) int {
 	fs, lf := c.leadFlags("accept")
+	runID := fs.String("run", "", "target run id (disambiguate an agent id across runs)")
 	attempt := fs.String("attempt", "", "attempt id to accept (default: deciding attempt)")
 	reason := fs.String("reason", "", "why this partial output is accepted")
 	pos, code, ok := c.parseMixed(fs, args, 1, 1)
 	if !ok {
 		return code
 	}
+	targetID, err := client.TargetID(pos[0], *runID)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "swarm accept:", err)
+		return exitUsage
+	}
 	ctx, s, done, err := c.lead(lf)
 	if err != nil {
 		return c.fail(err)
 	}
 	defer done()
-	ag, err := s.Accept(ctx, client.AcceptRequest{ID: pos[0], Attempt: *attempt, Reason: *reason})
+	ag, err := s.Accept(ctx, client.AcceptRequest{ID: targetID, Attempt: *attempt, Reason: *reason})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -957,13 +986,19 @@ func runAccept(c *cli, args []string) int {
 func runApply(c *cli, args []string) int {
 	fs, lf := c.leadFlags("apply")
 	var r client.ApplyRequest
+	runID := fs.String("run", "", "target run id (disambiguate an agent id across runs)")
 	fs.BoolVar(&r.DryRun, "dry-run", false, "say what would change; write nothing")
 	fs.BoolVar(&r.Force, "force", false, "bypass pending/failing required checks or apply a reviewed partial patch from a terminal non-done agent")
 	pos, code, ok := c.parseMixed(fs, args, 1, 2)
 	if !ok {
 		return code
 	}
-	r.ID = pos[0]
+	targetID, err := client.TargetID(pos[0], *runID)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "swarm apply:", err)
+		return exitUsage
+	}
+	r.ID = targetID
 	if len(pos) == 2 {
 		r.ExpectedSHA = pos[1]
 	}

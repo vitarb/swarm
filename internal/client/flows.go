@@ -14,59 +14,11 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
-type builtInFlowMeta struct {
-	Name        string
-	ShortPrefix string
-	Description string
-	Steps       []string
-	ScratchOK   bool
-}
-
-var builtInFlowList = []builtInFlowMeta{
-	{
-		Name:        "plan-review",
-		ShortPrefix: "plan",
-		Description: "Author plan -> independent review -> gated revise (read-only; works in repo or scratch)",
-		Steps:       []string{"plan", "review", "revise"},
-		ScratchOK:   true,
-	},
-	{
-		Name:        "implement-review",
-		ShortPrefix: "impl",
-		Description: "Implement (or parallel slices + integrate) -> read-only review -> gated fix",
-		Steps:       []string{"impl", "integrate", "review", "fix"},
-		ScratchOK:   false,
-	},
-	{
-		Name:        "scout-build",
-		ShortPrefix: "scout",
-		Description: "Read-only scout -> gated build (single or parallel slices + integrate) -> review -> gated fix",
-		Steps:       []string{"scout", "impl", "integrate", "review", "fix"},
-		ScratchOK:   false,
-	},
-	{
-		Name:        "compare-judge",
-		ShortPrefix: "cmp",
-		Description: "Parallel isolated options -> judge verdict (read-only; works in repo or scratch)",
-		Steps:       []string{"option", "judge"},
-		ScratchOK:   true,
-	},
-}
-
-func builtInFlowByName(name string) (builtInFlowMeta, bool) {
-	for _, f := range builtInFlowList {
-		if f.Name == name {
-			return f, true
-		}
-	}
-	return builtInFlowMeta{}, false
-}
-
 // flowInfos returns the compact sorted list of available built-in flows and
 // configured [flows.<name>] presets for StatusResult.
 func flowInfos(cfg *config.Config) []FlowInfo {
-	byName := make(map[string]FlowInfo, len(builtInFlowList))
-	for _, f := range builtInFlowList {
+	byName := make(map[string]FlowInfo, len(config.BuiltInFlowSpecs))
+	for _, f := range config.BuiltInFlowSpecs {
 		byName[f.Name] = FlowInfo{
 			Name:        f.Name,
 			Flow:        f.Name,
@@ -81,7 +33,7 @@ func flowInfos(cfg *config.Config) []FlowInfo {
 			}
 			desc := p.Description
 			if desc == "" {
-				if meta, ok := builtInFlowByName(base); ok {
+				if meta, ok := config.BuiltInFlowByName(base); ok {
 					desc = meta.Description
 				}
 			}
@@ -125,25 +77,28 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		return nil, err
 	}
 
-	// Resolve preset or built-in flow.
+	// Resolve preset or built-in flow. Gate precedence (highest first):
+	// explicit request Gate > configured preset Gate > built-in DefaultGate.
 	baseName := flowName
-	gate := true
+	var presetGate *bool
 	mergedRoles := map[string]string{}
 	if cfg != nil {
 		if preset, ok := cfg.Flows[flowName]; ok {
 			if preset.Flow != "" {
 				baseName = preset.Flow
 			}
-			if preset.Gate != nil {
-				gate = *preset.Gate
-			}
+			presetGate = preset.Gate
 			maps.Copy(mergedRoles, preset.Roles)
 		}
 	}
-	meta, ok := builtInFlowByName(baseName)
+	meta, ok := config.BuiltInFlowByName(baseName)
 	if !ok {
 		avail := flowNames(cfg)
 		return nil, fmt.Errorf("unknown flow %q; available flows: %s", flowName, strings.Join(avail, ", "))
+	}
+	gate := meta.DefaultGate
+	if presetGate != nil {
+		gate = *presetGate
 	}
 	if r.Gate != nil {
 		gate = *r.Gate
@@ -218,7 +173,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	}
 
 	// Build expanded DAG tasks.
-	tasks, err := buildFlowTasks(meta, flowBuildArgs{
+	tasks, roleWarnings, err := buildFlowTasks(meta, flowBuildArgs{
 		Prefix:     prefix,
 		Task:       strings.TrimSpace(r.Task),
 		Slices:     r.Slices,
@@ -230,6 +185,15 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Reject internal task ID collisions (for example a slice named "accept",
+	// "integrate", or "review") up front during preview and execution.
+	seenID := make(map[string]bool, len(tasks))
+	for _, t := range tasks {
+		if seenID[t.ID] {
+			return nil, fmt.Errorf("flow generated duplicate task id %q; rename the colliding slice id", t.ID)
+		}
+		seenID[t.ID] = true
 	}
 
 	if target != nil {
@@ -243,8 +207,9 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		}
 	}
 
-	var warnings []string
-	if remainingBudget > 0 && len(tasks) > remainingBudget {
+	warnings := append([]string{}, roleWarnings...)
+	budgetKnown := target != nil || targetInfo.spec.Policy.MaxTasks > 0
+	if budgetKnown && len(tasks) > remainingBudget {
 		warnings = append(warnings, fmt.Sprintf("flow expands to %d tasks, exceeding remaining run budget (%d)", len(tasks), remainingBudget))
 	}
 
@@ -354,7 +319,7 @@ type flowBuildArgs struct {
 	Ref        []string
 }
 
-func resolveFlowRole(step, defaultRole string, defaultRO bool, explicit string, avail map[string]model.RoleSpec) (role string, ro *bool, err error) {
+func resolveFlowRole(step, defaultRole string, defaultRO bool, explicit string, avail map[string]model.RoleSpec, warn *[]string) (role string, ro *bool, err error) {
 	if explicit != "" {
 		rs, ok := avail[explicit]
 		if !ok {
@@ -364,34 +329,50 @@ func resolveFlowRole(step, defaultRole string, defaultRO bool, explicit string, 
 			}
 			return "", nil, fmt.Errorf("step %q requested unknown role %q (available: %s)", step, explicit, strings.Join(known, ", "))
 		}
+		if !defaultRO && rs.ReadOnly != nil && *rs.ReadOnly {
+			return "", nil, fmt.Errorf("step %q requires a writable agent, but role %q sets read_only = true", step, explicit)
+		}
 		if defaultRO {
 			ro = new(true)
-		} else if rs.ReadOnly != nil {
-			ro = new(*rs.ReadOnly)
 		} else {
 			ro = new(false)
 		}
 		return explicit, ro, nil
 	}
-	if _, ok := avail[defaultRole]; ok {
+	if rs, ok := avail[defaultRole]; ok {
+		if !defaultRO && rs.ReadOnly != nil && *rs.ReadOnly {
+			return "", nil, fmt.Errorf("step %q requires a writable agent, but default role %q sets read_only = true; pass an explicit writable role override", step, defaultRole)
+		}
 		return defaultRole, new(defaultRO), nil
+	}
+	if len(avail) > 0 && defaultRole != "" && warn != nil {
+		msg := fmt.Sprintf("step %q default role %q is not configured; falling back to run defaults", step, defaultRole)
+		if !slices.Contains(*warn, msg) {
+			*warn = append(*warn, msg)
+		}
 	}
 	return "", new(defaultRO), nil
 }
 
-func buildFlowTasks(meta builtInFlowMeta, a flowBuildArgs) ([]BatchTaskSpec, error) {
+func buildFlowTasks(meta config.BuiltInFlowSpec, a flowBuildArgs) ([]BatchTaskSpec, []string, error) {
+	var warnings []string
+	var tasks []BatchTaskSpec
+	var err error
 	switch meta.Name {
 	case "plan-review":
-		return buildPlanReviewFlow(a)
+		tasks, err = buildPlanReviewFlow(a, &warnings)
 	case "implement-review":
-		return buildImplementReviewFlow(a)
+		tasks, err = buildImplementReviewFlow(a, &warnings)
+	case "implement-accept":
+		tasks, err = buildImplementAcceptFlow(a, &warnings)
 	case "scout-build":
-		return buildScoutBuildFlow(a)
+		tasks, err = buildScoutBuildFlow(a, &warnings)
 	case "compare-judge":
-		return buildCompareJudgeFlow(a)
+		tasks, err = buildCompareJudgeFlow(a, &warnings)
 	default:
-		return nil, fmt.Errorf("unsupported built-in flow %q", meta.Name)
+		return nil, nil, fmt.Errorf("unsupported built-in flow %q", meta.Name)
 	}
+	return tasks, warnings, err
 }
 
 func flowTaskID(prefix, suffix string) (string, error) {
@@ -402,7 +383,7 @@ func flowTaskID(prefix, suffix string) (string, error) {
 	return id, nil
 }
 
-func buildPlanReviewFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
+func buildPlanReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
 	planID, err := flowTaskID(a.Prefix, "plan")
 	if err != nil {
 		return nil, err
@@ -411,11 +392,11 @@ func buildPlanReviewFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	planRole, planRO, err := resolveFlowRole("plan", "architect", true, a.Roles["plan"], a.AvailRoles)
+	planRole, planRO, err := resolveFlowRole("plan", "architect", true, a.Roles["plan"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
-	reviseRole, reviseRO, err := resolveFlowRole("revise", "architect", true, a.Roles["revise"], a.AvailRoles)
+	reviseRole, reviseRO, err := resolveFlowRole("revise", "architect", true, a.Roles["revise"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +426,7 @@ func buildPlanReviewFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 		if err != nil {
 			return nil, err
 		}
-		revRole, revRO, err := resolveFlowRole("review", "reviewer", true, a.Roles["review"], a.AvailRoles)
+		revRole, revRO, err := resolveFlowRole("review", "reviewer", true, a.Roles["review"], a.AvailRoles, warn)
 		if err != nil {
 			return nil, err
 		}
@@ -480,7 +461,7 @@ func buildPlanReviewFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 			if expRole == "" {
 				expRole = a.Roles["review"]
 			}
-			revRole, revRO, err := resolveFlowRole("review", "reviewer", true, expRole, a.AvailRoles)
+			revRole, revRO, err := resolveFlowRole("review", "reviewer", true, expRole, a.AvailRoles, warn)
 			if err != nil {
 				return nil, err
 			}
@@ -533,16 +514,60 @@ func buildPlanReviewFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 	return tasks, nil
 }
 
-func buildImplementReviewFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
-	return buildCodeDeliveryChain(a, "", false)
+func buildImplementReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
+	return buildCodeDeliveryChain(a, "", false, warn)
 }
 
-func buildScoutBuildFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
+func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
+	tasks, buildOutID, buildRefs, sliceSpecs, err := buildCodeUnits(a, "", false, warn)
+	if err != nil {
+		return nil, err
+	}
+	acceptID, err := flowTaskID(a.Prefix, "accept")
+	if err != nil {
+		return nil, err
+	}
+	acceptRole, acceptRO, err := resolveFlowRole("accept", "architect", false, a.Roles["accept"], a.AvailRoles, warn)
+	if err != nil {
+		return nil, err
+	}
+	sliceBlock := ""
+	if len(sliceSpecs) > 0 {
+		var b strings.Builder
+		b.WriteString("\nOriginal slice requirements to verify completeness against:\n")
+		for _, s := range sliceSpecs {
+			fmt.Fprintf(&b, "- %s: %s\n", s.id, s.task)
+		}
+		sliceBlock = b.String()
+	}
+	tasks = append(tasks, BatchTaskSpec{
+		ID:       acceptID,
+		Title:    titleOf("Accept & fix: " + a.Task),
+		Role:     acceptRole,
+		Stage:    "accept",
+		Track:    a.Prefix,
+		Hold:     a.Gate,
+		ReadOnly: acceptRO,
+		From:     []string{buildOutID},
+		Ref:      buildRefs,
+		Task: fmt.Sprintf(
+			"Perform a cold adversarial acceptance review and surgical fix pass on the implementation from %s.\n"+
+				"1. Inspect /inputs/%s/diff.patch, /inputs/%s/result.md, any conflict-demoted inputs under /inputs/, and the live code in /workspace. If implementation evidence is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
+				"2. Audit every requirement (including every slice below), checking for omitted work, concurrency/lifecycle bugs, error handling, edge cases, regressions, and verification gaps.\n"+
+				"3. Apply all needed surgical fixes directly in /workspace (keep edits tightly scoped; no unrelated refactors). Inspect your own delta with `git diff HEAD` and `git status --short`, and run targeted verification synchronously.\n"+
+				"4. Write a severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
+			buildOutID, buildOutID, buildOutID, sliceBlock, a.Task,
+		),
+	})
+	return tasks, nil
+}
+
+func buildScoutBuildFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
 	scoutID, err := flowTaskID(a.Prefix, "scout")
 	if err != nil {
 		return nil, err
 	}
-	scoutRole, scoutRO, err := resolveFlowRole("scout", "scout", true, a.Roles["scout"], a.AvailRoles)
+	scoutRole, scoutRO, err := resolveFlowRole("scout", "scout", true, a.Roles["scout"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -562,25 +587,21 @@ func buildScoutBuildFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 			a.Task,
 		),
 	}
-	rest, err := buildCodeDeliveryChain(a, scoutID, a.Gate)
+	rest, err := buildCodeDeliveryChain(a, scoutID, a.Gate, warn)
 	if err != nil {
 		return nil, err
 	}
 	return append([]BatchTaskSpec{scout}, rest...), nil
 }
 
-// buildCodeDeliveryChain builds the shared build -> [integrate] -> review ->
-// gated-fix chain used by both implement-review and scout-build.
-func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]BatchTaskSpec, error) {
-	reviewID, err := flowTaskID(a.Prefix, "review")
-	if err != nil {
-		return nil, err
-	}
-	fixID, err := flowTaskID(a.Prefix, "fix")
-	if err != nil {
-		return nil, err
-	}
+type builtSliceSpec struct {
+	id   string
+	task string
+}
 
+// buildCodeUnits builds the shared single-impl or parallel-slices + integrate
+// prefix reused by implement-review, scout-build, and implement-accept.
+func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]string) ([]BatchTaskSpec, string, []string, []builtSliceSpec, error) {
 	buildRefs := slices.Clone(a.Ref)
 	scoutHint := ""
 	if scoutID != "" {
@@ -590,15 +611,16 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]
 
 	var tasks []BatchTaskSpec
 	var buildOutID string
+	var sliceSpecs []builtSliceSpec
 
 	if len(a.Slices) == 0 {
 		implID, err := flowTaskID(a.Prefix, "impl")
 		if err != nil {
-			return nil, err
+			return nil, "", nil, nil, err
 		}
-		implRole, implRO, err := resolveFlowRole("impl", "worker", false, a.Roles["impl"], a.AvailRoles)
+		implRole, implRO, err := resolveFlowRole("impl", "worker", false, a.Roles["impl"], a.AvailRoles, warn)
 		if err != nil {
-			return nil, err
+			return nil, "", nil, nil, err
 		}
 		buildOutID = implID
 		tasks = append(tasks, BatchTaskSpec{
@@ -625,17 +647,18 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]
 			}
 			wid, err := flowTaskID(a.Prefix, suf)
 			if err != nil {
-				return nil, err
+				return nil, "", nil, nil, err
 			}
 			expRole := sl.Role
 			if expRole == "" {
 				expRole = a.Roles["impl"]
 			}
-			wRole, wRO, err := resolveFlowRole("impl", "worker", false, expRole, a.AvailRoles)
+			wRole, wRO, err := resolveFlowRole("impl", "worker", false, expRole, a.AvailRoles, warn)
 			if err != nil {
-				return nil, err
+				return nil, "", nil, nil, err
 			}
 			workerIDs = append(workerIDs, wid)
+			sliceSpecs = append(sliceSpecs, builtSliceSpec{id: wid, task: strings.TrimSpace(sl.Task)})
 			tasks = append(tasks, BatchTaskSpec{
 				ID:         wid,
 				Title:      titleOf("Build (" + suf + "): " + sl.Task),
@@ -660,11 +683,11 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]
 
 		intID, err := flowTaskID(a.Prefix, "integrate")
 		if err != nil {
-			return nil, err
+			return nil, "", nil, nil, err
 		}
-		intRole, intRO, err := resolveFlowRole("integrate", "worker", false, a.Roles["integrate"], a.AvailRoles)
+		intRole, intRO, err := resolveFlowRole("integrate", "worker", false, a.Roles["integrate"], a.AvailRoles, warn)
 		if err != nil {
-			return nil, err
+			return nil, "", nil, nil, err
 		}
 		buildOutID = intID
 		tasks = append(tasks, BatchTaskSpec{
@@ -684,8 +707,27 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]
 			),
 		})
 	}
+	return tasks, buildOutID, buildRefs, sliceSpecs, nil
+}
 
-	revRole, revRO, err := resolveFlowRole("review", "reviewer", true, a.Roles["review"], a.AvailRoles)
+// buildCodeDeliveryChain builds the shared build -> [integrate] -> review ->
+// gated-fix chain used by both implement-review and scout-build.
+func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]string) ([]BatchTaskSpec, error) {
+	reviewID, err := flowTaskID(a.Prefix, "review")
+	if err != nil {
+		return nil, err
+	}
+	fixID, err := flowTaskID(a.Prefix, "fix")
+	if err != nil {
+		return nil, err
+	}
+
+	tasks, buildOutID, buildRefs, _, err := buildCodeUnits(a, scoutID, holdBuild, warn)
+	if err != nil {
+		return nil, err
+	}
+
+	revRole, revRO, err := resolveFlowRole("review", "reviewer", true, a.Roles["review"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -707,7 +749,7 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]
 		),
 	})
 
-	fixRole, fixRO, err := resolveFlowRole("fix", "worker", false, a.Roles["fix"], a.AvailRoles)
+	fixRole, fixRO, err := resolveFlowRole("fix", "worker", false, a.Roles["fix"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -733,7 +775,7 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool) ([]
 	return tasks, nil
 }
 
-func buildCompareJudgeFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
+func buildCompareJudgeFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
 	slicesIn := a.Slices
 	if len(slicesIn) == 1 {
 		return nil, errors.New("compare-judge requires at least 2 slices (or omit slices for 2 default options)")
@@ -760,7 +802,7 @@ func buildCompareJudgeFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 		if expRole == "" {
 			expRole = a.Roles["option"]
 		}
-		optRole, optRO, err := resolveFlowRole("option", "architect", true, expRole, a.AvailRoles)
+		optRole, optRO, err := resolveFlowRole("option", "architect", true, expRole, a.AvailRoles, warn)
 		if err != nil {
 			return nil, err
 		}
@@ -791,7 +833,7 @@ func buildCompareJudgeFlow(a flowBuildArgs) ([]BatchTaskSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	judgeRole, judgeRO, err := resolveFlowRole("judge", "architect", true, a.Roles["judge"], a.AvailRoles)
+	judgeRole, judgeRO, err := resolveFlowRole("judge", "architect", true, a.Roles["judge"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}

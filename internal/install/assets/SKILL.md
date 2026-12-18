@@ -1,6 +1,6 @@
 ---
 name: swarm
-description: Coordinate multi-session repo work and run coding agents (Claude, Codex, AgY, Pi) in isolated sandboxes across long-lived shared runs, built-in DAG flows (plan-review, implement-review, scout-build, compare-judge), and Hydra peer coordination. Use before planning or editing a repo where concurrent sessions may be active, for parallel slices, structured multi-stage graphs, or second opinions; do small isolated edits yourself when no conflicting run is active.
+description: Coordinate multi-session repo work and run coding agents (Claude, Codex, AgY, Pi) in isolated sandboxes across long-lived shared runs, built-in DAG flows (plan-review, implement-review, implement-accept, scout-build, compare-judge), and Hydra peer coordination. Use before planning or editing a repo where concurrent sessions may be active, for parallel slices, structured multi-stage graphs, or second opinions; do small isolated edits yourself when no conflicting run is active.
 ---
 
 Agents on swarm run in private sandboxes under CPU, memory, and model-concurrency caps. A Swarm **Run** is a long-lived shared workspace per repository (`RepoKey`) across git worktrees, with equal peer co-leads (each carrying an optional informational `status: active | planning`), built-in DAG flows, and checkout-scoped `apply_patch` receipts. Nothing in your checkout changes until you call `apply_patch`.
@@ -12,7 +12,7 @@ Agents on swarm run in private sandboxes under CPU, memory, and model-concurrenc
    - Spawning onto a repo with exactly one open run auto-attaches that run and reports overlap warnings; pass `new_run: true` (or `--new-run`) for a deliberately independent run.
    - To surface plans without spawning workers, join the open run lazily with `join_run(focus: "...", scope: [...], status?: "planning")` — there is no `planner` role or promotion ceremony: every verified joined member can direct the run. `status: "planning"` marks a peer whose held gates, once ready, can wake active members. Small, disjoint edits do not need to join.
 2. **Launch**:
-   - **Built-in flows (prefer for standard patterns)**: `spawn_flow(flow, task, slices?, roles?, gate?, preview?)` supports `plan-review`, `implement-review`, `scout-build`, `compare-judge`, and `[flows.<name>]` presets. Use `preview: true` for a side-effect-free dry-run. Prefer width (`slices` on fast models) over high-effort single threads for independent files/modules.
+   - **Built-in flows (prefer for standard patterns)**: `spawn_flow(flow, task, slices?, roles?, gate?, preview?)` supports `plan-review`, `implement-review`, `implement-accept`, `scout-build`, `compare-judge`, and `[flows.<name>]` presets. Use `preview: true` for a side-effect-free dry-run. Prefer width (`slices` on fast models) over high-effort single threads for independent files/modules, and prefer `implement-accept` when local builders hand off to a writable frontier reviewer.
    - **Custom DAG**: `spawn_agents(tasks: [...], goal?, new_run?, workspace?)` (atomic; set `hold: true` for review gates, `skip_checks: true` on intermediate fan-out slices checked downstream by `integrate`, `isolated: true` to opt out of `peers`, `workspace: "none"` for repo-less scratch runs).
    - **Single agent**: `spawn_agent(task, role?, stage?, track?, hold?, skip_checks?, from?, ref?, diff_base?, ...)`.
    - Each agent sees only `task`, its workspace, and declared inputs — never this conversation. Write self-contained assignments, and instruct workers to run targeted package tests synchronously instead of backgrounded test loops or full-repo race suites inside sandboxes (Swarm checks run automatically).
@@ -38,7 +38,8 @@ Agents on swarm run in private sandboxes under CPU, memory, and model-concurrenc
 | Flow | DAG | Best For |
 |---|---|---|
 | `plan-review` | `plan` (RO) → `review` (or isolated `slices`) → `[gate] revise` | Author, critique, and refine a plan (`/publish/plan.md`, `/publish/review.md`; works in scratch runs) |
-| `implement-review` | `impl` (or parallel `slices` with `peers` → `integrate`) → `review` (RO) → `[gate] fix` | Build + independent diff review; cancel `fix` and apply immediately if clean |
+| `implement-review` | `impl` (or parallel `slices` with `peers` → `integrate`) → `review` (RO) → `[gate] fix` | Build + independent read-only diff review; cancel `fix` and apply immediately if clean |
+| `implement-accept` | `impl` (or parallel `slices` with `peers` → `integrate`) → `accept` (writable `architect`) | High-leverage local build + cold adversarial frontier review & surgical fix (`/publish/acceptance_review.md`; ungated by default) |
 | `scout-build` | `scout` (RO) → `[gate] impl`/`slices` → `review` (RO) → `[gate] fix` | Map unfamiliar code first, refine prompts at the build gate, then execute |
 | `compare-judge` | parallel `option` slices (`isolated: true`) → `judge` (RO) | Unbiased A/B design or tradeoff comparisons (`/publish/verdict.md`; works in scratch runs) |
 

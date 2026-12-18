@@ -454,6 +454,7 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		}
 	}
 
+	wakeOnMessage := false
 	for rid, v := range byRun {
 		if !scopeRuns[rid] && !slices.ContainsFunc(targets, func(t target) bool { return t.run == rid }) {
 			continue
@@ -467,12 +468,19 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 			}
 			res.Messages = append(res.Messages, toMessage(v.Run, m))
 			deliv.msgSeq[rid] = max(deliv.msgSeq[rid], seq)
+			// Lead wait --all buffers non-blocking worker notes until settlement,
+			// an actionable event (question, peer-lead note, gate, peer update,
+			// stall), or timeout unless WaitMessages is set.
+			if s.attempt != nil || !all || waitMessages ||
+				m.Kind != model.MsgNote || model.IsLeadActor(m.From) {
+				wakeOnMessage = true
+			}
 		}
 	}
 	slices.SortStableFunc(res.Messages, func(a, b Message) int { return a.Time.Compare(b.Time) })
 	slices.SortStableFunc(res.PeerUpdates, func(a, b PeerUpdateInfo) int { return a.Time.Compare(b.Time) })
 
-	hasEvents := len(res.Messages) > 0 || len(res.PeerUpdates) > 0 || len(res.Stalled) > 0 || wakeOnGate
+	hasEvents := wakeOnMessage || len(res.PeerUpdates) > 0 || len(res.Stalled) > 0 || wakeOnGate
 	settledDone := len(targets) > 0 && ((all && len(settled) == len(targets)) || (!all && len(settled) > 0))
 	nothingToWait := len(targets) == 0 && (!waitMessages || len(watchRuns) == 0)
 	done := nothingToWait || hasEvents || settledDone

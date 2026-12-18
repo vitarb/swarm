@@ -196,6 +196,10 @@ func runFlow(c *cli, args []string) int {
 		r.Roles = roles
 	}
 	r.From, r.Ref = from, ref
+	if set["no-gate"] && set["gate"] {
+		fmt.Fprintln(c.stderr, "swarm flow: --gate and --no-gate cannot both be set")
+		return exitUsage
+	}
 	if set["no-gate"] && noGate {
 		f := false
 		r.Gate = &f
@@ -265,14 +269,16 @@ func runFlow(c *cli, args []string) int {
 // ---- Fast standalone local context & per-turn discovery hooks ------------
 
 type contextProbe struct {
-	Available   bool             `json:"available"`
-	Server      string           `json:"server,omitempty"`
-	RepoKey     string           `json:"repo_key,omitempty"`
-	Fingerprint string           `json:"fingerprint,omitempty"`
-	RepoRuns    []api.RunSummary `json:"repo_runs,omitempty"`
-	Cluster     []api.RunSummary `json:"cluster,omitempty"`
-	BusyModels  map[string]int   `json:"busy_models,omitempty"`
-	Text        string           `json:"text,omitempty"`
+	Available       bool             `json:"available"`
+	Server          string           `json:"server,omitempty"`
+	RepoKey         string           `json:"repo_key,omitempty"`
+	Fingerprint     string           `json:"fingerprint,omitempty"`
+	RepoRuns        []api.RunSummary `json:"repo_runs,omitempty"`
+	Cluster         []api.RunSummary `json:"cluster,omitempty"`
+	BusyLocalModels map[string]int   `json:"busy_local_models,omitempty"`
+	BusyCloudModels map[string]int   `json:"busy_cloud_models,omitempty"`
+	BusyModels      map[string]int   `json:"busy_models,omitempty"`
+	Text            string           `json:"text,omitempty"`
 }
 
 // probeSwarmContext is indirected so tests can drive runHook's delta logic
@@ -706,16 +712,32 @@ func probeSwarmContextImpl(parent context.Context, dir string, getenv func(strin
 		}
 	}
 	if nodes, err := cli.Nodes(ctx); err == nil {
-		busy := map[string]int{}
+		busyLocal := map[string]int{}
+		busyCloud := map[string]int{}
+		busyUnknown := map[string]int{}
 		for _, n := range nodes {
-			for m, c := range n.ActiveModels {
-				if c > 0 {
-					busy[m] += c
+			for _, am := range n.ActiveModels {
+				if am.Count <= 0 || am.Model == "" {
+					continue
+				}
+				switch am.Locality {
+				case api.LocalityLocal:
+					busyLocal[am.Model] += am.Count
+				case api.LocalityCloud:
+					busyCloud[am.Model] += am.Count
+				default:
+					busyUnknown[am.Model] += am.Count
 				}
 			}
 		}
-		if len(busy) > 0 {
-			res.BusyModels = busy
+		if len(busyLocal) > 0 {
+			res.BusyLocalModels = busyLocal
+		}
+		if len(busyCloud) > 0 {
+			res.BusyCloudModels = busyCloud
+		}
+		if len(busyUnknown) > 0 {
+			res.BusyModels = busyUnknown
 		}
 	}
 	res.Fingerprint = probeFingerprint(res)
@@ -723,8 +745,17 @@ func probeSwarmContextImpl(parent context.Context, dir string, getenv func(strin
 	return res
 }
 
+func formatBusyCounts(m map[string]int) string {
+	var ms []string
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		ms = append(ms, fmt.Sprintf("%s×%d", k, m[k]))
+	}
+	return strings.Join(ms, ", ")
+}
+
 func formatContextText(p contextProbe) string {
-	if !p.Available || (len(p.RepoRuns) == 0 && len(p.Cluster) == 0 && len(p.BusyModels) == 0) {
+	hasBusy := len(p.BusyLocalModels) > 0 || len(p.BusyCloudModels) > 0 || len(p.BusyModels) > 0
+	if !p.Available || (len(p.RepoRuns) == 0 && len(p.Cluster) == 0 && !hasBusy) {
 		return ""
 	}
 	var lines []string
@@ -771,7 +802,7 @@ func formatContextText(p contextProbe) string {
 		}
 		lines = append(lines, `Coordinate via swarm_status / join_run(focus, scope) if your work overlaps or uses Swarm workers; independent small edits do not need to join.`)
 	}
-	if len(p.Cluster) > 0 || len(p.BusyModels) > 0 {
+	if len(p.Cluster) > 0 || hasBusy {
 		var extra []string
 		if len(p.Cluster) > 0 {
 			var others []string
@@ -784,12 +815,14 @@ func formatContextText(p contextProbe) string {
 			}
 			extra = append(extra, "other active Swarm runs: "+strings.Join(others, ", "))
 		}
+		if len(p.BusyLocalModels) > 0 {
+			extra = append(extra, "busy local models: "+formatBusyCounts(p.BusyLocalModels))
+		}
+		if len(p.BusyCloudModels) > 0 {
+			extra = append(extra, "busy cloud models: "+formatBusyCounts(p.BusyCloudModels))
+		}
 		if len(p.BusyModels) > 0 {
-			var ms []string
-			for _, m := range slices.Sorted(maps.Keys(p.BusyModels)) {
-				ms = append(ms, fmt.Sprintf("%s×%d", m, p.BusyModels[m]))
-			}
-			extra = append(extra, "busy local models: "+strings.Join(ms, ", "))
+			extra = append(extra, "busy models: "+formatBusyCounts(p.BusyModels))
 		}
 		lines = append(lines, "Swarm cluster: "+strings.Join(extra, "; ")+".")
 	}

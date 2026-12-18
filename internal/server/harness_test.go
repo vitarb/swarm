@@ -158,11 +158,12 @@ func (h *harness) attempt(run model.RunID, task model.TaskID) *model.Attempt {
 // ---- scripted fake node ---------------------------------------------------
 
 type fakeNode struct {
-	h    *harness
-	id   model.NodeID
-	info api.NodeInfo
-	held map[model.AttemptID]api.AttemptReport
-	seq  map[model.AttemptID]uint64
+	h         *harness
+	id        model.NodeID
+	info      api.NodeInfo
+	inference []api.InferenceModel
+	held      map[model.AttemptID]api.AttemptReport
+	seq       map[model.AttemptID]uint64
 }
 
 func (h *harness) node(id model.NodeID, info api.NodeInfo) *fakeNode {
@@ -191,7 +192,7 @@ func (n *fakeNode) reports() []api.AttemptReport {
 // next poll acknowledges by reporting them.
 func (n *fakeNode) poll() api.PollResponse {
 	n.h.t.Helper()
-	resp, err := n.h.e.Poll(context.Background(), n.id, api.PollRequest{Epoch: n.info.Epoch, Attempts: n.reports()})
+	resp, err := n.h.e.Poll(context.Background(), n.id, api.PollRequest{Epoch: n.info.Epoch, Attempts: n.reports(), Inference: n.inference})
 	if err != nil {
 		n.h.t.Fatalf("poll %s: %v", n.id, err)
 	}

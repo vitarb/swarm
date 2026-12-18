@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -48,11 +51,15 @@ func runMCP(c *cli, args []string) int {
 		inst = "mcp-" + hex.EncodeToString(rnd[:])
 		ephemeral = true
 	}
+	exe := snapshotMCPExecutable()
 	lead := &lazyLead{
 		opts: client.Options{
 			Dir: *dir, Session: *session, Instance: inst,
-			Getenv: c.env, Version: version, Stderr: c.stderr, Hints: client.HintsMCP,
+			Getenv: c.env, Version: version, SelfSHA: exe.sha,
+			CheckStale: exe.replacementWarning,
+			Stderr:     c.stderr, Hints: client.HintsMCP,
 		},
+		exe:       exe,
 		ephemeral: ephemeral,
 	}
 	defer lead.close()
@@ -79,9 +86,69 @@ type sessionKey struct {
 
 type lazyLead struct {
 	opts      client.Options
+	exe       exeSnapshot
 	ephemeral bool
 	mu        sync.Mutex
 	sessions  map[sessionKey]*client.Session
+}
+
+// exeSnapshot records the running MCP process's executable identity at startup
+// so long-lived MCP hosts notice immediately when the installed swarm binary
+// on disk has been replaced.
+type exeSnapshot struct {
+	path string
+	info os.FileInfo
+	sha  string
+}
+
+func snapshotMCPExecutable() exeSnapshot {
+	exePath, err := os.Executable()
+	if err != nil || exePath == "" {
+		return exeSnapshot{}
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exePath); rerr == nil && resolved != "" {
+		exePath = resolved
+	}
+	selfPath := exePath
+	if runtime.GOOS == "linux" {
+		selfPath = "/proc/self/exe"
+	}
+	info, _ := os.Stat(selfPath)
+	sha := hashFileSHA256(selfPath)
+	return exeSnapshot{path: exePath, info: info, sha: sha}
+}
+
+func hashFileSHA256(p string) string {
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (e exeSnapshot) replacementWarning() string {
+	if e.path == "" {
+		return ""
+	}
+	const msg = "this swarm mcp process is running a replaced binary; restart/reconnect your MCP host session to refresh tools and client logic"
+	if runtime.GOOS == "linux" {
+		if target, err := os.Readlink("/proc/self/exe"); err == nil && strings.HasSuffix(target, " (deleted)") {
+			return msg
+		}
+	}
+	cur, err := os.Stat(e.path)
+	if err != nil {
+		return ""
+	}
+	if e.info != nil && !os.SameFile(e.info, cur) {
+		return msg
+	}
+	return ""
 }
 
 func (l *lazyLead) keyFor(dir, session string) sessionKey {
@@ -114,6 +181,14 @@ func (l *lazyLead) open(ctx context.Context, dir, session string) (*client.Sessi
 	opts := l.opts
 	opts.Dir = key.dir
 	opts.Session = key.session
+	// Never let a stale MCP process whose binary was replaced on disk restart
+	// a newer running local server.
+	if w := l.exe.replacementWarning(); w != "" {
+		opts.NoAutoRestart = true
+		if opts.Stderr != nil {
+			fmt.Fprintln(opts.Stderr, "swarm mcp: warning:", w)
+		}
+	}
 	s, err := client.Open(ctx, opts)
 	if err != nil {
 		return nil, err

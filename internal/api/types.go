@@ -307,7 +307,7 @@ type NodeView struct {
 	ReservedCPU  float64          `json:"reserved_cpu"`            // by attempts that are not waiting
 	ReservedMiB  int              `json:"reserved_mib"`            // by all attempts
 	LiveMiB      int              `json:"live_mib,omitempty"`      // actual cgroup memory summed across held attempts
-	ActiveModels map[string]int   `json:"active_models,omitempty"` // scheduler-derived active non-waiting attempts by model selector
+	ActiveModels []ActiveModel    `json:"active_models,omitempty"` // scheduler-derived active non-waiting attempts by (harness, model, locality)
 	Host         *HostUsage       `json:"host,omitempty"`          // latest whole-host reading
 	History      []HostSample     `json:"history,omitempty"`       // recent ephemeral host utilization samples
 	Inference    []InferenceModel `json:"inference,omitempty"`     // current model availability
@@ -673,8 +673,9 @@ type DeclareRequest struct {
 }
 
 type DeclareResponse struct {
-	Tasks []model.TaskID `json:"tasks"`
-	Seq   uint64         `json:"seq"`
+	Tasks    []model.TaskID `json:"tasks"`
+	Seq      uint64         `json:"seq"`
+	Warnings []string       `json:"warnings,omitempty"`
 }
 
 type CancelRequest struct {

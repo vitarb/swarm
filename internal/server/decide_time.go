@@ -34,9 +34,9 @@ func exhaustedRule(run *model.Run, cl *Cluster) []model.Body {
 	var out []model.Body
 	for _, id := range run.Order {
 		t := run.Tasks[id]
-		a := t.Current()
+		a := t.GoverningAttempt()
 		if a == nil || !a.Active() || a.Lost == nil || t.Cancelled != nil || t.Winner != "" ||
-			len(t.Attempts) < run.Spec.Policy.MaxAttempts {
+			run.WithinAutoRetryBudget(t) {
 			continue
 		}
 		fin := &model.AttemptFinished{

@@ -349,6 +349,19 @@ func nextSteps(w io.Writer, scope string, agents []client.Agent) {
 		fmt.Fprintf(w, "Gate %s · rev %d by %s\n  Inspect `swarm inspect %s%s prompt` before releasing with `swarm update %s%s --release --expected-rev %d` or cancelling with `swarm cancel %s%s`\n",
 			g.ID, g.SpecRev, g.LastAuthor, scope, g.ID, scope, g.ID, g.SpecRev, scope, g.ID)
 	}
+	for _, ag := range ready {
+		if slices.Contains(ag.Published, "acceptance_review.md") {
+			extra := ""
+			if len(ag.Includes) > 0 {
+				extra += ", includes=" + strings.Join(ag.Includes, ",")
+			}
+			if len(ag.Demoted) > 0 {
+				extra += ", demoted=" + strings.Join(ag.Demoted, ",")
+			}
+			fmt.Fprintf(w, "acceptance report on %s: `swarm inspect %s%s files acceptance_review.md` (patch %s%s)\n",
+				ag.ID, scope, ag.ID, short(ag.Patch.SHA), extra)
+		}
+	}
 	switch len(ready) {
 	case 0:
 	case 1:

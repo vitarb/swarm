@@ -283,6 +283,11 @@ func (s Sandbox) environ(root string) map[string]string {
 		env["CMAKE_BUILD_PARALLEL_LEVEL"] = n
 		env["OMP_NUM_THREADS"] = n
 		env["MAKEFLAGS"] = "-j" + n
+		env["PYTHON_CPU_COUNT"] = n
+		env["OPENBLAS_NUM_THREADS"] = n
+		env["MKL_NUM_THREADS"] = n
+		env["NUMEXPR_NUM_THREADS"] = n
+		env["UV_CONCURRENT_BUILDS"] = n
 	}
 	if s.Offline {
 		// Fail fast instead of waiting on network timeouts.

@@ -14,6 +14,41 @@ import (
 // minSHAPrefix is the shortest patch sha prefix apply accepts.
 const minSHAPrefix = 8
 
+// UnrecordedApplyError reports that a patch landed in the checkout but the
+// server receipt call failed afterward. Keeping structured paths and ids on
+// the error ensures neither CLI nor MCP callers lose partial-mutation state.
+type UnrecordedApplyError struct {
+	Run     string
+	Task    string
+	Attempt string
+	SHA     string
+	Paths   []string
+	Cause   error
+}
+
+func (e *UnrecordedApplyError) Error() string {
+	sha := e.SHA
+	if len(sha) > 12 {
+		sha = sha[:12]
+	}
+	pathSummary := "0 paths"
+	if len(e.Paths) > 0 {
+		shown := e.Paths
+		extra := ""
+		if len(shown) > 6 {
+			extra = fmt.Sprintf(" (+%d more)", len(shown)-6)
+			shown = shown[:6]
+		}
+		pathSummary = fmt.Sprintf("%d path(s): %s%s", len(e.Paths), strings.Join(shown, ", "), extra)
+	}
+	return fmt.Sprintf(
+		"the patch of %s (run %s, attempt %s, sha %s) was applied to the checkout (%s), but recording the receipt failed: %v. Resolve the error and re-run apply with the same sha to record the receipt idempotently",
+		e.Task, e.Run, e.Attempt, sha, pathSummary, e.Cause,
+	)
+}
+
+func (e *UnrecordedApplyError) Unwrap() error { return e.Cause }
+
 // Apply merges an agent's patch into the Lead's checkout, 3-way against the
 // task's effective base so local edits and earlier applies are kept, and
 // records a checkout-scoped receipt. It is the only call that changes the
@@ -22,6 +57,11 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 	if s.attempt != nil {
 		return nil, errors.New("an agent cannot apply to the Lead's checkout; `swarm pull <id>` merges a child's result into your workspace")
 	}
+	targetID, err := TargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = targetID
 	f, _, err := s.lookup(ctx, r.ID)
 	if err != nil {
 		return nil, err
@@ -75,13 +115,23 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 		return nil, fmt.Errorf("the result of %s does not match its recorded patch, so it was not applied: %w", r.ID, err)
 	}
 
-	// Hold the canonical per-worktree checkout lock around the final binding check,
-	// disk apply and HEAD read. Release it before any retried receipt call.
+	// Hold the canonical per-worktree checkout lock around the final protocol,
+	// membership, applicability, disk apply and HEAD read. Release it before
+	// any retried receipt call.
 	var (
 		applied repo.Applied
 		head    model.GitHash
 	)
 	err = s.withCheckoutLock(ctx, func() error {
+		if !r.DryRun {
+			if h, herr := op.api.Health(ctx); herr == nil && h.Protocol != api.ProtocolVersion {
+				addr := ""
+				if s.cfg != nil {
+					addr = s.cfg.Client.Server
+				}
+				return protocolErr(addr, h, s.version, addr == "" || loopback(addr))
+			}
+		}
 		fresh, err := op.api.Run(ctx, op.run, 0, 0)
 		if err != nil {
 			return s.serverErr(err)
@@ -94,6 +144,29 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 		} else if len(fresh.Run.Members) > 0 {
 			return s.applyRequiresMembership(op.run)
 		}
+
+		// Revalidate applicability against the refreshed run under the checkout
+		// lock so a concurrent retry/acceptance/apply cannot cause us to write
+		// a superseded attempt's patch before Engine.Applied rejects it.
+		freshTask := fresh.Run.Tasks[f.task.Spec.ID]
+		if freshTask == nil {
+			return fmt.Errorf("task %s no longer exists in run %s", r.ID, op.run)
+		}
+		freshFound := found{view: fresh, task: freshTask}
+		freshAg := s.agentOf(ctx, freshFound)
+		freshDeciding, freshPatch, freshBypassed, err := applicable(freshFound, freshAg, s.checkoutID, s.hints, r.Force)
+		if err != nil {
+			return err
+		}
+		if freshDeciding.ID != deciding.ID || freshPatch.Digest != patch.Digest || freshPatch.Commit != patch.Commit {
+			shortSHA := string(freshPatch.Digest)
+			if len(shortSHA) > 12 {
+				shortSHA = shortSHA[:12]
+			}
+			return fmt.Errorf("%s changed concurrently (deciding attempt is now %s, sha %s); inspect with %s and re-apply",
+				r.ID, freshDeciding.ID, shortSHA, s.hints.inspect(r.ID, ViewDiff))
+		}
+		deciding, patch, bypassedChecks, ag = freshDeciding, freshPatch, freshBypassed, freshAg
 
 		var applyErr error
 		applied, applyErr = st.Apply(ctx, s.root, patchBase, patch.Commit, repo.ApplyOptions{DryRun: r.DryRun})
@@ -142,7 +215,14 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 		_, err := op.api.Applied(ctx, f.view.Run.ID, req)
 		return err
 	}); err != nil {
-		return res, fmt.Errorf("the patch of %s was applied to the checkout but recording it failed: %w", r.ID, s.serverErr(err))
+		return res, &UnrecordedApplyError{
+			Run:     string(f.view.Run.ID),
+			Task:    r.ID,
+			Attempt: string(deciding.ID),
+			SHA:     string(patch.Digest),
+			Paths:   res.Paths,
+			Cause:   s.serverErr(err),
+		}
 	}
 	return res, nil
 }

@@ -180,7 +180,7 @@ func TestWaitingManagersDoNotDeadlock(t *testing.T) {
 		p := []string{"m1", "m2"}[i]
 		h.declare(run, Caller{Attempt: m}, agentReq(model.TaskID(p+"a")), agentReq(model.TaskID(p+"b")))
 	}
-	if why := h.view(run).Pending["m1a"]; why != "waiting for capacity on n1" {
+	if why := h.view(run).Pending["m1a"]; why != "waiting for capacity on n1 (max_tasks 2/2: claude×2)" {
 		t.Errorf("pending reason %q", why)
 	}
 	for _, m := range ms {

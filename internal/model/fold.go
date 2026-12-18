@@ -237,8 +237,8 @@ func (r *Run) taskState(t *Task) (TaskState, []TaskID, uint64) {
 		return StateCancelled, nil, 0
 	case t.Winner != "":
 		return StateDone, nil, 0
-	case len(t.Attempts) > 0:
-		cur := t.Current()
+	case t.GoverningAttempt() != nil:
+		cur := t.GoverningAttempt()
 		st := cur.state()
 		if st == StateDone && cur.SpecRev != t.SpecRev {
 			return StateStopped, nil, 0

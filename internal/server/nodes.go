@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -529,6 +530,10 @@ func (e *Engine) Nodes() []api.NodeView {
 		case n.Draining:
 			v.State = api.NodeDraining
 		}
+		type activeKey struct {
+			harness, model string
+		}
+		activeCounts := map[activeKey]int{}
 		for _, h := range cl.Holdings {
 			if h.Node != n.ID {
 				continue
@@ -540,12 +545,26 @@ func (e *Engine) Nodes() []api.NodeView {
 			} else {
 				v.ReservedCPU += h.Res.CPU
 				if h.Model != "" {
-					if v.ActiveModels == nil {
-						v.ActiveModels = map[string]int{}
-					}
-					v.ActiveModels[h.Model]++
+					activeCounts[activeKey{h.Harness, h.Model}]++
 				}
 			}
+		}
+		if len(activeCounts) > 0 {
+			for k, count := range activeCounts {
+				v.ActiveModels = append(v.ActiveModels, api.ActiveModel{
+					Harness:  k.harness,
+					Model:    k.model,
+					Locality: api.ModelLocality(k.harness, k.model, n.Inference),
+					Count:    count,
+				})
+			}
+			slices.SortFunc(v.ActiveModels, func(a, b api.ActiveModel) int {
+				return cmp.Or(
+					cmp.Compare(a.Locality, b.Locality),
+					cmp.Compare(a.Harness, b.Harness),
+					cmp.Compare(a.Model, b.Model),
+				)
+			})
 		}
 		if v.State != api.NodeOffline {
 			v.Updating = n.Updating

@@ -25,6 +25,12 @@ type CheckoutOptions struct {
 	// Excludes are top-level directories (dependency mounts) the local
 	// repository should not show as untracked.
 	Excludes []string
+	// BaseHead, BaseDirty, and HasFrom annotate the disposable local baseline
+	// commit message for worker orientation without affecting canonical store
+	// commits or patch digests.
+	BaseHead  model.GitHash
+	BaseDirty bool
+	HasFrom   bool
 }
 
 // treeEntry is one blob of a tree listing.
@@ -55,7 +61,7 @@ func (s *Store) Checkout(ctx context.Context, commit model.GitHash, dir string, 
 		return err
 	}
 	if opts.LocalGit {
-		return initLocalGit(ctx, dir, opts.Excludes)
+		return initLocalGit(ctx, dir, opts)
 	}
 	return nil
 }
@@ -216,13 +222,13 @@ func safePath(p string) bool {
 // initLocalGit gives the workspace its own one-commit repository so the
 // worker can use git as usual: everything present is committed as
 // "baseline", and excluded directories are listed in info/exclude.
-func initLocalGit(ctx context.Context, dir string, excludes []string) error {
+func initLocalGit(ctx context.Context, dir string, opts CheckoutOptions) error {
 	in := func(args ...string) error { return gitCmd{chdir: dir, args: args}.run(ctx) }
 	if err := in("init", "-q", "--template=", "-b", "baseline"); err != nil {
 		return err
 	}
 	var lines strings.Builder
-	for _, n := range slices.Sorted(maps.Keys(excludeSet(excludes))) {
+	for _, n := range slices.Sorted(maps.Keys(excludeSet(opts.Excludes))) {
 		lines.WriteString("/" + n + "/\n")
 	}
 	info := filepath.Join(dir, ".git", "info")
@@ -235,5 +241,26 @@ func initLocalGit(ctx context.Context, dir string, excludes []string) error {
 	if err := in("add", "-f", "-A"); err != nil {
 		return err
 	}
-	return in("commit", "-q", "--allow-empty", "--no-verify", "-m", "baseline")
+	return in("commit", "-q", "--allow-empty", "--no-verify", "-m", localGitCommitMessage(opts))
+}
+
+func localGitCommitMessage(opts CheckoutOptions) string {
+	var parts []string
+	if opts.BaseHead != "" {
+		short := string(opts.BaseHead)
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		parts = append(parts, "snapshot of "+short)
+	}
+	if opts.BaseDirty {
+		parts = append(parts, "dirty tree")
+	}
+	if opts.HasFrom {
+		parts = append(parts, "merged inputs")
+	}
+	if len(parts) == 0 {
+		return "baseline"
+	}
+	return "baseline (" + strings.Join(parts, " + ") + ")"
 }

@@ -132,7 +132,7 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 		return nil, err
 	}
 	ag := s.agentOf(ctx, found{view: nv, task: nv.Run.Tasks[declared.Tasks[0]]})
-	ag.Warnings = s.spawnWarnings(nv, op, selection.autoAttach)
+	ag.Warnings = append(s.spawnWarnings(nv, op, selection.autoAttach), declared.Warnings...)
 	return &ag, nil
 }
 
@@ -339,7 +339,9 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 		agents[idx] = projectAgent(nv, nv.Run.Tasks[declared.Tasks[pos]], answers, op.actor, s.checkoutID, now, s.hints)
 	}
 	return &SpawnBatchResult{
-		Run: string(nv.Run.ID), Agents: agents, Warnings: s.spawnWarnings(nv, op, selection.autoAttach),
+		Run:      string(nv.Run.ID),
+		Agents:   agents,
+		Warnings: append(s.spawnWarnings(nv, op, selection.autoAttach), declared.Warnings...),
 	}, nil
 }
 

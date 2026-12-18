@@ -170,7 +170,7 @@ func (r *Run) checkUpdate(b *TaskUpdated) error {
 		return invalid("task %s: parent is immutable", t.Spec.ID)
 	case s.ReadOnly != t.Spec.ReadOnly:
 		return invalid("task %s: read_only is immutable", t.Spec.ID)
-	case len(t.Attempts) > 0 && s.Hold:
+	case t.HasStartedAttempt() && s.Hold:
 		return invalid("task %s: cannot hold a task after it has already run", t.Spec.ID)
 	}
 	if err := s.Validate(); err != nil {

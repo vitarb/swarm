@@ -42,8 +42,72 @@ type Config struct {
 	stateDir string
 }
 
-// BuiltInFlows lists the four canonical built-in DAG flows.
-var BuiltInFlows = []string{"plan-review", "implement-review", "scout-build", "compare-judge"}
+// BuiltInFlowSpec defines static metadata for one canonical built-in DAG flow.
+type BuiltInFlowSpec struct {
+	Name        string
+	ShortPrefix string
+	Description string
+	Steps       []string
+	ScratchOK   bool
+	DefaultGate bool
+}
+
+// BuiltInFlowSpecs is the canonical registry of built-in DAG flows.
+var BuiltInFlowSpecs = []BuiltInFlowSpec{
+	{
+		Name:        "plan-review",
+		ShortPrefix: "plan",
+		Description: "Author plan -> independent review -> gated revise (read-only; works in repo or scratch)",
+		Steps:       []string{"plan", "review", "revise"},
+		ScratchOK:   true,
+		DefaultGate: true,
+	},
+	{
+		Name:        "implement-review",
+		ShortPrefix: "impl",
+		Description: "Implement (or parallel slices + integrate) -> read-only review -> gated fix",
+		Steps:       []string{"impl", "integrate", "review", "fix"},
+		ScratchOK:   false,
+		DefaultGate: true,
+	},
+	{
+		Name:        "implement-accept",
+		ShortPrefix: "impl",
+		Description: "Implement (or parallel slices + integrate) -> writable frontier acceptance review & surgical fix",
+		Steps:       []string{"impl", "integrate", "accept"},
+		ScratchOK:   false,
+		DefaultGate: false,
+	},
+	{
+		Name:        "scout-build",
+		ShortPrefix: "scout",
+		Description: "Read-only scout -> gated build (single or parallel slices + integrate) -> review -> gated fix",
+		Steps:       []string{"scout", "impl", "integrate", "review", "fix"},
+		ScratchOK:   false,
+		DefaultGate: true,
+	},
+	{
+		Name:        "compare-judge",
+		ShortPrefix: "cmp",
+		Description: "Parallel isolated options -> judge verdict (read-only; works in repo or scratch)",
+		Steps:       []string{"option", "judge"},
+		ScratchOK:   true,
+		DefaultGate: false,
+	},
+}
+
+// BuiltInFlows lists the canonical built-in DAG flow names.
+var BuiltInFlows = []string{"plan-review", "implement-review", "implement-accept", "scout-build", "compare-judge"}
+
+// BuiltInFlowByName returns the static spec for a canonical built-in flow.
+func BuiltInFlowByName(name string) (BuiltInFlowSpec, bool) {
+	for _, f := range BuiltInFlowSpecs {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return BuiltInFlowSpec{}, false
+}
 
 // FlowPreset binds a built-in DAG flow to reusable role and gate defaults
 // ([flows.<name>]). No conditional graph syntax is accepted here.
@@ -364,7 +428,8 @@ func (c *Config) validateFlows() error {
 		if fp.Flow == "" {
 			return fmt.Errorf("%s: [%s]: flow is required (one of %s)", origin.where(), key, strings.Join(BuiltInFlows, ", "))
 		}
-		if !slices.Contains(BuiltInFlows, fp.Flow) {
+		spec, ok := BuiltInFlowByName(fp.Flow)
+		if !ok {
 			return fmt.Errorf("%s: [%s]: unknown built-in flow %q (want one of %s)",
 				c.leaves[joinKey([]string{"flows", name, "flow"})].origin.where(), key, fp.Flow, strings.Join(BuiltInFlows, ", "))
 		}
@@ -372,6 +437,10 @@ func (c *Config) validateFlows() error {
 			role := fp.Roles[step]
 			if !model.ValidName(step) {
 				return fmt.Errorf("%s: [%s]: invalid step name %q in roles", origin.where(), key, step)
+			}
+			if !slices.Contains(spec.Steps, step) {
+				return fmt.Errorf("%s: [%s]: flow %q has no step %q (valid steps: %s)",
+					origin.where(), key, fp.Flow, step, strings.Join(spec.Steps, ", "))
 			}
 			if role != "" && !model.ValidName(role) {
 				return fmt.Errorf("%s: [%s]: invalid role name %q for step %q", origin.where(), key, role, step)

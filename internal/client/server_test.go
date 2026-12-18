@@ -226,13 +226,16 @@ func TestRefusals(t *testing.T) {
 	if err := retryErr(e, s, "mine"); strings.Contains(err.Error(), "cancel") {
 		t.Fatalf("retry pending without overrides must not advise cancelling (which makes retry impossible): %v", err)
 	}
-	if _, err := s.Update(e.ctx, UpdateRequest{ID: "mine", Model: new("m2")}); err == nil || !strings.Contains(err.Error(), "retry") {
-		t.Fatalf("update pending attempt should point to retry with overrides, got: %v", err)
-	}
-	if ag, err := s.Retry(e.ctx, RetryRequest{ID: "mine", Model: new("m2")}); err != nil {
-		t.Fatalf("retry pending with overrides failed: %v", err)
+	// An unplaced pending attempt can now be updated cleanly in place.
+	if ag, err := s.Update(e.ctx, UpdateRequest{ID: "mine", Model: new("m2")}); err != nil {
+		t.Fatalf("update unplaced pending attempt failed: %v", err)
 	} else if ag.Model != "m2" {
-		t.Fatalf("re-targeted pending agent model = %q, want m2", ag.Model)
+		t.Fatalf("updated pending agent model = %q, want m2", ag.Model)
+	}
+	if ag, err := s.Retry(e.ctx, RetryRequest{ID: "mine", Model: new("m3")}); err != nil {
+		t.Fatalf("retry pending with overrides failed: %v", err)
+	} else if ag.Model != "m3" {
+		t.Fatalf("re-targeted pending agent model = %q, want m3", ag.Model)
 	}
 	if _, err := s.Cancel(e.ctx, CancelRequest{ID: "mine"}); err != nil {
 		t.Fatal(err)

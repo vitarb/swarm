@@ -93,6 +93,48 @@ type Attempt struct {
 // Active reports whether the attempt may still be using a node.
 func (a *Attempt) Active() bool { return a.Phase != PhaseFinished }
 
+// UnplacedRetired reports whether this attempt was retired before ever being
+// placed on a node and superseded by a newer task specification revision.
+func (a *Attempt) UnplacedRetired(specRev uint64) bool {
+	return a != nil && a.Node == "" && a.Phase == PhaseFinished &&
+		a.Result != nil && a.Result.Outcome == OutcomeStopped && a.SpecRev < specRev
+}
+
+// GoverningAttempt returns the latest attempt that still governs the task's
+// current specification. An unplaced attempt retired by a newer SpecRev ceases
+// to determine readiness so the task re-evaluates dependencies and hold state.
+func (t *Task) GoverningAttempt() *Attempt {
+	if t == nil || len(t.Attempts) == 0 {
+		return nil
+	}
+	cur := t.Attempts[len(t.Attempts)-1]
+	if cur.UnplacedRetired(t.SpecRev) {
+		return nil
+	}
+	return cur
+}
+
+// PlacedAttempts returns how many attempts of this task were actually placed
+// on a node (excluding unplaced created or retired attempts).
+func (t *Task) PlacedAttempts() int {
+	if t == nil {
+		return 0
+	}
+	n := 0
+	for _, a := range t.Attempts {
+		if a.Node != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// HasStartedAttempt reports whether any attempt of this task has ever been
+// placed on a node.
+func (t *Task) HasStartedAttempt() bool {
+	return t.PlacedAttempts() > 0
+}
+
 // ResolvedModel returns the concrete model selector executed by this attempt,
 // falling back to spec.Model (or the first preferred candidate in spec.Models)
 // when no placement resolution occurred yet.

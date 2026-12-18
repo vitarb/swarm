@@ -162,23 +162,23 @@ func leadTools(l client.Lead) []*tool {
 		},
 		{
 			name: "spawn_flow",
-			desc: "Expand a built-in DAG flow (plan-review, implement-review, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. " +
+			desc: "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. " +
 				"Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. " +
 				"Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. " +
 				"Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
 			params: []param{
-				{name: "flow", kind: kString, desc: "Built-in flow (plan-review, implement-review, scout-build, compare-judge) or [flows.<name>] preset."},
+				{name: "flow", kind: kString, desc: "Built-in flow (plan-review, implement-review, implement-accept, scout-build, compare-judge) or [flows.<name>] preset."},
 				{name: "task", kind: kString, desc: "Overall task description for the flow."},
 				{name: "prefix", kind: kString, desc: "Optional task id prefix (auto-generated without collisions when omitted)."},
 				{
 					name:         "slices",
 					kind:         kObjects,
-					desc:         "Optional parallel slices (builders in implement-review/scout-build, reviewers in plan-review, options in compare-judge).",
+					desc:         "Optional parallel slices (builders in implement-review/implement-accept/scout-build, reviewers in plan-review, options in compare-judge).",
 					itemParams:   flowSliceParams(),
 					itemRequired: []string{"task"},
 				},
 				{name: "roles", kind: kLabels, desc: "Optional per-step [roles.<name>] overrides (e.g. {\"review\": \"reviewer\", \"impl\": \"worker\"})."},
-				{name: "gate", kind: kBool, desc: "Override default held review/build gates (default true)."},
+				{name: "gate", kind: kBool, desc: "Override the flow's default gate setting (default true for plan-review/implement-review/scout-build; false for implement-accept/compare-judge)."},
 				{name: "from", kind: kStrings, desc: "Upstream agent ids whose code changes this flow builds on."},
 				{name: "ref", kind: kStrings, desc: "Upstream agent ids whose published files this flow references."},
 				{name: "workspace", kind: kString, desc: "Pass \"none\" for scratch flows (plan-review, compare-judge) outside git.", enum: []string{"none"}},
@@ -197,13 +197,13 @@ func leadTools(l client.Lead) []*tool {
 		{
 			name: "wait_agents",
 			desc: "Block until an agent settles (finished, and its checks too), a held gate becomes ready (including peer-proposed gates), " +
-				"a peer member joins/updates scope (peer_updates), a running agent stalls, or a message arrives. " +
-				"Pass wait_messages: true to wait for peer notes or updates even with zero tasks. " +
-				"Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means nothing happened yet.",
+				"a peer member joins/updates scope (peer_updates), a running agent stalls, or an actionable message arrives. " +
+				"With all: true, non-blocking worker notes are buffered and delivered together on settlement, actionable events, or timeout unless wait_messages: true is set. " +
+				"Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means no wake event occurred before the deadline (buffered notes may still accompany it).",
 			params: []param{
 				{name: "ids", kind: kStrings, desc: "Agents to wait for. Default: every agent this member/conversation started not yet reported settled."},
-				{name: "all", kind: kBool, desc: "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, or messages). Default: return when the first one settles."},
-				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks."},
+				{name: "all", kind: kBool, desc: "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, questions, or peer-lead notes; buffers non-blocking worker notes unless wait_messages is true). Default: return when the first one settles."},
+				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes during all: true)."},
 				{name: "timeout_seconds", kind: kInt, desc: "Longest to block. Default 600."},
 				{name: "stall_seconds", kind: kInt, desc: "Wake early if any running agent produces no output for this many seconds. 0 disables."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
@@ -246,11 +246,12 @@ func leadTools(l client.Lead) []*tool {
 		},
 		{
 			name: "update_agent",
-			desc: "Modify or release an unstarted (blocked or held) agent in place: set hold: false to release a ready gate, " +
-				"refine its prompt/role/model/resources, or rewire its from/ref dependencies before it starts. " +
+			desc: "Modify or release an unstarted (blocked, held, or unplaced pending) agent in place: set hold: false to release a ready gate, " +
+				"refine its prompt/role/model/resources, or rewire its from/ref dependencies before it starts on a node. " +
 				"Any joined member can do this. When releasing a gate peer-proposed or peer-edited, inspect its prompt first and pass expected_rev.",
 			params: []param{
 				{name: "id", kind: kString, desc: "Agent id."},
+				{name: "run", kind: kString, desc: "Optional run id to disambiguate the agent id."},
 				{name: "expected_rev", kind: kInt, desc: "Expected spec_rev (required when releasing another member's held gate)."},
 				{name: "hold", kind: kBool, desc: "Set false to release a held gate, or true to hold."},
 				{name: "title", kind: kString, desc: "New short label."},
@@ -283,6 +284,7 @@ func leadTools(l client.Lead) []*tool {
 				"role, harness/model/effort, prompt, from_conflict, resources, or placement atomically.",
 			params: []param{
 				{name: "id", kind: kString, desc: "Agent id."},
+				{name: "run", kind: kString, desc: "Optional run id to disambiguate the agent id."},
 				{name: "role", kind: kString, desc: "Override [roles.<name>] preset."},
 				{name: "harness", kind: kString, desc: "Override harness: claude, codex, agy or pi."},
 				{name: "model", kind: kString, desc: "Override model name."},
@@ -307,6 +309,7 @@ func leadTools(l client.Lead) []*tool {
 				"so downstream from/ref tasks can consume it while preserving the agent's true terminal state.",
 			params: []param{
 				{name: "id", kind: kString, desc: "Agent id."},
+				{name: "run", kind: kString, desc: "Optional run id to disambiguate the agent id."},
 				{name: "attempt", kind: kString, desc: "Optional attempt id to accept (defaults to deciding attempt)."},
 				{name: "reason", kind: kString, desc: "Why this partial output is accepted."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
@@ -318,7 +321,7 @@ func leadTools(l client.Lead) []*tool {
 		{
 			name:     "cancel_agent",
 			desc:     "Stop an agent and every agent it started. Returns its state.",
-			params:   []param{{name: "id", kind: kString, desc: "Agent id."}, {name: "reason", kind: kString, desc: "Why, for the record."}, {name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."}, {name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."}},
+			params:   []param{{name: "id", kind: kString, desc: "Agent id."}, {name: "run", kind: kString, desc: "Optional run id to disambiguate the agent id."}, {name: "reason", kind: kString, desc: "Why, for the record."}, {name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."}, {name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."}},
 			required: []string{"id"},
 			run:      data(l.Cancel),
 		},
@@ -330,6 +333,7 @@ func leadTools(l client.Lead) []*tool {
 				"Returns changed paths, exactness, includes, and any bypassed_checks when force is used.",
 			params: []param{
 				{name: "id", kind: kString, desc: "Agent id."},
+				{name: "run", kind: kString, desc: "Optional run id to disambiguate the agent id."},
 				{name: "expected_sha", kind: kString, desc: "The patch sha you reviewed, from wait_agents or inspect_agent."},
 				{name: "dry_run", kind: kBool, desc: "Only report what would change and whether it conflicts."},
 				{name: "force", kind: kBool, desc: "Bypass pending/failing required checks or apply a reviewed partial patch from a terminal non-done (or accepted) agent; bypassed checks are listed in bypassed_checks."},

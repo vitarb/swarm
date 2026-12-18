@@ -32,13 +32,37 @@ func EligibleNodes(spec model.RunSpec, views []api.NodeView) (names, reason stri
 		return "", "waiting for " + nodeNames(eligible) + " to finish updating"
 	}
 	w := wantFor(&run, &task, 0, "")
-	onlineCands := slices.DeleteFunc(expandCandidates(ready, w), func(c candidate) bool {
-		return c.node.concreteModelOffline(w.Harness, c.concrete)
-	})
+	onlineCands, offlineWhy := assessOnlineCandidates(w, ready)
 	if len(onlineCands) == 0 {
-		return "", offlineModelReason(ready, w)
+		return "", offlineWhy
 	}
 	return nodeNames(uniqueCandidateNodes(onlineCands)), ""
+}
+
+// assessOnlineCandidates filters expanded candidates against confirmed
+// api.ModelOffline probes. Models that are ready, sleeping (auto-wakeable),
+// loading, unknown, or unprobed remain viable.
+func assessOnlineCandidates(w Want, eligible []Offer) ([]candidate, string) {
+	allCands := expandCandidates(eligible, w)
+	online := slices.DeleteFunc(slices.Clone(allCands), func(c candidate) bool {
+		return c.node.concreteModelOffline(w.Harness, c.concrete)
+	})
+	if len(online) == 0 {
+		return nil, offlineModelReason(eligible, w)
+	}
+	return online, ""
+}
+
+// offlineDeclarationWarning returns an actionable warning when every currently
+// eligible live node has all candidate models for w confirmed api.ModelOffline.
+// Sleeping (auto-wakeable), loading, unknown, and unprobed models never warn.
+func offlineDeclarationWarning(w Want, nodes map[model.NodeID]*NodeState, now time.Time, live func(*NodeState) bool) string {
+	eligible, _ := filter(w, offers(nodes, now, live))
+	if len(eligible) == 0 {
+		return ""
+	}
+	_, offlineWhy := assessOnlineCandidates(w, eligible)
+	return offlineWhy
 }
 
 // step is one placement criterion. why explains, given the nodes that passed

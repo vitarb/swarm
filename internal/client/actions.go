@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -181,8 +182,36 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		} else {
 			res.Fleet = fleetInfos(nodes)
 		}
+		if w := s.clientDriftWarning(); w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
 	}
 	return res, nil
+}
+
+// clientDriftWarning reports when a long-lived client/MCP process is running a
+// replaced binary or differs from a same-platform server binary SHA.
+func (s *Session) clientDriftWarning() string {
+	if s.checkStale != nil {
+		if w := s.checkStale(); w != "" {
+			return w
+		}
+	}
+	h := s.serverHealth
+	if h != nil && s.selfSHA != "" && h.BinarySHA != "" &&
+		h.OS == runtime.GOOS && h.Arch == runtime.GOARCH &&
+		!strings.EqualFold(s.selfSHA, h.BinarySHA) {
+		shortSelf := s.selfSHA
+		if len(shortSelf) > 12 {
+			shortSelf = shortSelf[:12]
+		}
+		shortSrv := h.BinarySHA
+		if len(shortSrv) > 12 {
+			shortSrv = shortSrv[:12]
+		}
+		return fmt.Sprintf("this swarm client/MCP process (sha %s) differs from the running server (sha %s); restart/reconnect your MCP host session to pick up current tools and fixes", shortSelf, shortSrv)
+	}
+	return ""
 }
 
 func runInfoOf(v *api.RunView) RunInfo {
@@ -315,7 +344,7 @@ func fleetInfos(nodes []api.NodeView) []FleetNode {
 			Outdated:     n.Outdated,
 			Problems:     slices.Clone(n.Info.Problems),
 			ModelLimits:  maps.Clone(n.Info.ModelLimits),
-			ActiveModels: maps.Clone(n.ActiveModels),
+			ActiveModels: slices.Clone(n.ActiveModels),
 		}
 		for _, inf := range n.Inference {
 			if inf.Model == "" {
@@ -427,7 +456,7 @@ func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, erro
 		// Reject a qualified id that names a different run than --run BEFORE
 		// any lookup, so a mutation can never land on the wrong run; the
 		// mutation lookup itself keeps the session restrictions.
-		targetID, err := InspectTargetID(r.To, r.Run)
+		targetID, err := TargetID(r.To, r.Run)
 		if err != nil {
 			return nil, err
 		}
@@ -550,6 +579,11 @@ func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
 	if r.ID == "" {
 		return nil, errors.New("id is required")
 	}
+	targetID, err := TargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = targetID
 	if r.Harness != nil && *r.Harness != "" && !knownHarness(*r.Harness) {
 		return nil, fmt.Errorf("harness %q is not one of claude, codex, agy, pi", *r.Harness)
 	}
@@ -564,7 +598,7 @@ func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(f.task.Attempts) > 0 {
+	if f.task.HasStartedAttempt() {
 		next := s.hints.wait(r.ID)
 		if f.task.State.Terminal() {
 			next = s.redo(f.view.Run, f.task, false)
@@ -725,6 +759,11 @@ func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
 // Cancel stops an agent and everything it started; the server cascades to
 // its descendants and to agents that build on it.
 func (s *Session) Cancel(ctx context.Context, r CancelRequest) (*Agent, error) {
+	targetID, err := TargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = targetID
 	f, _, err := s.lookup(ctx, r.ID)
 	if err != nil {
 		return nil, err
@@ -762,6 +801,11 @@ func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
 	if r.ID == "" {
 		return nil, errors.New("id is required")
 	}
+	targetID, err := TargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = targetID
 	if r.Harness != nil && *r.Harness != "" && !knownHarness(*r.Harness) {
 		return nil, fmt.Errorf("harness %q is not one of claude, codex, agy, pi", *r.Harness)
 	}
@@ -836,6 +880,11 @@ func (s *Session) Accept(ctx context.Context, r AcceptRequest) (*Agent, error) {
 	if r.ID == "" {
 		return nil, errors.New("id is required")
 	}
+	targetID, err := TargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = targetID
 	f, _, err := s.lookup(ctx, r.ID)
 	if err != nil {
 		return nil, err

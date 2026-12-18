@@ -223,20 +223,20 @@ func TestPlace(t *testing.T) {
 		{
 			name:  "memory is never overcommitted",
 			wants: []Want{want("a", 1, 2048)}, holds: []Holding{hold("x", "n1", 1, 7000)}, nodes: []Offer{big},
-			missed: map[string]string{"a": "waiting for capacity on n1"}, starve: map[string]bool{"a": false},
+			missed: map[string]string{"a": "waiting for capacity on n1 (memory 7000+2048/8192 MiB)"}, starve: map[string]bool{"a": false},
 		},
 		{
 			name:  "cpu may be overcommitted up to the node's factor",
 			wants: []Want{want("a", 2, 1024), want("b", 2, 1024)}, holds: []Holding{hold("x", "n1", 2, 1024)},
 			nodes:  []Offer{with(offer("n1", 2, 8192, 8), func(o *Offer) { o.Info.CPUOvercommit = 2 })},
-			placed: []string{"a@n1"}, missed: map[string]string{"b": "waiting for capacity on n1"},
+			placed: []string{"a@n1"}, missed: map[string]string{"b": "waiting for capacity on n1 (cpu 4+2/4)"},
 			starve: map[string]bool{"b": false},
 		},
 		{
 			name:  "node max_tasks",
 			wants: []Want{want("a", 1, 1024)}, holds: []Holding{hold("x", "n1", 1, 1024)},
 			nodes:  []Offer{offer("n1", 4, 8192, 1)},
-			missed: map[string]string{"a": "waiting for capacity on n1"}, starve: map[string]bool{"a": false},
+			missed: map[string]string{"a": "waiting for capacity on n1 (max_tasks 1/1: claude×1)"}, starve: map[string]bool{"a": false},
 		},
 		{
 			name: "run max_parallel",
@@ -264,7 +264,7 @@ func TestPlace(t *testing.T) {
 			name:  "node max_concurrent holds the harness on that node",
 			wants: []Want{want("a", 1, 1024)}, holds: []Holding{hold("x", "n1", 1, 1024)},
 			nodes:  []Offer{claudeCap(offer("n1", 4, 8192, 4), 1)},
-			missed: map[string]string{"a": "waiting for capacity on n1"}, starve: map[string]bool{"a": false},
+			missed: map[string]string{"a": "waiting for capacity on n1 (claude max_concurrent 1/1)"}, starve: map[string]bool{"a": false},
 		},
 		{
 			name:  "node max_concurrent picks a node without the limit",
@@ -315,7 +315,7 @@ func TestPlace(t *testing.T) {
 			name:  "waiting attempts keep their memory and starve the task",
 			wants: []Want{want("a", 1, 1024)}, holds: []Holding{waitingHold("x", "n1", 1, 8000)},
 			nodes:  []Offer{big},
-			missed: map[string]string{"a": "waiting for capacity on n1"}, starve: map[string]bool{"a": true},
+			missed: map[string]string{"a": "waiting for capacity on n1 (memory 8000+1024/8192 MiB)"}, starve: map[string]bool{"a": true},
 		},
 		// Rank.
 		{
@@ -349,7 +349,7 @@ func TestPlace(t *testing.T) {
 			wants:  []Want{wantWith("a", func(w *Want) { w.Avoid = map[model.NodeID]bool{"n1": true} })},
 			holds:  []Holding{hold("x", "n2", 1, 1024)},
 			nodes:  []Offer{offer("n1", 4, 8192, 1), offer("n2", 4, 8192, 1)},
-			missed: map[string]string{"a": "waiting for capacity on n2"},
+			missed: map[string]string{"a": "waiting for capacity on n2 (max_tasks 1/1: claude×1)"},
 			starve: map[string]bool{"a": false}, // x on n2 will finish
 		},
 		{
@@ -373,14 +373,14 @@ func TestPlace(t *testing.T) {
 				wantWith("old", func(w *Want) { w.Run = "r2" }),
 			},
 			nodes: []Offer{offer("n1", 4, 8192, 1)}, placed: []string{"old@n1"},
-			missed: map[string]string{"young": "waiting for capacity on n1"},
+			missed: map[string]string{"young": "waiting for capacity on n1 (max_tasks 1/1: claude×1)"},
 			starve: map[string]bool{"young": false}, // the attempt placed this pass will finish
 		},
 		{
 			name:  "a task that does not fit does not block later ones",
 			wants: []Want{want("huge", 4, 8000), wantWith("small", func(w *Want) { w.Declared = t0.Add(time.Second) })},
 			holds: []Holding{hold("x", "n1", 1, 1024)}, nodes: []Offer{big},
-			placed: []string{"small@n1"}, missed: map[string]string{"huge": "waiting for capacity on n1"},
+			placed: []string{"small@n1"}, missed: map[string]string{"huge": "waiting for capacity on n1 (memory 1024+8000/8192 MiB)"},
 			starve: map[string]bool{"huge": false},
 		},
 	}

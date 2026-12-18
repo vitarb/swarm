@@ -163,7 +163,7 @@ func TestRestartThroughUnit(t *testing.T) {
 	}
 
 	var stderr bytes.Buffer
-	if _, _, err := connect(t.Context(), cfg, Options{Getenv: getenv, Version: "v2", Stderr: &stderr}); err != nil {
+	if _, _, _, err := connect(t.Context(), cfg, Options{Getenv: getenv, Version: "v2", Stderr: &stderr}); err != nil {
 		t.Fatal(err)
 	}
 	unit := config.AppName + ".service"

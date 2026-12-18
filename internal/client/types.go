@@ -230,7 +230,7 @@ type FleetNode struct {
 	Problems     []string                `json:"problems,omitempty"`
 	Harnesses    map[string]FleetHarness `json:"harnesses,omitempty"`
 	ModelLimits  map[string]int          `json:"model_limits,omitempty"`
-	ActiveModels map[string]int          `json:"active_models,omitempty"`
+	ActiveModels []api.ActiveModel       `json:"active_models,omitempty"`
 	Inference    []FleetModel            `json:"inference,omitempty"`
 }
 
@@ -264,6 +264,7 @@ type StatusResult struct {
 	Fleet             []FleetNode          `json:"fleet,omitempty"`
 	FleetError        string               `json:"fleet_error,omitempty"`
 	Budget            *BudgetInfo          `json:"budget,omitempty"`
+	Warnings          []string             `json:"warnings,omitempty"`
 }
 
 // SpawnRequest describes one agent. Only Task is required: everything else
@@ -426,6 +427,7 @@ type SpawnFlowResult struct {
 type UpdateRequest struct {
 	Dir            string             `json:"dir,omitempty"`
 	Session        string             `json:"session,omitempty"`
+	Run            string             `json:"run,omitempty"`
 	ID             string             `json:"id"`
 	ExpectedRev    uint64             `json:"expected_rev,omitempty"`
 	Title          *string            `json:"title,omitempty"`
@@ -453,6 +455,7 @@ type UpdateRequest struct {
 type RetryRequest struct {
 	Dir            string             `json:"dir,omitempty"`
 	Session        string             `json:"session,omitempty"`
+	Run            string             `json:"run,omitempty"`
 	ID             string             `json:"id"`
 	Role           *string            `json:"role,omitempty"`
 	Harness        *string            `json:"harness,omitempty"`
@@ -472,6 +475,7 @@ type RetryRequest struct {
 type AcceptRequest struct {
 	Dir     string `json:"dir,omitempty"`
 	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
 	ID      string `json:"id"`
 	Attempt string `json:"attempt,omitempty"` // optional; defaults to deciding attempt
 	Reason  string `json:"reason,omitempty"`
@@ -724,6 +728,7 @@ type File struct {
 type CancelRequest struct {
 	Dir     string `json:"dir,omitempty"`
 	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
 	ID      string `json:"id"`
 	Reason  string `json:"reason,omitempty"`
 }
@@ -734,6 +739,7 @@ type CancelRequest struct {
 type ApplyRequest struct {
 	Dir         string `json:"dir,omitempty"`
 	Session     string `json:"session,omitempty"`
+	Run         string `json:"run,omitempty"`
 	ID          string `json:"id"`
 	ExpectedSHA string `json:"expected_sha"`
 	DryRun      bool   `json:"dry_run,omitempty"` // say what would change and whether it conflicts; write nothing

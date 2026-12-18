@@ -40,21 +40,23 @@ func cgroupDirFrom(procFile, mount string) (string, error) {
 
 // Sample is one reading of a cgroup. Zero means not available.
 type Sample struct {
-	Time        time.Time `json:"t"`
-	Point       string    `json:"point,omitempty"`        // "start", "exit", or empty for periodic samples
-	CPUUsec     int64     `json:"cpu_usec,omitempty"`     // cumulative
-	MemoryBytes int64     `json:"memory_bytes,omitempty"` // current; never in the exit sample
-	PeakBytes   int64     `json:"peak_bytes,omitempty"`
-	PIDs        int64     `json:"pids,omitempty"`
+	Time          time.Time `json:"t"`
+	Point         string    `json:"point,omitempty"`        // "start", "exit", or empty for periodic samples
+	CPUUsec       int64     `json:"cpu_usec,omitempty"`     // cumulative
+	MemoryBytes   int64     `json:"memory_bytes,omitempty"` // current; never in the exit sample
+	PeakBytes     int64     `json:"peak_bytes,omitempty"`
+	PIDs          int64     `json:"pids,omitempty"`
+	PIDsMaxEvents int64     `json:"pids_max_events,omitempty"` // cumulative cgroup v2 pids.events "max" hits
 }
 
-// ReadSample reads cpu.stat, memory.current, memory.peak and pids.current.
+// ReadSample reads cpu.stat, memory.current, memory.peak, pids.current and pids.events.
 func ReadSample(dir string) Sample {
 	s := Sample{Time: time.Now()}
 	s.CPUUsec = keyedValue(filepath.Join(dir, "cpu.stat"), "usage_usec")
 	s.MemoryBytes = fileInt(filepath.Join(dir, "memory.current"))
 	s.PeakBytes = fileInt(filepath.Join(dir, "memory.peak"))
 	s.PIDs = fileInt(filepath.Join(dir, "pids.current"))
+	s.PIDsMaxEvents = keyedValue(filepath.Join(dir, "pids.events"), "max")
 	return s
 }
 

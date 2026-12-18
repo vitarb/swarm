@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,17 +183,19 @@ func TestEngineAliasAssignmentHoldingsAndStats(t *testing.T) {
 		t.Fatalf("gpuB assignment = %+v", p2.Assignments)
 	}
 
-	// ActiveModels on Nodes() reflects the concrete resolved models.
+	// ActiveModels on Nodes() reflects the concrete resolved models with locality.
 	nodes := h.e.Nodes()
 	byID := map[model.NodeID]api.NodeView{}
 	for _, n := range nodes {
 		byID[n.ID] = n
 	}
-	if byID["gpu-a"].ActiveModels["qwen4-local/qwen4-35b-mxfp8"] != 1 {
-		t.Fatalf("gpuA active_models = %+v", byID["gpu-a"].ActiveModels)
+	wantA := []api.ActiveModel{{Harness: "pi", Model: "qwen4-local/qwen4-35b-mxfp8", Locality: api.LocalityLocal, Count: 1}}
+	if !slices.Equal(byID["gpu-a"].ActiveModels, wantA) {
+		t.Fatalf("gpuA active_models = %+v, want %+v", byID["gpu-a"].ActiveModels, wantA)
 	}
-	if byID["gpu-b"].ActiveModels["qwen4-local/qwen4-35b"] != 1 {
-		t.Fatalf("gpuB active_models = %+v", byID["gpu-b"].ActiveModels)
+	wantB := []api.ActiveModel{{Harness: "pi", Model: "qwen4-local/qwen4-35b", Locality: api.LocalityLocal, Count: 1}}
+	if !slices.Equal(byID["gpu-b"].ActiveModels, wantB) {
+		t.Fatalf("gpuB active_models = %+v, want %+v", byID["gpu-b"].ActiveModels, wantB)
 	}
 
 	// Finish both attempts and confirm Stats separates concrete models honestly.

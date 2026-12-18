@@ -234,7 +234,7 @@ func TestBusyClusterIsNotUnschedulable(t *testing.T) {
 	h.declare(run, Caller{}, agentReq("a"), agentReq("b"))
 	a := n.assigned()[0]
 	n.start(a)
-	if why := h.view(run).Pending["b"]; why != "waiting for capacity on n1" {
+	if why := h.view(run).Pending["b"]; why != "waiting for capacity on n1 (max_tasks 1/1: claude×1)" {
 		t.Errorf("pending reason %q", why)
 	}
 	for range 30 {
@@ -424,7 +424,7 @@ func TestPrepareRetryWaitsForBusyUntriedNode(t *testing.T) {
 	if st := h.state(run, "a"); st != model.StatePending {
 		t.Fatalf("a is %s after 20 minutes behind busy n2, want pending", st)
 	}
-	if why := h.view(run).Pending["a"]; why != "waiting for capacity on n2" {
+	if why := h.view(run).Pending["a"]; why != "waiting for capacity on n2 (max_tasks 1/1: claude×1)" {
 		t.Errorf("pending reason %q", why)
 	}
 	n2.done(x)

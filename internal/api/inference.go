@@ -34,6 +34,50 @@ const (
 	ModelUnknown  = "unknown"
 )
 
+// Active-model locality tiers reported on NodeView.
+const (
+	LocalityLocal   = "local"
+	LocalityCloud   = "cloud"
+	LocalityUnknown = "unknown"
+)
+
+// ActiveModel summarizes active non-waiting attempts for one (harness, model)
+// pair on a node, preserving explicit locality instead of assuming every model
+// is local.
+type ActiveModel struct {
+	Harness  string `json:"harness,omitempty"`
+	Model    string `json:"model"`
+	Locality string `json:"locality,omitempty"` // local, cloud, or unknown
+	Count    int    `json:"count"`
+}
+
+// ModelLocality classifies an active (harness, selector) pair using the node's
+// probed local inference inventory first and provider prefixes second. Bare Pi
+// selectors absent from inference stay LocalityUnknown rather than guessing.
+func ModelLocality(harness, selector string, inference []InferenceModel) string {
+	switch harness {
+	case "claude", "codex", "agy":
+		return LocalityCloud
+	case "pi":
+		if selector != "" {
+			for _, inf := range inference {
+				if inf.Model == selector {
+					return LocalityLocal
+				}
+			}
+			if provider, _, ok := strings.Cut(selector, "/"); ok {
+				if provider == "local" || provider == "ollama" || strings.HasSuffix(provider, "-local") {
+					return LocalityLocal
+				}
+				return LocalityCloud
+			}
+		}
+		return LocalityUnknown
+	default:
+		return LocalityUnknown
+	}
+}
+
 // CanSummarize is a candidate filter. The node must verify availability
 // again before generation, including occupancy when it can't be sampled.
 func (m InferenceModel) CanSummarize() bool {

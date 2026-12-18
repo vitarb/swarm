@@ -31,11 +31,11 @@ const (
 // this machine and not running, it is started: through the user's systemd
 // unit if one is installed, else as a detached `swarm server`. A local server
 // left over from another build of swarm is restarted, once.
-func connect(ctx context.Context, cfg *config.Config, o Options) (*api.Client, *os.Process, error) {
+func connect(ctx context.Context, cfg *config.Config, o Options) (*api.Client, *os.Process, *api.Health, error) {
 	addr, getenv := cfg.Client.Server, o.Getenv
 	probe, err := api.New(addr, "", api.WithTimeout(5*time.Second))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	local, auto := loopback(addr), getenv("SWARM_NO_AUTOSTART") != "1"
 	var started *os.Process
@@ -43,26 +43,26 @@ func connect(ctx context.Context, cfg *config.Config, o Options) (*api.Client, *
 	switch {
 	case err != nil:
 		if !refused(err) || !local || !auto {
-			return nil, nil, fmt.Errorf("the swarm server at %s does not answer (%v); start it with `%s server`, "+
+			return nil, nil, nil, fmt.Errorf("the swarm server at %s does not answer (%v); start it with `%s server`, "+
 				"or set [client] server in %s", addr, err, selfName(o.Self), config.MachineFile(getenv))
 		}
 		if started, h, err = startServer(ctx, cfg, getenv, o.Self, probe); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-	case local && auto && stale(h, o.Version):
+	case local && auto && !o.NoAutoRestart && stale(h, o.Version):
 		was := h
 		if started, h, err = restartServer(ctx, cfg, getenv, o.Self, probe, h); err != nil {
-			return nil, started, err
+			return nil, started, nil, err
 		}
 		fmt.Fprintf(o.Stderr, "swarm: restarted the local server (was %s, now %s)\n", describe(was, h), describe(h, was))
 	}
 	if h.Protocol != api.ProtocolVersion {
-		return nil, started, protocolErr(addr, h, o.Version, local)
+		return nil, started, h, protocolErr(addr, h, o.Version, local)
 	}
 	token, err := readToken(cfg, getenv)
 	if err != nil {
 		if !local || isWorkerEnrolled(cfg, getenv) {
-			return nil, started, err
+			return nil, started, h, err
 		}
 		token = "" // the server admits calls from its own machine without one
 	}
@@ -76,7 +76,7 @@ func connect(ctx context.Context, cfg *config.Config, o Options) (*api.Client, *
 		}
 		return readToken(fresh, getenv)
 	}))
-	return c, started, err
+	return c, started, h, err
 }
 
 // stale reports a server from another build: another protocol, or another

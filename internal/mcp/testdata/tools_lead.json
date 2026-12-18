@@ -411,13 +411,13 @@
     },
     {
       "name": "spawn_flow",
-      "description": "Expand a built-in DAG flow (plan-review, implement-review, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
+      "description": "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "flow": {
             "type": "string",
-            "description": "Built-in flow (plan-review, implement-review, scout-build, compare-judge) or [flows.<name>] preset."
+            "description": "Built-in flow (plan-review, implement-review, implement-accept, scout-build, compare-judge) or [flows.<name>] preset."
           },
           "task": {
             "type": "string",
@@ -429,7 +429,7 @@
           },
           "slices": {
             "type": "array",
-            "description": "Optional parallel slices (builders in implement-review/scout-build, reviewers in plan-review, options in compare-judge).",
+            "description": "Optional parallel slices (builders in implement-review/implement-accept/scout-build, reviewers in plan-review, options in compare-judge).",
             "items": {
               "type": "object",
               "properties": {
@@ -473,7 +473,7 @@
           },
           "gate": {
             "type": "boolean",
-            "description": "Override default held review/build gates (default true)."
+            "description": "Override the flow's default gate setting (default true for plan-review/implement-review/scout-build; false for implement-accept/compare-judge)."
           },
           "from": {
             "type": "array",
@@ -538,7 +538,7 @@
     },
     {
       "name": "wait_agents",
-      "description": "Block until an agent settles (finished, and its checks too), a held gate becomes ready (including peer-proposed gates), a peer member joins/updates scope (peer_updates), a running agent stalls, or a message arrives. Pass wait_messages: true to wait for peer notes or updates even with zero tasks. Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means nothing happened yet.",
+      "description": "Block until an agent settles (finished, and its checks too), a held gate becomes ready (including peer-proposed gates), a peer member joins/updates scope (peer_updates), a running agent stalls, or an actionable message arrives. With all: true, non-blocking worker notes are buffered and delivered together on settlement, actionable events, or timeout unless wait_messages: true is set. Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means no wake event occurred before the deadline (buffered notes may still accompany it).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -551,11 +551,11 @@
           },
           "all": {
             "type": "boolean",
-            "description": "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, or messages). Default: return when the first one settles."
+            "description": "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, questions, or peer-lead notes; buffers non-blocking worker notes unless wait_messages is true). Default: return when the first one settles."
           },
           "wait_messages": {
             "type": "boolean",
-            "description": "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks."
+            "description": "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes during all: true)."
           },
           "timeout_seconds": {
             "type": "integer",
@@ -674,13 +674,17 @@
     },
     {
       "name": "update_agent",
-      "description": "Modify or release an unstarted (blocked or held) agent in place: set hold: false to release a ready gate, refine its prompt/role/model/resources, or rewire its from/ref dependencies before it starts. Any joined member can do this. When releasing a gate peer-proposed or peer-edited, inspect its prompt first and pass expected_rev.",
+      "description": "Modify or release an unstarted (blocked, held, or unplaced pending) agent in place: set hold: false to release a ready gate, refine its prompt/role/model/resources, or rewire its from/ref dependencies before it starts on a node. Any joined member can do this. When releasing a gate peer-proposed or peer-edited, inspect its prompt first and pass expected_rev.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
             "description": "Agent id."
+          },
+          "run": {
+            "type": "string",
+            "description": "Optional run id to disambiguate the agent id."
           },
           "expected_rev": {
             "type": "integer",
@@ -800,6 +804,10 @@
             "type": "string",
             "description": "Agent id."
           },
+          "run": {
+            "type": "string",
+            "description": "Optional run id to disambiguate the agent id."
+          },
           "role": {
             "type": "string",
             "description": "Override [roles.<name>] preset."
@@ -880,6 +888,10 @@
             "type": "string",
             "description": "Agent id."
           },
+          "run": {
+            "type": "string",
+            "description": "Optional run id to disambiguate the agent id."
+          },
           "attempt": {
             "type": "string",
             "description": "Optional attempt id to accept (defaults to deciding attempt)."
@@ -913,6 +925,10 @@
             "type": "string",
             "description": "Agent id."
           },
+          "run": {
+            "type": "string",
+            "description": "Optional run id to disambiguate the agent id."
+          },
           "reason": {
             "type": "string",
             "description": "Why, for the record."
@@ -941,6 +957,10 @@
           "id": {
             "type": "string",
             "description": "Agent id."
+          },
+          "run": {
+            "type": "string",
+            "description": "Optional run id to disambiguate the agent id."
           },
           "expected_sha": {
             "type": "string",

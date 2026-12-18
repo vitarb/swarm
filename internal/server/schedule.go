@@ -79,13 +79,10 @@ func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[strin
 		// Never place onto a candidate whose probed local model is confirmed offline
 		// (ECONNREFUSED or unloaded); hold pending until a ready/sleeping candidate
 		// frees up or a local model comes online.
-		allCands := expandCandidates(cand, w)
-		onlineCands := slices.DeleteFunc(slices.Clone(allCands), func(c candidate) bool {
-			return c.node.concreteModelOffline(w.Harness, c.concrete)
-		})
+		onlineCands, offlineWhy := assessOnlineCandidates(w, cand)
 		if len(onlineCands) == 0 {
 			plan.Missed[w.Attempt] = Miss{
-				Reason:  offlineModelReason(cand, w),
+				Reason:  offlineWhy,
 				Starved: true,
 			}
 			continue
@@ -103,7 +100,7 @@ func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[strin
 			idleUpdating := slices.ContainsFunc(onlineNodes, func(n Offer) bool {
 				return n.Updating && !n.UpdateStalled && ld.tasks[n.ID] == 0 && ld.waiting[n.ID] == 0
 			})
-			reason := "waiting for capacity on " + nodeNames(onlineNodes)
+			reason := ld.capacityReason(onlineNodes, onlineCands, w)
 			if updating && !slices.ContainsFunc(onlineNodes, func(n Offer) bool { return !n.Updating }) {
 				reason = "waiting for " + nodeNames(onlineNodes) + " to finish updating"
 			} else if mReason := ld.modelCapReason(onlineCands, w); mReason != "" {
@@ -380,6 +377,67 @@ func (ld *load) fitsCapacity(n Offer, w Want) bool {
 		return false
 	}
 	return true
+}
+
+func (ld *load) capacityReason(nodes []Offer, cands []candidate, w Want) string {
+	base := "waiting for capacity on " + nodeNames(nodes)
+	// Keep the explanation concise when multiple nodes are involved or a single
+	// node hits a specific load ceiling.
+	var details []string
+	for _, n := range nodes {
+		if n.Updating {
+			continue
+		}
+		if d := ld.nodeBlockDetail(n, w); d != "" {
+			if len(nodes) > 1 {
+				details = append(details, fmt.Sprintf("%s: %s", n.ID, d))
+			} else {
+				details = append(details, d)
+			}
+		}
+	}
+	if len(details) == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s (%s)", base, strings.Join(details, "; "))
+}
+
+func (ld *load) nodeBlockDetail(n Offer, w Want) string {
+	limit := n.Info.Harnesses[w.Harness].MaxConcurrent
+	switch {
+	case n.Info.MaxTasks > 0 && ld.tasks[n.ID] >= n.Info.MaxTasks:
+		msg := fmt.Sprintf("max_tasks %d/%d", ld.tasks[n.ID], n.Info.MaxTasks)
+		if breakdown := ld.nodeHarnessSummary(n.ID); breakdown != "" {
+			msg += ": " + breakdown
+		}
+		return msg
+	case w.Harness != "" && limit > 0 && ld.nodeHarness[nodeHarnessKey{n.ID, w.Harness}] >= limit:
+		return fmt.Sprintf("%s max_concurrent %d/%d", w.Harness, ld.nodeHarness[nodeHarnessKey{n.ID, w.Harness}], limit)
+	case ld.mem[n.ID]+w.Res.MemoryMiB > n.Info.MemoryMiB:
+		return fmt.Sprintf("memory %d+%d/%d MiB", ld.mem[n.ID], w.Res.MemoryMiB, n.Info.MemoryMiB)
+	case ld.cpu[n.ID]+w.Res.CPU > cpuCap(n.Info):
+		return fmt.Sprintf("cpu %g+%g/%g", ld.cpu[n.ID], w.Res.CPU, cpuCap(n.Info))
+	}
+	return ""
+}
+
+func (ld *load) nodeHarnessSummary(id model.NodeID) string {
+	var parts []string
+	for _, h := range []string{"pi", "codex", "claude", "agy"} {
+		if c := ld.nodeHarness[nodeHarnessKey{id, h}]; c > 0 {
+			parts = append(parts, fmt.Sprintf("%s×%d", h, c))
+		}
+	}
+	if checks := ld.tasks[id]; checks > 0 {
+		sum := 0
+		for _, h := range []string{"pi", "codex", "claude", "agy"} {
+			sum += ld.nodeHarness[nodeHarnessKey{id, h}]
+		}
+		if rem := checks - sum; rem > 0 {
+			parts = append(parts, fmt.Sprintf("checks×%d", rem))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (ld *load) modelCapReason(cands []candidate, w Want) string {

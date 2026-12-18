@@ -316,7 +316,7 @@ func TestDecide(t *testing.T) {
 				return markStarved(cluster(liveNode("n1", nodeInfo(1, 4, 1024, 1), waiting("r1-1"))), "r1-2", t0)
 			},
 			now:  mins(10) + time.Second,
-			want: []string{"finish r1-2 failed unschedulable: waiting for capacity on n1"},
+			want: []string{"finish r1-2 failed unschedulable: waiting for capacity on n1 (memory 1024+1024/1024 MiB)"},
 		},
 		{
 			name: "waiting at the run's parallel cap is not starvation",
@@ -535,7 +535,7 @@ func TestDecidePendingReasons(t *testing.T) {
 	_, d := settleRun(t, b.run, cl, t0)
 	want := map[model.TaskID]string{
 		"gpu": "no machine has label gpu=true",
-		"big": "waiting for capacity on n1",
+		"big": "waiting for capacity on n1 (memory 3024+4096/5000 MiB)",
 	}
 	if len(d.Pending) != len(want) || d.Pending["gpu"] != want["gpu"] || d.Pending["big"] != want["big"] {
 		t.Errorf("pending = %v, want %v", d.Pending, want)

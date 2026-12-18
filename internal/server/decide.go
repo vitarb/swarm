@@ -175,14 +175,14 @@ func nextAttempt(run *model.Run, t *model.Task) (cause string, ok bool) {
 	if anc, _ := run.SettledAncestor(t.Spec.ID); anc != "" {
 		return "", false
 	}
-	a := t.Current()
+	a := t.GoverningAttempt()
 	switch {
 	case a == nil:
 		_, _, ready := run.WinningInputs(t.Spec.ID)
 		return model.CauseInitial, ready
 	case a.Active() && a.Lost == nil:
 		return "", false
-	case len(t.Attempts) >= run.Spec.Policy.MaxAttempts:
+	case !run.WithinAutoRetryBudget(t):
 		return "", false
 	case a.Active():
 		return model.CauseLost, true
