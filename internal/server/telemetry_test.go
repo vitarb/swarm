@@ -149,3 +149,51 @@ func TestTelemetryHostSampleRingBuffer(t *testing.T) {
 		t.Fatalf("offline node kept history: state=%s len=%d", nodes[0].State, len(nodes[0].History))
 	}
 }
+
+func TestRetryPendingWithOverridesRetargetsWithoutCancellingDependents(t *testing.T) {
+	h := newHarness(t)
+	infoA := nodeInfo(1, 8, 16384, 4)
+	infoA.Labels = map[string]string{"gpu": "ready"}
+	nA := h.node("alpha", infoA)
+	infoB := nodeInfo(1, 8, 16384, 4)
+	infoB.Labels = map[string]string{"gpu": "offline"}
+	h.node("beta", infoB)
+	if err := h.e.Drain("beta", true); err != nil {
+		t.Fatalf("Drain beta: %v", err)
+	}
+	run := h.run(testSpec())
+
+	w1 := agentReq("w1")
+	w1.Placement = model.Placement{Labels: map[string]string{"gpu": "offline"}}
+	w2 := agentReq("w2", "w1")
+	h.declare(run, Caller{}, w1, w2)
+
+	if got := h.task(run, "w1").State; got != model.StatePending {
+		t.Fatalf("w1 state = %s, want pending", got)
+	}
+	firstAttempt := h.task(run, "w1").Current()
+	if firstAttempt == nil || firstAttempt.Phase != model.PhaseCreated {
+		t.Fatalf("w1 current attempt = %+v, want PhaseCreated", firstAttempt)
+	}
+
+	readyLabels := map[string]string{"gpu": "ready"}
+	if _, err := h.e.Retry(run, Caller{}, "w1", api.RetryRequest{
+		ExpectedRev: h.task(run, "w1").SpecRev,
+		Placement:   &api.PlacementPatch{Labels: &readyLabels},
+	}); err != nil {
+		t.Fatalf("Retry pending with overrides: %v", err)
+	}
+	tk := h.task(run, "w1")
+	if tk.State != model.StatePlaced {
+		t.Fatalf("w1 state after re-target = %s, want placed", tk.State)
+	}
+	if len(tk.Attempts) != 2 || tk.Attempts[0].Result == nil || tk.Attempts[0].Result.Outcome != model.OutcomeStopped {
+		t.Fatalf("expected attempt 1 stopped and attempt 2 placed, got %+v", tk.Attempts)
+	}
+	if got := h.task(run, "w2").State; got != model.StateBlocked {
+		t.Fatalf("downstream w2 state = %s, want blocked (must not cancel)", got)
+	}
+	if ids := nA.assigned(); len(ids) != 1 || ids[0] != tk.Attempts[1].ID {
+		t.Fatalf("node assigned = %v, want [%s]", ids, tk.Attempts[1].ID)
+	}
+}

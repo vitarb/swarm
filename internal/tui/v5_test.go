@@ -83,6 +83,12 @@ func TestV5BroadcastRecipientAndMemberHeader(t *testing.T) {
 			t.Errorf("agentContext missing %q:\n%s", want, joined)
 		}
 	}
+
+	var byLines []string
+	Scrubber{}.agentContext(ui.Row{Agent: client.Agent{ID: "alerts", By: "lead:peer-alerts", Track: "alerts"}}, func(_, text string) { byLines = append(byLines, text) })
+	if got := strings.Join(byLines, "\n"); !strings.Contains(got, "by peer-alerts") {
+		t.Errorf("agentContext missing peer owner attribution:\n%s", got)
+	}
 }
 
 func TestScrubPeerReceipt(t *testing.T) {

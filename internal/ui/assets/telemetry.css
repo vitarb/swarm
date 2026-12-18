@@ -348,6 +348,14 @@ button.slot-sq:hover, button.slot-sq:focus-visible {
   font-size: 8.5px;
   border-radius: 3px;
 }
+#miniTimeline .owner-tag { display: none; }
+.list-agent-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.list-agent-line .ell { min-width: 0; }
 
 /* ---- Collapsible Time-Aligned Hardware Correlation Track ----------------- */
 

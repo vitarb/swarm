@@ -53,6 +53,9 @@ func TestInboxAndCancel(t *testing.T) {
 	e.declare(run, agent("t1", "FAKE_SLEEP:60\n"))
 	id := e.newestAttempt(run, "t1", api.StageRunning)
 	inbox := n.attemptDir(id).Inbox()
+	if _, err := os.Stat(filepath.Join(inbox, inboxMD)); err != nil {
+		t.Fatalf("expected pre-created empty %s before any delivery: %v", inboxMD, err)
+	}
 	read := func(name string) string {
 		b, _ := os.ReadFile(filepath.Join(inbox, name))
 		return string(b)

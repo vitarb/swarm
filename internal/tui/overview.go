@@ -99,6 +99,8 @@ func (sc Scrubber) agentContext(r ui.Row, add func(color, text string)) {
 		meta = append(meta, "edited by "+r.LastAuthor)
 	} else if r.ProposedBy != "" {
 		meta = append(meta, "proposed by "+r.ProposedBy)
+	} else if by, ok := strings.CutPrefix(r.By, "lead:"); ok && by != "" {
+		meta = append(meta, "by "+by)
 	}
 	if len(r.AppliedIn) > 0 {
 		var locs []string

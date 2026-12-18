@@ -15,7 +15,7 @@
       // surface its state, reason, and a direct Open action without unmounting tiles.
       if (a && !a.executing) {
         const pt = a.patch && `+${a.patch.insertions} −${a.patch.deletions}`;
-        const detail = a.ready_gate ? gateSummary(a) : [stateLabel(a), a.why || a.summary || pt].filter(Boolean).join(" · ");
+        const detail = a.ready_gate ? gateSummary(a) : joinStateReason(stateLabel(a), a.why || a.summary || pt);
         lines.push(h("div", { class: "brief-sel" },
           dot(tone(a), "sm"),
           h("span", { class: "mono" }, a.id),

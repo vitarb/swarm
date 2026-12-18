@@ -568,6 +568,8 @@ func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
 		next := s.hints.wait(r.ID)
 		if f.task.State.Terminal() {
 			next = s.redo(f.view.Run, f.task, false)
+		} else if cur := f.task.Current(); f.task.State == model.StatePending && cur != nil && cur.Phase == model.PhaseCreated {
+			next = "use " + s.hints.retryOverride(r.ID) + " to re-target its pending attempt, or " + s.hints.wait(r.ID)
 		}
 		return nil, fmt.Errorf("%s has already started (attempt count %d); %s", r.ID, len(f.task.Attempts), next)
 	}
@@ -777,19 +779,6 @@ func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case f.task.State == model.StateDone:
-		return nil, fmt.Errorf("%s is done; to change its work, spawn an agent from it: %s", r.ID, s.hints.spawnFrom(r.ID))
-	case f.task.State == model.StateCancelled:
-		return nil, fmt.Errorf("%s was cancelled and cannot be retried; spawn a new agent with the same task", r.ID)
-	case f.task.Accepted != nil:
-		return nil, fmt.Errorf("%s was accepted and cannot be retried; spawn a follow-up agent instead", r.ID)
-	case f.task.Applied || len(f.task.AppliedIn) > 0:
-		return nil, fmt.Errorf("%s is already applied and cannot be retried", r.ID)
-	case !f.task.State.Terminal():
-		return nil, fmt.Errorf("%s is still %s; if it is stuck, %s first", r.ID, f.task.State, s.hints.cancel(r.ID))
-	}
-
 	req := api.RetryRequest{
 		ExpectedRev:  f.task.SpecRev,
 		Role:         r.Role,
@@ -814,6 +803,24 @@ func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
 			pp.Node = &nid
 		}
 		req.Placement = pp
+	}
+	switch {
+	case f.task.State == model.StateDone:
+		return nil, fmt.Errorf("%s is done; to change its work, spawn an agent from it: %s", r.ID, s.hints.spawnFrom(r.ID))
+	case f.task.State == model.StateCancelled:
+		return nil, fmt.Errorf("%s was cancelled and cannot be retried; spawn a new agent with the same task", r.ID)
+	case f.task.Accepted != nil:
+		return nil, fmt.Errorf("%s was accepted and cannot be retried; spawn a follow-up agent instead", r.ID)
+	case f.task.Applied || len(f.task.AppliedIn) > 0:
+		return nil, fmt.Errorf("%s is already applied and cannot be retried", r.ID)
+	case f.task.State == model.StatePending:
+		if cur := f.task.Current(); cur == nil || cur.Phase != model.PhaseCreated || !req.HasOverrides() {
+			return nil, fmt.Errorf("%s is still pending; pass overrides (%s) to re-target it, or wait for a matching node", r.ID, s.hints.retryOverride(r.ID))
+		}
+	case f.task.State == model.StateBlocked:
+		return nil, fmt.Errorf("%s is blocked; edit or release it before it starts", r.ID)
+	case !f.task.State.Terminal():
+		return nil, fmt.Errorf("%s is still %s; wait for it to finish, or %s and spawn a replacement", r.ID, f.task.State, s.hints.cancel(r.ID))
 	}
 
 	if _, err := op.api.RetryTask(ctx, f.view.Run.ID, f.task.Spec.ID, req); err != nil {

@@ -130,7 +130,79 @@ def run_suite(url, chromium_path, shots_dir):
         page.locator('#viewSeg button[data-view="list"]').click()
         page.wait_for_selector("table.grid tbody tr.item", timeout=5000)
         assert_no_overflow(page, "1680 List")
+        # Single-lead run must show zero multi-lead owner bars/tags.
+        assert page.locator(".owner-bar:not([hidden]), .owner-tag:not([hidden])").count() == 0, "1680: single-lead run must not render multi-lead owner chrome"
         maybe_shot(page, shots_dir, "1680-list.png")
+
+        # ---- Multi-lead run (r-browser-multi) at 1680x960 ------------------
+        page.locator('#runList .card[data-key="r-browser-multi"]').click()
+        page.wait_for_selector('#membersStrip button.member-chip[data-member="peer-alerts"]', timeout=5000)
+        page.locator('#viewSeg button[data-view="live"]').click()
+        page.wait_for_selector('#miniTimeline .row[data-id="sim-wire"]', timeout=5000)
+        page.wait_for_selector('#livePane .live-tile[data-agent="alerts-engine"]', timeout=5000)
+        assert_no_overflow(page, "1680 Multi-lead Live")
+
+        # 1. Participant chip IDs must never wrap across two lines, and no stray 'null' text node.
+        members_text = page.locator("#membersStrip").inner_text()
+        assert "null" not in members_text.lower(), f"1680 Multi: stray null in #membersStrip: {members_text!r}"
+        chip_heights = page.evaluate("""() => [...document.querySelectorAll('#membersStrip .member-chip .mono')].map(el => ({
+            text: el.textContent,
+            h: Math.round(el.getBoundingClientRect().height),
+        }))""")
+        assert len(chip_heights) == 2 and all(c["h"] <= 24 for c in chip_heights), f"1680 Multi: participant ID wrapped: {chip_heights}"
+
+        # 2. Active sidebar card token total must sync live with header & telemetry rail (96.8k, not stale 50.0k).
+        tok_sync = page.evaluate("""() => ({
+            rail: document.querySelector('#runList .card[data-key="r-browser-multi"]')?.innerText || "",
+            head: document.getElementById("head")?.innerText || "",
+            trail: document.getElementById("telemetryRail")?.innerText || "",
+        })""")
+        assert "96.8k" in tok_sync["rail"] and "96.8k" in tok_sync["head"] and "96.8k" in tok_sync["trail"], f"1680 Multi: token mismatch across rail/head/telemetry: {tok_sync}"
+        assert "cancelled" in tok_sync["trail"].lower(), f"1680 Multi: telemetry rail WORKERS missing cancelled count: {tok_sync['trail']!r}"
+
+        # 3. No duplicated held/cancelled status labels.
+        mini_text = page.locator("#miniTimeline").inner_text().lower()
+        assert "held · held" not in mini_text, f"1680 Multi: duplicated held wording: {mini_text!r}"
+        assert "cancelled · cancelled" not in mini_text, f"1680 Multi: duplicated cancelled wording: {mini_text!r}"
+
+        # 4. Multi-lead owner attribution renders cleanly without crushing Live tile titles.
+        assert page.locator('#miniTimeline .row[data-id="alerts-engine"] .owner-bar:not([hidden])').count() == 1
+        assert page.locator('#livePane .live-tile[data-agent="alerts-engine"] .owner-bar:not([hidden])').count() == 1
+        assert "@peer-alerts" in page.locator('#livePane .live-tile[data-agent="alerts-engine"] .live-meta').inner_text()
+        maybe_shot(page, shots_dir, "1680-multilead-live.png")
+
+        # 5. Full Timeline: live upstream (alerts-engine) -> waiting downstream (sim-wire) edge MUST be drawn,
+        # and @peer-alerts lives in .label-sub so .label-top keeps the title readable!
+        page.locator('#viewSeg button[data-view="timeline"]').click()
+        page.wait_for_selector('#stage .row[data-id="sim-wire"]', timeout=5000)
+        assert_no_overflow(page, "1680 Multi-lead Timeline")
+        edges = page.evaluate("""() => [...document.querySelectorAll('#edges g')].map(g => g.dataset.key)""")
+        assert "from:ledger-summary:sim-wire" in edges, f"1680 Multi Timeline: missing completed edge: {edges}"
+        assert "from:alerts-engine:sim-wire" in edges, f"1680 Multi Timeline: missing LIVE upstream -> waiting edge: {edges}"
+        assert page.locator('#stage .row[data-id="alerts-engine"] .label-sub .owner-tag:not([hidden])').inner_text().strip() == "@peer-alerts"
+        atitle_w = page.evaluate("""() => Math.round(document.querySelector('#stage .row[data-id="alerts-engine"] .atitle').getBoundingClientRect().width)""")
+        assert atitle_w >= 40, f"1680 Multi Timeline: alerts-engine title crushed ({atitle_w}px)"
+        maybe_shot(page, shots_dir, "1680-multilead-timeline.png")
+
+        # 6. Clicking peer-alerts chip spotlights peer-alerts agents and dims sim-lead-a agents; Esc clears.
+        page.locator('#membersStrip button.member-chip[data-member="peer-alerts"]').click()
+        filter_state = page.evaluate("""() => ({
+            peerDim: document.querySelector('#stage .row[data-id="alerts-engine"]').classList.contains("owner-dim"),
+            peerHi: document.querySelector('#stage .row[data-id="alerts-engine"]').classList.contains("owner-hi"),
+            leadDim: document.querySelector('#stage .row[data-id="ledger-summary"]').classList.contains("owner-dim"),
+            showAllVisible: !!document.querySelector('#membersStrip .member-clear'),
+        })""")
+        assert not filter_state["peerDim"] and filter_state["peerHi"] and filter_state["leadDim"] and filter_state["showAllVisible"], f"1680 Multi filter broken: {filter_state}"
+        maybe_shot(page, shots_dir, "1680-multilead-filter.png")
+        page.keyboard.press("Escape")
+        assert not page.evaluate('() => document.querySelector(\'#stage .row[data-id="ledger-summary"]\').classList.contains("owner-dim")'), "1680 Multi: Esc did not clear member filter"
+
+        # 7. Multi-lead List view shows owner bars and @peer-alerts cleanly with zero overflow.
+        page.locator('#viewSeg button[data-view="list"]').click()
+        page.wait_for_selector('table.grid tbody tr.item[data-id="alerts-engine"]', timeout=5000)
+        assert_no_overflow(page, "1680 Multi-lead List")
+        assert page.locator('table.grid tbody tr.item[data-id="alerts-engine"] .owner-tag').inner_text().strip() == "@peer-alerts"
+        maybe_shot(page, shots_dir, "1680-multilead-list.png")
         ctx.close()
 
         # ---- 1440x900 (desktop, rail open) ---------------------------------

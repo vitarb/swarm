@@ -236,7 +236,124 @@ func browserFixtureServer(t *testing.T) *httptest.Server {
 		Tokens:        page.Run.Totals.Tokens, Usage: page.Run.Totals.Usage,
 		TokenReported: page.Run.Totals.TokenReported, TokenPartial: page.Run.Totals.TokenPartial,
 	}
-	cards := []Card{CardOf(summary)}
+	// Second run: multi-lead collaboration (two peer co-leads, live upstream -> held gate,
+	// cancelled task, stale sidebar card token total vs live page total).
+	mf := &fixture{t: t, n: 50}
+	mf.add(0, model.ActorMember("sim-lead-a"), &model.RunCreated{
+		Run:  "r-browser-multi",
+		Base: model.Base{Tree: gh("mbase"), Commit: gh("mcommit"), Head: gh("mhead")},
+		Primary: &model.MemberJoined{
+			ID: "sim-lead-a", ClientID: "c-lead-a", Status: model.MemberActive,
+			Focus: "ledger summaries and CSV export", Scope: []string{"pkg/ledger"},
+			Checkout: "node-a:/repo",
+		},
+		Spec: model.RunSpec{
+			Repo: "sim-repo", Session: "multi", Goal: "Ledger analytics and alerts collaboration",
+			Defaults:  model.Defaults{Harness: "pi", Resources: res()},
+			Workspace: model.Workspace{Deps: model.DepsNone},
+			Policy:    model.Policy{MaxParallel: 4, MaxTasks: 12, MaxDepth: 2, MaxAttempts: 3, PendingTimeoutSeconds: 600},
+		},
+	})
+	mf.add(5, model.ActorMember("sim-lead-a"), &model.TaskDeclared{Spec: model.TaskSpec{
+		ID: "ledger-summary", Kind: model.KindAgent, Title: "Add tag summaries and top account helpers",
+		Stage: "build", Track: "ledger", Harness: "pi", Model: "local/model-35b", Prompt: dg("mp1"), Resources: res(),
+	}})
+	lsa := mf.start(5, 6, "ledger-summary", model.CauseInitial, "node-a", nil, nil)
+	mf.finish(60, lsa, model.AttemptFinished{
+		Outcome: model.OutcomeDone, Result: resultDG,
+		Patch: &model.Patch{Digest: patchDG, Commit: gh("commit ls"), Tree: gh("tree ls"), Bytes: 92, Files: 2, Insertions: 92},
+		Usage: model.Usage{InputTokens: i64(2200), OutputTokens: i64(2700), CacheReadTokens: i64(23700)},
+	})
+	mf.add(8, model.ActorMember("sim-lead-a"), &model.TaskDeclared{Spec: model.TaskSpec{
+		ID: "ledger-csv", Kind: model.KindAgent, Title: "Add CSV export (cancelled attempt)",
+		Stage: "build", Track: "ledger", Harness: "pi", Model: "local/model-35b", Prompt: dg("mp2"), Resources: res(),
+	}})
+	mf.add(25, model.ActorMember("sim-lead-a"), &model.TaskCancelled{Task: "ledger-csv"})
+	mf.add(30, model.ActorMember("peer-alerts"), &model.MemberJoined{
+		ID: "peer-alerts", ClientID: "c-lead-b", Status: model.MemberPlanning,
+		Focus: "alert rules and multi-rule engine", Scope: []string{"pkg/alerts"},
+		Checkout: "node-a:/wt-alerts",
+	})
+	mf.add(32, model.ActorMember("peer-alerts"), &model.MessagePosted{
+		ID: "mm1", From: model.ActorMember("peer-alerts"), To: model.AddrLeads,
+		Recipients: []string{model.ActorMember("sim-lead-a")}, Kind: model.MsgNote,
+		Body: "Joined on pkg/alerts/; spawning alerts-engine and staging held sim-wire gate.",
+	})
+	mf.add(35, model.ActorMember("peer-alerts"), &model.TaskDeclared{Spec: model.TaskSpec{
+		ID: "alerts-engine", Kind: model.KindAgent, Title: "Add multi-rule alert engine and formatter",
+		Stage: "build", Track: "alerts", Harness: "pi", Model: "local/model-35b", Prompt: dg("mp3"), Resources: res(),
+	}})
+	aea := mf.start(35, 36, "alerts-engine", model.CauseInitial, "node-b", nil, nil)
+	mf.add(40, model.ActorMember("peer-alerts"), &model.TaskDeclared{Spec: model.TaskSpec{
+		ID: "sim-wire", Kind: model.KindAgent, Title: "Wire ledger summaries and alert engine into cmd/sim",
+		Stage: "integrate", Track: "alerts", Hold: true, From: []model.TaskID{"ledger-summary", "alerts-engine"},
+		Harness: "pi", Model: "local/model-35b", Prompt: dg("mp4"), Resources: res(),
+	}})
+	mf.add(45, model.ActorMember("sim-lead-a"), &model.TaskDeclared{Spec: model.TaskSpec{
+		ID: "ledger-csv-v2", Kind: model.KindAgent, Title: "Add CSV export and import for Ledger",
+		Stage: "build", Track: "ledger", Harness: "pi", Model: "local/model-35b", Prompt: dg("mp5"), Resources: res(),
+	}})
+	lca := mf.start(45, 46, "ledger-csv-v2", model.CauseInitial, "node-a", nil, nil)
+	mf.add(50, model.ActorMember("sim-lead-a"), &model.MessagePosted{
+		ID: "mm2", From: model.ActorMember("sim-lead-a"), To: model.ActorMember("peer-alerts"),
+		Recipients: []string{model.ActorMember("peer-alerts")}, Kind: model.MsgNote,
+		Body: "Ack peer-alerts — will inspect and release sim-wire once alerts-engine passes.",
+	})
+	mrun, err := model.Fold(mf.evs)
+	if err != nil {
+		t.Fatalf("fold multi: %v", err)
+	}
+	mv := &api.RunView{
+		Run: mrun, Version: 9,
+		MemberSeen: map[string]time.Time{"sim-lead-a": now.Add(-5 * time.Second), "peer-alerts": now.Add(-10 * time.Second)},
+		Live: map[model.AttemptID]api.Live{
+			aea: {
+				Node: "node-b", Stage: api.StageRunning,
+				Progress: api.Progress{
+					Phase: "tool", LastAction: "Writing pkg/alerts/engine_test.go",
+					Turns: 5, ToolCalls: 11, ToolErrors: 2,
+					Usage: model.Usage{InputTokens: i64(2600), OutputTokens: i64(2100), CacheReadTokens: i64(34000)},
+				},
+			},
+			lca: {
+				Node: "node-a", Stage: api.StageRunning,
+				Progress: api.Progress{
+					Phase: "writing", LastAction: "Writing pkg/ledger/csv.go",
+					Turns: 4, ToolCalls: 9, ToolErrors: 1,
+					Usage: model.Usage{InputTokens: i64(2400), OutputTokens: i64(3100), CacheReadTokens: i64(24000)},
+				},
+			},
+		},
+		Phases: map[model.AttemptID][]api.PhaseSpan{
+			lsa: {
+				{Phase: "thinking", Start: t0.Add(6 * time.Second), End: t0.Add(24 * time.Second)},
+				{Phase: "tool", Start: t0.Add(24 * time.Second), End: t0.Add(48 * time.Second)},
+				{Phase: "writing", Start: t0.Add(48 * time.Second), End: t0.Add(60 * time.Second)},
+			},
+			aea: {
+				{Phase: "thinking", Start: t0.Add(36 * time.Second), End: t0.Add(88 * time.Second)},
+				{Phase: "tool", Start: t0.Add(88 * time.Second)},
+			},
+			lca: {
+				{Phase: "thinking", Start: t0.Add(46 * time.Second), End: t0.Add(100 * time.Second)},
+				{Phase: "writing", Start: t0.Add(100 * time.Second)},
+			},
+		},
+	}
+	multiPage := Project(mv, now)
+	// Deliberately report an older/smaller token count on /ui/runs so the browser
+	// test verifies the active sidebar card syncs live from S.page.run.totals.
+	multiSummary := api.RunSummary{
+		ID: mrun.ID, Repo: mrun.Spec.Repo, Session: mrun.Spec.Session, Goal: mrun.Spec.Goal,
+		Status: mrun.Status, Created: mrun.Created, Updated: now.Add(-15 * time.Second),
+		Tasks:         map[model.TaskState]int{model.StateRunning: 2, model.StateDone: 1, model.StateBlocked: 1, model.StateCancelled: 1},
+		Agents:        len(multiPage.Agents),
+		AgentStates:   map[model.TaskState]int{model.StateRunning: 2, model.StateDone: 1, model.StateBlocked: 1, model.StateCancelled: 1},
+		Tokens:        50000,
+		TokenReported: true,
+	}
+	cards := []Card{CardOf(summary), CardOf(multiSummary)}
+	pages := map[string]Page{"r-browser-1": page, "r-browser-multi": multiPage}
 
 	gpuUtil, gpuTemp, gpuW, gpuLim := 72, 61, 245.0, 600.0
 	gpuBUtil, gpuBTemp, gpuBW, gpuBLim := 84, 68, 215.0, 315.0
@@ -323,6 +440,9 @@ func browserFixtureServer(t *testing.T) *httptest.Server {
 		string(cra) + "/stream":  []byte(""),
 		string(rda) + "/stream":  []byte(""),
 		string(rfa) + "/samples": []byte(""),
+		string(aea) + "/stream":  append(w2StreamLine, '\n'),
+		string(lca) + "/stream":  append(w1StreamLine, '\n'),
+		string(lsa) + "/stream":  []byte(""),
 	}
 
 	htmlDoc, csp := assemble("test")
@@ -336,16 +456,21 @@ func browserFixtureServer(t *testing.T) *httptest.Server {
 		reply(w, cards)
 	})
 	mux.HandleFunc("GET /ui/runs/{run}", func(w http.ResponseWriter, r *http.Request) {
+		p, ok := pages[r.PathValue("run")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
 		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 		wait, _ := strconv.ParseUint(r.URL.Query().Get("wait"), 10, 64)
-		if after >= page.Version && wait > 0 {
+		if after >= p.Version && wait > 0 {
 			select {
 			case <-r.Context().Done():
 				return
 			case <-time.After(time.Duration(wait) * time.Second):
 			}
 		}
-		reply(w, page)
+		reply(w, p)
 	})
 	mux.HandleFunc("GET /v1/nodes", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nodes)

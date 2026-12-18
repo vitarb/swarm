@@ -1,3 +1,94 @@
+  // ---- Multi-Lead Ownership Attribution ------------------------------------
+
+  const LEAD_COLORS = ["var(--lead-0)", "var(--lead-1)", "var(--lead-2)", "var(--lead-3)", "var(--lead-4)"];
+
+  function memberName(actor, primary = "") {
+    if (!actor || typeof actor !== "string") return "";
+    if (actor === "lead") return primary || "lead";
+    if (actor.startsWith("lead:")) return actor.slice(5);
+    return "";
+  }
+
+  function ownerMap(p) {
+    const map = new Map();
+    if (!p?.run) return map;
+    const primary = p.run.primary || "";
+    const add = (id, isPrimary = false, status = "") => {
+      if (!id) return;
+      if (!map.has(id)) {
+        const idx = isPrimary ? 0 : (map.size === 0 && primary ? 1 : map.size);
+        map.set(id, { id, primary: isPrimary, status, count: 0, color: LEAD_COLORS[idx % LEAD_COLORS.length] });
+      }
+    };
+    const members = [...(p.run.members || [])].sort((a, b) => Number(!!b.primary) - Number(!!a.primary));
+    for (const m of members) add(m.id, !!m.primary, m.status || "active");
+    const byId = new Map((p.agents || []).map(a => [a.id, a]));
+    const resolveLead = (a) => {
+      let cur = a;
+      const seen = new Set();
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        const direct = memberName(cur.by || cur.proposed_by, primary);
+        if (direct) return direct;
+        cur = cur.parent ? byId.get(cur.parent) : null;
+      }
+      return "";
+    };
+    for (const a of p.agents || []) {
+      const id = resolveLead(a);
+      if (!id) continue;
+      add(id, id === primary);
+      map.get(id).count++;
+    }
+    return map;
+  }
+
+  function multiLead(p) {
+    if (!p?.run) return false;
+    if ((p.run.members || []).length > 1) return true;
+    return ownerMap(p).size > 1;
+  }
+
+  function agentOwner(p, a, owners = ownerMap(p)) {
+    if (!p || !a || owners.size <= 1) return null;
+    const primary = p.run?.primary || "";
+    const byId = new Map((p.agents || []).map(x => [x.id, x]));
+    let cur = a;
+    const seen = new Set();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      const id = memberName(cur.by || cur.proposed_by, primary);
+      if (id && owners.has(id)) return owners.get(id);
+      cur = cur.parent ? byId.get(cur.parent) : null;
+    }
+    return null;
+  }
+
+  function setOwnerVar(el, color) {
+    if (!el?.style) return;
+    if (color) {
+      if (el.style.setProperty) el.style.setProperty("--owner-col", color);
+      else el.style["--owner-col"] = color;
+    } else {
+      if (el.style.removeProperty) el.style.removeProperty("--owner-col");
+      else delete el.style["--owner-col"];
+    }
+  }
+
+  function applyMemberFocus() {
+    const target = S.memberHover || S.memberFilter || "";
+    for (const el of document.querySelectorAll("[data-owner]")) {
+      const own = el.dataset.owner || "";
+      el.classList.toggle("owner-dim", !!target && own !== target);
+      el.classList.toggle("owner-hi", !!target && own === target);
+    }
+    for (const chip of document.querySelectorAll("#membersStrip .member-chip[data-member]")) {
+      const on = S.memberFilter === chip.dataset.member;
+      chip.classList.toggle("on", on);
+      chip.setAttribute("aria-pressed", String(on));
+    }
+  }
+
   // ---- Right Telemetry Rail, Slot Squares & Timeline Instrumentation -------
 
   const clientHostHistory = new Map(); // fallback in-memory ring when server history is sparse
@@ -231,6 +322,7 @@
       const checking = agents.filter(a => a.display_state === "checking").length;
       const done = agents.filter(a => a.state === "done").length;
       const failed = agents.filter(a => ["failed", "timed_out", "oom", "input_conflict"].includes(a.state)).length;
+      const cancelled = agents.filter(a => a.state === "cancelled" || a.state === "stopped").length;
       const attn = (p.attention || []).length;
       const ct = clusterTotals(S.nodesStale ? null : ns);
       const workerRows = [
@@ -239,6 +331,7 @@
         checking ? ["checks active", String(checking), "live"] : null,
         done ? ["done", String(done), "ok"] : null,
         failed ? ["failed", String(failed), "bad"] : null,
+        cancelled ? ["cancelled", String(cancelled)] : null,
         attn ? ["needs attention", String(attn), "warn"] : null,
       ].filter(Boolean);
 
@@ -384,6 +477,7 @@
           id: `err:${b.id}`,
           cls: "err",
           t: end,
+          live: !b.finished && !b.lost_at && !a.settled,
           label: compact ? "!" : String(errs),
           tip: `${errs} tool error${errs === 1 ? "" : "s"} on attempt ${b.n} — click for log`,
           action: () => openAgent(a.id, "log", { attempt: b.id }),
@@ -437,6 +531,8 @@
     let lastX = -1;
     for (const m of visible) {
       let x = axis.at(m.t);
+      // Keep live tool-error pills slightly clear of the pulsing live dot and now-line.
+      if (m.live && x > 0.94) x = Math.max(0.02, x - 0.024);
       if (lastX >= 0 && x - lastX < 0.024) x = Math.min(0.99, lastX + 0.024);
       m.x = Math.min(0.99, Math.max(0.01, x));
       lastX = m.x;

@@ -159,6 +159,13 @@
   };
   const tone = a => a.accepted ? "ok" : (TONE[a.display_state] || "");
   const stateLabel = a => a.accepted ? `${stateWord(a.display_state || a.state)} (accepted)` : stateWord(a.display_state || a.state);
+  function joinStateReason(state, reason) {
+    if (!reason) return state || "";
+    if (!state) return reason;
+    const esc = state.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`^${esc}(?:[\\s:;,.]|$)`, "i").test(reason)) return reason;
+    return `${state} · ${reason}`;
+  }
   const ATTN = { fault: "bad", question: "ask", gate: "warn", failed: "bad", check: "bad", unapplied: "ok" };
   const ATTN_TAB = { question: "messages", gate: "gate", failed: "log", check: "checks", unapplied: "diff" };
   const ATTN_RANK = { fault: 0, question: 1, gate: 2, failed: 3, check: 4, unapplied: 5 };
@@ -185,6 +192,8 @@
     tlPaused: false,
     tlFrozenAt: 0,
     tlHwOpen: store.get("tl-hw", "1") !== "0",
+    memberFilter: "",
+    memberHover: "",
     hostOnly: false, nodesStale: false,
     sel: "", manualAgent: false,
     drawer: false,
@@ -334,6 +343,8 @@
     S.tlWindow = "full";
     S.tlPaused = false;
     S.tlFrozenAt = 0;
+    S.memberFilter = "";
+    S.memberHover = "";
     if (id) runLoop(id);
   }
   function selectRun(id, byUser) {
@@ -388,8 +399,10 @@
       if (S.view === "live" && !S.drawer && S.manualAgent && agentById(S.sel)?.executing &&
           !p.agents.some(a => a.id === S.sel && a.executing)) S.manualAgent = false;
       S.page = p;
-      if (changed) schedule(renderRun);
-      else if (Date.now() - t0 < 1000) await sleep(500);
+      if (changed) {
+        schedule(renderRun);
+        schedule(renderRail);
+      } else if (Date.now() - t0 < 1000) await sleep(500);
     }
   }
 
@@ -542,30 +555,67 @@
     if (!el) return;
     const ms = S.view === "nodes" ? [] : (S.page?.run?.members || []);
     const show = ms.length > 1 || ms.some((m) => m.focus || (m.scope && m.scope.length));
-    const sig = JSON.stringify([S.runId, S.view, show ? ms : []]);
-    if (el.signature === sig) return;
+    const owners = show ? ownerMap(S.page) : new Map();
+    const multi = show && multiLead(S.page);
+    if (S.memberFilter && !owners.has(S.memberFilter)) S.memberFilter = "";
+    const counts = ms.map(m => owners.get(m.id)?.count || 0);
+    const sig = JSON.stringify([S.runId, S.view, show ? ms : [], counts, multi, S.memberFilter]);
+    if (el.signature === sig) { applyMemberFocus(); return; }
     el.signature = sig;
     el.hidden = !show;
     if (!show) { el.replaceChildren(); return; }
-    el.replaceChildren(
+    fill(el,
       h("span", { class: "eyebrow" }, "Participants"),
-      ...ms.map((m) => {
+      ms.map((m) => {
         const status = m.status || "active";
         const roleLabel = m.primary ? (status === "planning" ? "Lead · Planning" : "Lead")
           : status === "planning" ? "Planning" : "Peer";
-        const cls = "member-chip" + (m.primary ? " primary" : status === "planning" ? " planning" : "") + (m.stale ? " stale" : "");
+        const own = owners.get(m.id);
+        const activeFilter = multi && S.memberFilter === m.id;
+        const cls = "member-chip" + (m.primary ? " primary" : status === "planning" ? " planning" : "") + (m.stale ? " stale" : "") + (activeFilter ? " on" : "");
         const tipParts = [`${m.id} — ${roleLabel}`, `Status: ${status}`];
+        if (own?.count) tipParts.push(`Orchestrating: ${own.count} ${own.count === 1 ? "agent" : "agents"}`);
         if (m.focus) tipParts.push(`Focus: ${m.focus}`);
         if (m.scope?.length) tipParts.push(`Scope: ${m.scope.join(", ")}`);
         if (m.checkout) tipParts.push(`Checkout: ${m.checkout}`);
         if (m.stale) tipParts.push("Stale (>15m idle)");
-        return h("span", { class: cls, title: displayText(tipParts.join("\n")) },
+        if (multi) tipParts.push("Hover to highlight · click to filter");
+        const style = own ? { "--owner-col": own.color } : null;
+        const kids = [
+          multi && own ? h("span", { class: "owner-dot", style: { background: own.color }, "aria-hidden": "true" }) : null,
           h("span", { class: "mono" }, m.id),
           h("span", { class: "member-role" }, roleLabel),
+          multi && own?.count ? h("span", { class: "member-count", title: `${own.count} ${own.count === 1 ? "agent" : "agents"}` }, String(own.count)) : null,
           m.focus ? h("span", { class: "member-focus ell" }, displayText(m.focus)) : null,
-          m.stale ? h("span", { class: "member-stale" }, "stale") : null);
-      })
+          m.stale ? h("span", { class: "member-stale" }, "stale") : null,
+        ];
+        if (!multi) {
+          return h("span", { class: cls, style, title: displayText(tipParts.join("\n")) }, kids);
+        }
+        return h("button", {
+          type: "button",
+          class: cls,
+          style,
+          "data-member": m.id,
+          "aria-pressed": String(activeFilter),
+          title: displayText(tipParts.join("\n")),
+          onmouseenter: () => { S.memberHover = m.id; applyMemberFocus(); },
+          onmouseleave: () => { if (S.memberHover === m.id) { S.memberHover = ""; applyMemberFocus(); } },
+          onclick: () => {
+            S.memberFilter = S.memberFilter === m.id ? "" : m.id;
+            S.memberHover = "";
+            renderMembers();
+            applyMemberFocus();
+          },
+        }, kids);
+      }),
+      multi && S.memberFilter ? h("button", {
+        type: "button",
+        class: "link member-clear",
+        onclick: () => { S.memberFilter = ""; S.memberHover = ""; renderMembers(); applyMemberFocus(); },
+      }, "Show all") : null
     );
+    applyMemberFocus();
   }
 
   function renderRunMessages() {
@@ -734,7 +784,7 @@
       const span = Math.max(10000, end - start);
       const pieces = [{ a: start, b: start + span, x0: 0, x1: 1 }];
       const at = (t) => t <= start ? 0 : t >= start + span ? 1 : (t - start) / span;
-      return { at, t0: start, t1: start + span, pieces, busy: span, live };
+      return { at, t0: start, t1: start + span, nowT, pieces, busy: span, live };
     }
     iv.sort((x, y) => x[0] - y[0]);
     const merged = [];
@@ -763,7 +813,7 @@
       const q = pieces.find((q) => t <= q.b) || pieces[pieces.length - 1];
       return q.b === q.a ? q.x0 : q.x0 + ((t - q.a) / (q.b - q.a)) * (q.x1 - q.x0);
     };
-    return { at, t0, t1, pieces, busy, live };
+    return { at, t0, t1, nowT, pieces, busy, live };
   }
 
   const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].map((s) => s * 1000);
@@ -855,6 +905,7 @@
     lanes.replaceChildren(...gaps.map(q => h("div", { class: "gap-seam", style: { left: pct(q.x0), width: pct(q.x1 - q.x0) } })));
     if (axis.live) lanes.append(h("div", { class: "now-line", style: { left: "100%" }, title: "now" }));
     S.order = p.agents.map(a => a.id);
+    const owners = ownerMap(p);
     keyed(stage.querySelector(".rows"), p.agents, a => h("div", {
       class: "row", "data-id": a.id, tabindex: "-1",
       onclick: e => {
@@ -868,6 +919,9 @@
         if (S.view === "live" && !S.drawer) openAgent(a.id);
       },
     }, label(a), h("div", { class: "track" }, h("div", { class: "track-spans" }), h("div", { class: "track-marks" })), h("div")), (row, a, i) => {
+      const owner = agentOwner(p, a, owners);
+      row.dataset.owner = owner?.id || "";
+      setOwnerVar(row, owner?.color);
       const trackSpans = row.children[1].firstChild;
       const trackMarks = row.children[1].lastChild;
       keyed(trackSpans, intervals[i], s => s.attempt
@@ -901,7 +955,7 @@
         }
         el._action = m.action;
       });
-      updateLabel(row.firstChild, a, i);
+      updateLabel(row.firstChild, a, i, owner);
       const sec = agentElapsed(a, nowT);
       const result = JSON.stringify([a.questions?.length, a.applied, a.patch, a.checks, a.files?.length, a.unblocks, a.tokens, a.token_reported, a.token_partial, sec >= 1]);
       if (row.result !== result) {
@@ -920,6 +974,7 @@
     return h("div", { class: "label", style: { paddingLeft: `${6 + a.depth * 16}px` } },
       h("div", { class: "label-top" },
         a.depth ? h("span", { class: "elbow" }) : null,
+        h("span", { class: "owner-bar", hidden: true }),
         h("span", { class: "jump mono" }), dot(), h("span", { class: "aid", title: a.id }, a.id),
         h("span", { class: "atitle ell", title: a.title }, a.title || ""),
         a.stage ? h("span", { class: "tag", title: `stage: ${a.stage}` }, a.stage) : null,
@@ -928,12 +983,31 @@
         a.read_only ? h("span", { class: "tag", title: "read-only workspace" }, "ro") : null,
         a.harness ? h("span", { class: "tag" }, a.harness) : null),
       h("div", { class: "label-sub" },
+        h("span", { class: "owner-tag", hidden: true }),
         h("span", { class: "node" }),
         h("span", { class: "model-tag" }, h("span", { class: "model-name" }), h("span", { class: "model-effort" })),
         h("span", { class: "sub-text ell" })));
   }
-  function updateLabel(el, a, i) {
+  function updateLabel(el, a, i, owner = null) {
     const act = a.activity, state = a.display_state;
+    const ownerBar = el.querySelector(".owner-bar");
+    if (ownerBar) {
+      ownerBar.hidden = !owner;
+      if (owner) {
+        ownerBar.style.background = owner.color;
+        ownerBar.title = displayText("Orchestrated by " + owner.id);
+      }
+    }
+    const ownerTag = el.querySelector(".owner-tag");
+    if (ownerTag) {
+      const showPeer = !!owner && !owner.primary;
+      ownerTag.hidden = !showPeer;
+      if (showPeer) {
+        setOwnerVar(ownerTag, owner.color);
+        ownerTag.title = displayText("Orchestrated by " + owner.id);
+        text(ownerTag, "@" + owner.id);
+      }
+    }
     const jump = el.querySelector(".jump");
     text(jump, i < 9 ? i + 1 : "");
     const stuck = state === "waiting" || state === "blocked" || state === "question";
@@ -952,7 +1026,7 @@
     } else if (state === "gate") {
       sub = gateSummary(a);
     } else if (a.why || stuck && act?.doing) {
-      sub += " · " + (a.why || act.doing);
+      sub = joinStateReason(sub, a.why || act.doing);
     }
     const status = el.querySelector(".dot"), line = el.lastChild;
     const nodeEl = line.querySelector(".node"), modelEl = line.querySelector(".model-tag"), subEl = line.querySelector(".sub-text");
@@ -1043,7 +1117,7 @@
     const endOf = (a) => {
       const won = a.attempts.find((b) => b.id === a.attempt) || a.attempts[a.attempts.length - 1];
       if (!won) return T(a.cancelled || a.created);
-      return T(won.finished || won.lost_at || a.cancelled) || (a.settled ? T(won.started || won.created) : now());
+      return T(won.finished || won.lost_at || a.cancelled) || (a.settled ? T(won.started || won.created) : (axis.nowT || axis.t1));
     };
     const edges = [];
     for (const a of p.agents) {
@@ -1107,6 +1181,7 @@
       h("colgroup", null, col("104px"), col("212px"), col("auto"), col("19%", "wide"), col("60px", "wide"), col("72px"), col("92px"), col("116px", "wide")),
       h("thead", null, h("tr", null, ["State", "Agent", "Title", "Doing or why", "Time", "Tokens", "Output", "Checks"].map((t, i) =>
         h("th", { class: i === 4 ? "num wide" : [5, 6].includes(i) ? "num" : [3, 7].includes(i) ? "wide" : "" }, t)))), h("tbody")));
+    const owners = ownerMap(p);
     keyed(body.querySelector("tbody"), rows, a => h("tr", {
       class: "item", "data-id": a.id, tabindex: "-1", onclick: () => openAgent(a.id),
     }, h("td"), h("td", { class: "mono" }),
@@ -1114,15 +1189,22 @@
       h("td", { class: "wide" }, h("div", { class: "why ell" })),
       h("td", { class: "num wide" }), h("td", { class: "num" }), h("td", { class: "num" }), h("td", { class: "wide" })),
     (row, a) => {
+      const owner = agentOwner(p, a, owners);
+      row.dataset.owner = owner?.id || "";
+      setOwnerVar(row, owner?.color);
       const cells = row.cells;
-      const sig = JSON.stringify([stateLabel(a), tone(a), a.questions?.length, a.unblocks, a.files?.length, a.patch, a.applied, a.checks, a.model, a.effort, a.node]);
+      const sig = JSON.stringify([stateLabel(a), tone(a), owner?.id, owner?.color, a.questions?.length, a.unblocks, a.files?.length, a.patch, a.applied, a.checks, a.model, a.effort, a.node]);
       if (row.signature !== sig) {
         row.signature = sig;
         fill(cells[0], h("span", { class: `pill ${tone(a)}` }, dot(), stateLabel(a)));
         const me = shortModelEffort(a);
         const meta = [me, a.node].filter(Boolean).join(" · ");
         fill(cells[1],
-          h("div", null, a.id, a.questions?.length ? [" ", h("span", { class: "badge ask" }, "?")] : null),
+          h("div", { class: "list-agent-line" },
+            owner ? h("span", { class: "owner-bar", style: { background: owner.color }, title: "Orchestrated by " + owner.id }) : null,
+            h("span", { class: "ell" }, a.id),
+            owner && !owner.primary ? h("span", { class: "owner-tag", style: { "--owner-col": owner.color }, title: "Orchestrated by " + owner.id }, "@" + owner.id) : null,
+            a.questions?.length ? h("span", { class: "badge ask" }, "?") : null),
           meta ? h("div", { class: "list-meta ell", title: [a.model, a.effort, a.node].filter(Boolean).join(" · ") }, meta) : null);
         fill(cells[6], a.patch ? patchStat(a.patch) : null, a.applied ? [" ", h("span", { class: "applied", title: appliedTitle(a) }, appliedText(a))] : null,
           a.unblocks ? h("div", { class: "stat unlock" }, "Unblocks " + a.unblocks) : null,
@@ -1264,6 +1346,7 @@
     for (const el of document.querySelectorAll(".span[data-attempt]")) {
       el.classList.toggle("picked", S.drawer && S.attempt === el.dataset.attempt && !el.classList.contains("queued"));
     }
+    applyMemberFocus();
     if (axis) drawEdges();
   }
   function messagesOf(a) {
@@ -1457,7 +1540,8 @@
       cell.title = i === 1 ? displayText(modelFull || "–") : i === 5 ? tokenHint(metrics) : displayText(v || "–");
       text(cell, v || "–");
     });
-    const relations = JSON.stringify([a.parent, a.role, a.stage, a.track, a.effective_base, a.from, a.demoted, a.includes, a.ref, a.children]);
+    const owner = agentOwner(S.page, a);
+    const relations = JSON.stringify([owner?.id, owner?.color, a.parent, a.role, a.stage, a.track, a.effective_base, a.from, a.demoted, a.includes, a.ref, a.children]);
     if (rel.signature !== relations) {
       rel.signature = relations;
       const link = id => h("button", { type: "button", onclick: () => openAgent(id) }, id);
@@ -1465,6 +1549,8 @@
       const group = (label, links) => h("span", { class: "rel-group" }, h("span", null, label), ...links);
       const ch = Object.entries(a.children || {}).map(([s, n]) => `${n} ${stateWord(s)}`).join(", ");
       fill(rel,
+        owner ? h("span", { class: "rel-item", title: "Orchestrated by " + owner.id },
+          h("span", { class: "owner-dot", style: { background: owner.color } }), "lead ", h("span", { class: "mono" }, owner.id)) : null,
         a.stage ? chip("stage", a.stage) : null,
         a.track && a.track !== a.stage ? chip("track", a.track) : null,
         a.role ? chip("role", a.role) : null,
@@ -2170,6 +2256,7 @@
         if ($("app").classList.contains("rail-on")) $("app").classList.remove("rail-on");
         else if ($("app").classList.contains("telemetry-overlay")) toggleTelemetry(false);
         else if (S.drawer) closeDrawer();
+        else if (S.memberFilter) { S.memberFilter = ""; S.memberHover = ""; renderMembers(); applyMemberFocus(); }
         else if (S.view === "nodes" && S.runId) returnToRun();
         else if (progress.open) { progress.open = false; focusAgent(); }
         else if (rail.contains(t)) t.blur();

@@ -54,23 +54,29 @@
       const selected = r.id === S.runId && S.view !== "nodes";
       el.className = `card ${selected ? "on" : ""} ${r.status}`;
       el.setAttribute("aria-current", String(selected));
+      // Overlay live totals from the open run stream so the left rail never
+      // disagrees with the header chip or right Telemetry Rail between 4s polls.
+      const livePage = r.id === S.runId && S.page?.run?.id === r.id ? S.page : null;
+      const tot = livePage?.run?.totals;
+      const tokObj = tot ? { tokens: tot.tokens, usage: tot.usage, token_reported: tot.token_reported, token_partial: tot.token_partial } : r;
+      const n = livePage ? livePage.agents.length : r.agent_count;
+      const executing = livePage ? livePage.agents.filter(a => a.executing).length : r.executing;
       const age = eventAge(T(r.updated));
-      const sig = JSON.stringify([r, age, S.sort]);
+      const sig = JSON.stringify([r, tokObj.tokens, tokObj.token_partial, tokObj.token_reported, n, executing, age, S.sort]);
       if (el.signature === sig) return;
       el.signature = sig;
       const kind = r.attention_kind;
-      const state = r.executing ? r.executing + " live" : r.activity === "idle" ? "settled" : r.activity;
+      const state = executing ? executing + " live" : r.activity === "idle" ? "settled" : r.activity;
       const action = r.attention && (actionNames[kind] || "Action") + (r.attention > 1 ? " +" + (r.attention - 1) : "");
       const label = action && kind === "unapplied" && r.active ? state + " +" + r.attention : action || state;
-      const n = r.agent_count;
-      el.title = displayText([runTitle(r), r.repo, r.session, r.id, "Started " + abs(T(r.created)), state, action, tokenHint(r, true)].filter(Boolean).join("\n"));
+      el.title = displayText([runTitle(r), r.repo, r.session, r.id, "Started " + abs(T(r.created)), state, action, tokenHint(tokObj, true)].filter(Boolean).join("\n"));
       fill(el, dot(TONE[r.activity]), h("span", { class: "card-title" }, runTitle(r)),
         h("span", { class: action ? "badge " + ATTN[kind] : "card-state " + (TONE[r.activity] || "") }, label),
         h("span", { class: "card-sub" },
           h("span", { class: "ell" }, contextLabel(r)),
           h("span", { class: S.sort === "agents" ? "ordered" : "" }, n + (n === 1 ? " agent" : " agents")),
-          h("span", { class: S.sort === "tokens" ? "ordered" : "", title: tokenHint(r, true) },
-            tokenText(r) + (r.token_reported || r.tokens ? " tok" : "")),
+          h("span", { class: S.sort === "tokens" ? "ordered" : "", title: tokenHint(tokObj, true) },
+            tokenText(tokObj) + (tokObj.token_reported || tokObj.tokens ? " tok" : "")),
           h("span", { class: "changed", title: "Last event " + abs(T(r.updated)) }, age)));
     });
   }

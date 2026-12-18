@@ -182,13 +182,14 @@
   }
 
   function makeLiveTile(panel, id) {
+    const ownerBar = h("span", { class: "owner-bar", hidden: true });
     const number = h("kbd"), title = h("span", { class: "ell" }), state = h("span");
     const inspect = () => {
       const f = tile.feed;
       openAgent(id, f.tab, { check: f.check, attempt: f.stream, message_id: f.question?.id });
     };
     const select = h("button", { class: "live-title", type: "button", onclick: () => tile.agent.executing ? chooseAgent(id) : inspect() },
-      number, h("bdi", { class: "mono ell" }, id), title);
+      ownerBar, number, h("bdi", { class: "mono ell" }, id), title);
     const open = h("button", { class: "link", type: "button", "aria-label": "Open " + id, onclick: inspect }, "Open →");
     const body = h("div", { class: "live-body" });
     const action = h("div");
@@ -196,7 +197,7 @@
     const tile = h("article", { class: "live-tile", "data-agent": id },
       h("div", { class: "live-titlebar" }, select, state, open), body, action,
       h("div", { class: "live-meta" }, model, metrics));
-    Object.assign(tile, { number, titleEl: title, state, body, action, model, metrics });
+    Object.assign(tile, { ownerBar, number, titleEl: title, state, body, action, model, metrics });
     panel.visibility.observe(tile);
     return tile;
   }
@@ -205,6 +206,16 @@
     const { agent: a, feed: f, body } = tile;
     const selection = getSelection();
     if (selection && !selection.isCollapsed && tile.contains(selection.anchorNode)) return;
+    const owner = agentOwner(S.page, a);
+    if (tile.dataset) tile.dataset.owner = owner?.id || "";
+    setOwnerVar(tile, owner?.color);
+    if (tile.ownerBar) {
+      tile.ownerBar.hidden = !owner;
+      if (owner) {
+        tile.ownerBar.style.background = owner.color;
+        tile.ownerBar.title = displayText("Orchestrated by " + owner.id);
+      }
+    }
     text(tile.titleEl, a.title !== a.id ? a.title || "" : "");
     tile.titleEl.title = displayText(a.title || "");
     tile.state.className = "pill " + tone(a);
@@ -220,8 +231,9 @@
     ];
     text(tile.metrics, metrics.filter(Boolean).join(" · "));
     tile.metrics.title = tokenHint(a);
-    text(tile.model, [shortModelEffort(a) || a.harness, a.node].filter(Boolean).join(" · "));
-    tile.model.title = displayText([a.model || a.harness, a.effort, a.node].filter(Boolean).join(" · "));
+    const peerOwner = owner && !owner.primary ? "@" + owner.id : "";
+    text(tile.model, [shortModelEffort(a) || a.harness, a.node, peerOwner].filter(Boolean).join(" · "));
+    tile.model.title = displayText([a.model || a.harness, a.effort, a.node, peerOwner && "orchestrated by " + owner.id].filter(Boolean).join(" · "));
     const latest = f.events.at(-1);
     const action = f.error || a.activity?.doing || a.why || (a.executing && (latest?.summary || a.activity?.phase)) || "";
     tile.action.hidden = !action;

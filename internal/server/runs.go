@@ -777,14 +777,25 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 		if why := e.unrunnable(rs.run, &spec); why != "" {
 			return 0, invalidf("%s", why)
 		}
+		var evs []model.Event
 		newRev := rs.run.Seq + 1
-		evs := []model.Event{
-			{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}},
-			{Actor: rc.actor(), Body: &model.AttemptCreated{
+		// An unplaced pending attempt (e.g. waiting on an offline model or
+		// missing node label) can be cleanly retired and re-targeted in one
+		// atomic batch without cancelling the task or its downstream DAG.
+		if cur := t.Current(); t.State == model.StatePending && cur != nil && cur.Phase == model.PhaseCreated {
+			evs = append(evs, model.Event{
+				Actor: rc.actor(),
+				Body:  &model.AttemptFinished{Attempt: cur.ID, Outcome: model.OutcomeStopped},
+			})
+			newRev = rs.run.Seq + 2
+		}
+		evs = append(evs,
+			model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}},
+			model.Event{Actor: rc.actor(), Body: &model.AttemptCreated{
 				Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
 				Cause: model.CauseManual, SpecRev: newRev, From: from, Ref: ref,
 			}},
-		}
+		)
 		seq, err := e.appendBatch(rs, evs)
 		if err != nil {
 			return 0, apiError(err)

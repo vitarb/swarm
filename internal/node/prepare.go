@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/vitarb/swarm/internal/harness"
@@ -32,6 +34,11 @@ func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit
 	}
 	if t.Kind == model.KindAgent {
 		sb.Socket = d.Socket()
+		// Pre-create an empty /inbox/messages.md so workers checking the inbox
+		// before any message arrives never hit a noisy ENOENT tool error.
+		if f, err := os.OpenFile(filepath.Join(d.Inbox(), inboxMD), os.O_WRONLY|os.O_CREATE, 0o644); err == nil {
+			_ = f.Close()
+		}
 	}
 	job := spool.Job{Attempt: a.id, Kind: t.Kind, Unconfined: n.o.Unconfined, Setup: dp.setup}
 	res := t.Resources

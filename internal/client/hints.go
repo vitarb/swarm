@@ -58,6 +58,13 @@ func (h Hints) wait(id string) string {
 	return "`swarm wait " + id + "`"
 }
 
+func (h Hints) retryOverride(id string) string {
+	if h == HintsMCP {
+		return fmt.Sprintf("`retry_agent(id: %q, model: …)`", id)
+	}
+	return fmt.Sprintf("`swarm retry %s --model …`", id)
+}
+
 func (h Hints) release(id string, rev uint64) string {
 	if h == HintsMCP {
 		return fmt.Sprintf("Inspect `inspect_agent(id: %q, view: \"prompt\")` then release with `update_agent(id: %q, hold: false, expected_rev: %d)`", id, id, rev)
