@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -34,12 +35,75 @@ func (f *sliceFlag) Set(v string) error {
 	if v == "" {
 		return fmt.Errorf("slice must not be empty")
 	}
-	// Accept optional "id=task..." prefix when the part before '=' is a valid name.
-	if lhs, rhs, ok := strings.Cut(v, "="); ok && model.ValidName(strings.TrimSpace(lhs)) && strings.TrimSpace(rhs) != "" {
-		*f = append(*f, client.FlowSlice{ID: strings.TrimSpace(lhs), Task: strings.TrimSpace(rhs)})
-		return nil
+	// Accept optional "id=task..." or "id@role=task..." prefix.
+	// '@' is excluded from model.ValidName, so id@role=task is unambiguous.
+	if lhs, rhs, ok := strings.Cut(v, "="); ok && strings.TrimSpace(rhs) != "" {
+		lhs = strings.TrimSpace(lhs)
+		if id, role, hasRole := strings.Cut(lhs, "@"); hasRole {
+			id, role = strings.TrimSpace(id), strings.TrimSpace(role)
+			if !model.ValidName(id) {
+				return fmt.Errorf("slice id %q is not a valid name", id)
+			}
+			if !model.ValidName(role) {
+				return fmt.Errorf("slice role %q is not a valid name", role)
+			}
+			*f = append(*f, client.FlowSlice{ID: id, Role: role, Task: strings.TrimSpace(rhs)})
+			return nil
+		}
+		if model.ValidName(lhs) {
+			*f = append(*f, client.FlowSlice{ID: lhs, Task: strings.TrimSpace(rhs)})
+			return nil
+		}
 	}
 	*f = append(*f, client.FlowSlice{Task: v})
+	return nil
+}
+
+type stepResourcesFlag map[string]client.FlowResources
+
+func (f stepResourcesFlag) String() string { return "" }
+func (f stepResourcesFlag) Set(v string) error {
+	step, spec, ok := strings.Cut(strings.TrimSpace(v), "=")
+	step = strings.TrimSpace(step)
+	spec = strings.TrimSpace(spec)
+	if !ok || step == "" || spec == "" {
+		return fmt.Errorf("want step=cpu:N,mem:M,timeout:T (got %q)", v)
+	}
+	res := f[step]
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		k, raw, ok := strings.Cut(part, ":")
+		k, raw = strings.TrimSpace(k), strings.TrimSpace(raw)
+		if !ok || k == "" || raw == "" {
+			return fmt.Errorf("step %q: want key:value in %q", step, part)
+		}
+		switch k {
+		case "cpu":
+			n, err := strconv.ParseFloat(raw, 64)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("step %q: invalid cpu %q", step, raw)
+			}
+			res.CPU = n
+		case "mem", "memory", "memory_mib":
+			n, err := strconv.Atoi(raw)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("step %q: invalid memory MiB %q", step, raw)
+			}
+			res.MemoryMiB = n
+		case "timeout", "timeout_seconds":
+			n, err := strconv.Atoi(raw)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("step %q: invalid timeout seconds %q", step, raw)
+			}
+			res.TimeoutSeconds = n
+		default:
+			return fmt.Errorf("step %q: unknown resource key %q (valid: cpu, mem, timeout)", step, k)
+		}
+	}
+	f[step] = res
 	return nil
 }
 
@@ -155,18 +219,23 @@ func runLeave(c *cli, args []string) int {
 func runFlow(c *cli, args []string) int {
 	fs, lf := c.leadFlags("flow")
 	var (
-		r      client.SpawnFlowRequest
-		slices sliceFlag
-		roles  = labelFlag{}
-		from   idsFlag
-		ref    idsFlag
-		noGate bool
-		gate   bool
+		r             client.SpawnFlowRequest
+		slices        sliceFlag
+		roles         = labelFlag{}
+		stepResources = stepResourcesFlag{}
+		from          idsFlag
+		ref           idsFlag
+		noGate        bool
+		gate          bool
 	)
 	file := fs.String("file", "", "read the task from this file")
 	fs.StringVar(&r.Prefix, "prefix", "", "task id prefix (default: collision-free auto-prefix)")
-	fs.Var(&slices, "slice", "parallel slice ('task' or 'id=task', repeatable)")
+	fs.Var(&slices, "slice", "parallel slice ('task', 'id=task', or 'id@role=task', repeatable)")
 	fs.Var(roles, "role", "override a flow step role as step=role (repeatable)")
+	fs.Float64Var(&r.CPU, "cpu", 0, "default CPU cores for flow tasks without explicit step/slice overrides")
+	fs.IntVar(&r.MemoryMiB, "memory", 0, "default memory limit in MiB for flow tasks without explicit step/slice overrides")
+	fs.IntVar(&r.TimeoutSeconds, "timeout", 0, "default wall-clock limit in seconds for flow tasks without explicit step/slice overrides")
+	fs.Var(stepResources, "step-resources", "override resources for a flow step as step=cpu:N,mem:M,timeout:T (repeatable)")
 	fs.Var(&from, "from", "upstream agent ids whose code changes this flow builds on")
 	fs.Var(&ref, "ref", "upstream agent ids whose published files this flow references")
 	fs.BoolVar(&noGate, "no-gate", false, "disable default held review/build gates")
@@ -194,6 +263,9 @@ func runFlow(c *cli, args []string) int {
 	r.Slices = slices
 	if len(roles) > 0 {
 		r.Roles = roles
+	}
+	if len(stepResources) > 0 {
+		r.StepResources = map[string]client.FlowResources(stepResources)
 	}
 	r.From, r.Ref = from, ref
 	if set["no-gate"] && set["gate"] {
@@ -246,6 +318,15 @@ func runFlow(c *cli, args []string) int {
 			}
 			if t.Isolated {
 				flags = append(flags, "isolated")
+			}
+			if t.CPU > 0 {
+				flags = append(flags, fmt.Sprintf("cpu=%g", t.CPU))
+			}
+			if t.MemoryMiB > 0 {
+				flags = append(flags, fmt.Sprintf("mem=%dMiB", t.MemoryMiB))
+			}
+			if t.TimeoutSeconds > 0 {
+				flags = append(flags, fmt.Sprintf("timeout=%ds", t.TimeoutSeconds))
 			}
 			if len(t.From) > 0 {
 				flags = append(flags, "from="+strings.Join(t.From, ","))

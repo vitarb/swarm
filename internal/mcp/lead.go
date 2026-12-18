@@ -42,6 +42,14 @@ func batchTaskParams() []param {
 	}
 }
 
+func flowResourceParams() []param {
+	return []param{
+		{name: "cpu", kind: kNumber, desc: "CPU cores to reserve."},
+		{name: "memory_mib", kind: kInt, desc: "Memory to reserve, in MiB."},
+		{name: "timeout_seconds", kind: kInt, desc: "Time limit in seconds."},
+	}
+}
+
 func flowSliceParams() []param {
 	return []param{
 		{name: "task", kind: kString, desc: "The slice's specific assignment, review angle, or proposal angle."},
@@ -50,6 +58,9 @@ func flowSliceParams() []param {
 		{name: "harness", kind: kString, desc: "Optional harness override: claude, codex, agy or pi."},
 		{name: "model", kind: kString, desc: "Optional model override for this slice."},
 		{name: "effort", kind: kString, desc: "Optional reasoning effort override for this slice."},
+		{name: "cpu", kind: kNumber, desc: "Optional CPU core reservation for this slice."},
+		{name: "memory_mib", kind: kInt, desc: "Optional memory reservation in MiB for this slice."},
+		{name: "timeout_seconds", kind: kInt, desc: "Optional wall-clock timeout in seconds for this slice."},
 	}
 }
 
@@ -178,6 +189,15 @@ func leadTools(l client.Lead) []*tool {
 					itemRequired: []string{"task"},
 				},
 				{name: "roles", kind: kLabels, desc: "Optional per-step [roles.<name>] overrides (e.g. {\"review\": \"reviewer\", \"impl\": \"worker\"})."},
+				{name: "cpu", kind: kNumber, desc: "Optional default CPU cores for flow tasks without step/slice overrides."},
+				{name: "memory_mib", kind: kInt, desc: "Optional default memory limit in MiB for flow tasks without step/slice overrides."},
+				{name: "timeout_seconds", kind: kInt, desc: "Optional default wall-clock timeout in seconds for flow tasks without step/slice overrides."},
+				{
+					name:       "step_resources",
+					kind:       kObjectMap,
+					desc:       "Optional per-step resource overrides keyed by step name (e.g. {\"integrate\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
+					itemParams: flowResourceParams(),
+				},
 				{name: "gate", kind: kBool, desc: "Override the flow's default gate setting (default true for plan-review/implement-review/scout-build; false for implement-accept/compare-judge)."},
 				{name: "from", kind: kStrings, desc: "Upstream agent ids whose code changes this flow builds on."},
 				{name: "ref", kind: kStrings, desc: "Upstream agent ids whose published files this flow references."},

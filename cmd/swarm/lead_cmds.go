@@ -524,12 +524,12 @@ func watchStatus(ctx context.Context, w, errOut io.Writer, interval time.Duratio
 
 func runInspect(c *cli, args []string) int {
 	fs, lf := c.leadFlags("inspect")
-	maxBytes := fs.Int("max-bytes", 0, "cut the text at this many bytes (default 60000)")
+	maxBytes := fs.Int("max-bytes", 0, "cut the text at this many bytes (default 60000; unlimited for diff; -1 for unlimited)")
 	attempt := fs.Int("attempt", 0, "1-based attempt number to inspect instead of the deciding attempt")
 	runID := fs.String("run", "", "target run id (inspect an agent of a specific run)")
 	follow := fs.Bool("follow", false, "stream the log until the attempt finishes")
 	fs.BoolVar(follow, "f", false, "shorthand for --follow")
-	pos, code, ok := c.parseMixed(fs, args, 1, 3)
+	pos, set, code, ok := c.parseMixedSet(fs, args, 1, 3)
 	if !ok {
 		return code
 	}
@@ -544,6 +544,9 @@ func runInspect(c *cli, args []string) int {
 	}
 	if len(pos) > 2 {
 		r.Path = pos[2]
+	}
+	if !set["max-bytes"] && r.View == client.ViewDiff {
+		r.MaxBytes = client.UnlimitedMaxBytes
 	}
 	if *follow {
 		switch {
@@ -634,6 +637,50 @@ func runMessage(c *cli, args []string) int {
 		return c.emit(m)
 	}
 	fmt.Fprintf(c.stdout, "sent %s %s to %s\n", m.Kind, m.ID, m.To)
+	return exitOK
+}
+
+func runMessages(c *cli, args []string) int {
+	fs, lf := c.leadFlags("messages")
+	var r client.MessagesRequest
+	fs.StringVar(&r.Run, "run", "", "target run id (works for open or closed runs)")
+	fs.StringVar(&r.Task, "task", "", "filter to messages sent by, addressed to, or delivered to this task id")
+	fs.IntVar(&r.Limit, "limit", 0, "show at most the newest N messages (0 shows all)")
+	if _, code, ok := c.parseMixed(fs, args, 0, 0); !ok {
+		return code
+	}
+	ctx, s, done, err := c.lead(lf)
+	if err != nil {
+		return c.fail(err)
+	}
+	defer done()
+	res, err := s.Messages(ctx, r)
+	if err != nil {
+		return c.fail(err)
+	}
+	if lf.json {
+		return c.emit(res)
+	}
+	if len(res.Messages) == 0 {
+		fmt.Fprintf(c.stdout, "no messages in run %s\n", res.Run)
+		return exitOK
+	}
+	fmt.Fprintf(c.stdout, "messages in run %s (%d)\n", res.Run, len(res.Messages))
+	for _, m := range res.Messages {
+		ts := m.Time.Local().Format("15:04:05")
+		reply := ""
+		if m.ReplyTo != "" {
+			reply = " (reply to " + m.ReplyTo + ")"
+		}
+		to := m.To
+		if to == "" {
+			to = "-"
+		}
+		fmt.Fprintf(c.stdout, "%s  %-5s  %-8s  %s -> %s%s\n", ts, m.ID, m.Kind, m.From, to, reply)
+		for _, line := range strings.Split(strings.TrimRight(m.Body, "\n"), "\n") {
+			fmt.Fprintf(c.stdout, "  %s\n", line)
+		}
+	}
 	return exitOK
 }
 

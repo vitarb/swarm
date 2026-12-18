@@ -308,6 +308,42 @@ func TestAgyStreamParsingEdgeCases(t *testing.T) {
 	}
 }
 
+func TestAgyResultUsesFinalAgentResponseTurn(t *testing.T) {
+	d := newDriver(t, "agy")
+	// Earlier narration turn.
+	parse(t, d, m{"event": "step_update", "step_update": m{
+		"step_index": 3, "step_type": "agent_response", "state": "ACTIVE", "text_delta": "Running build now...",
+	}})
+	parse(t, d, m{"event": "step_update", "step_update": m{
+		"step_index": 3, "step_type": "agent_response", "state": "DONE",
+	}})
+	// Final summary turn split across deltas.
+	parse(t, d, m{"event": "step_update", "step_update": m{
+		"step_index": 9, "step_type": "agent_response", "state": "ACTIVE", "text_delta": "Completed review.\n",
+	}})
+	parse(t, d, m{"event": "step_update", "step_update": m{
+		"step_index": 9, "step_type": "agent_response", "state": "DONE", "text_delta": "VERDICT: ACCEPTED\n",
+	}})
+	// AgY CLI concatenates all turns in result.response.
+	ev := parseOne(t, d, m{"event": "result", "result": m{
+		"status":   "SUCCESS",
+		"response": "Running build now...\nCompleted review.\nVERDICT: ACCEPTED\n",
+	}})
+	want := "Completed review.\nVERDICT: ACCEPTED"
+	if ev.Kind != KindResult || ev.Text != want {
+		t.Fatalf("multi-turn result text = %q, want %q", ev.Text, want)
+	}
+
+	// Non-suffix result.response falls back verbatim so alternative formats never lose text.
+	ev2 := parseOne(t, d, m{"event": "result", "result": m{
+		"status":   "SUCCESS",
+		"response": "Independent final response.",
+	}})
+	if ev2.Text != "Independent final response." {
+		t.Fatalf("non-suffix fallback text = %q, want verbatim response", ev2.Text)
+	}
+}
+
 func TestAgyToolErrorUsesMatchingCallTarget(t *testing.T) {
 	d := newDriver(t, "agy")
 	for _, step := range []int{1, 2} {

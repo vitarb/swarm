@@ -456,6 +456,18 @@
                 "effort": {
                   "type": "string",
                   "description": "Optional reasoning effort override for this slice."
+                },
+                "cpu": {
+                  "type": "number",
+                  "description": "Optional CPU core reservation for this slice."
+                },
+                "memory_mib": {
+                  "type": "integer",
+                  "description": "Optional memory reservation in MiB for this slice."
+                },
+                "timeout_seconds": {
+                  "type": "integer",
+                  "description": "Optional wall-clock timeout in seconds for this slice."
                 }
               },
               "required": [
@@ -469,6 +481,40 @@
             "description": "Optional per-step [roles.<name>] overrides (e.g. {\"review\": \"reviewer\", \"impl\": \"worker\"}).",
             "additionalProperties": {
               "type": "string"
+            }
+          },
+          "cpu": {
+            "type": "number",
+            "description": "Optional default CPU cores for flow tasks without step/slice overrides."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "description": "Optional default memory limit in MiB for flow tasks without step/slice overrides."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Optional default wall-clock timeout in seconds for flow tasks without step/slice overrides."
+          },
+          "step_resources": {
+            "type": "object",
+            "description": "Optional per-step resource overrides keyed by step name (e.g. {\"integrate\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "cpu": {
+                  "type": "number",
+                  "description": "CPU cores to reserve."
+                },
+                "memory_mib": {
+                  "type": "integer",
+                  "description": "Memory to reserve, in MiB."
+                },
+                "timeout_seconds": {
+                  "type": "integer",
+                  "description": "Time limit in seconds."
+                }
+              },
+              "additionalProperties": false
             }
           },
           "gate": {

@@ -39,13 +39,13 @@ Agents on swarm run in private sandboxes under CPU, memory, and model-concurrenc
 |---|---|---|
 | `plan-review` | `plan` (RO) → `review` (or isolated `slices`) → `[gate] revise` | Author, critique, and refine a plan (`/publish/plan.md`, `/publish/review.md`; works in scratch runs) |
 | `implement-review` | `impl` (or parallel `slices` with `peers` → `integrate`) → `review` (RO) → `[gate] fix` | Build + independent read-only diff review; cancel `fix` and apply immediately if clean |
-| `implement-accept` | `impl` (or parallel `slices` with `peers` → `integrate`) → `accept` (writable `architect`) | High-leverage local build + cold adversarial frontier review & surgical fix (`/publish/acceptance_review.md`; ungated by default) |
+| `implement-accept` | `impl` (or parallel `slices` with `peers` → `integrate`) → `accept` (writable `architect`) | High-leverage local/hybrid build + cold adversarial frontier audit & root-cause fix (`/publish/acceptance_review.md`; ungated by default) |
 | `scout-build` | `scout` (RO) → `[gate] impl`/`slices` → `review` (RO) → `[gate] fix` | Map unfamiliar code first, refine prompts at the build gate, then execute |
 | `compare-judge` | parallel `option` slices (`isolated: true`) → `judge` (RO) | Unbiased A/B design or tradeoff comparisons (`/publish/verdict.md`; works in scratch runs) |
 
 ## CLI Parity & Observability
 
-- **CLI**: `swarm status [--json]`, `swarm context [--quiet-if-idle]`, `swarm join [RUN] --focus "..." --scope path/ [--status planning]`, `swarm leave`, `swarm flow <name> "task..." [--slice ...] [--dry-run]`, `swarm spawn`, `swarm plan`, `swarm wait [--wait-messages]`, `swarm inspect ID prompt|diff|result|files`, `swarm update ID --release --expected-rev N`, `swarm message leads|ID 'note'`, `swarm apply ID SHA`, `swarm runs close`.
+- **CLI**: `swarm status [--json]`, `swarm context [--quiet-if-idle]`, `swarm join [RUN] --focus "..." --scope path/ [--status planning]`, `swarm leave`, `swarm flow <name> "task..." [--slice id@role=task] [--step-resources step=cpu:N,mem:M,timeout:T] [--dry-run]`, `swarm spawn`, `swarm plan`, `swarm wait [--wait-messages]`, `swarm inspect ID prompt|diff|result|files`, `swarm update ID --release --expected-rev N`, `swarm message leads|ID 'note'`, `swarm messages [--run ID]`, `swarm apply ID SHA`, `swarm runs close`.
 - **Dashboard & TUI**: `swarm ui` (web dashboard) and `swarm top` (live terminal monitor).
 - **Trouble**: `swarm doctor`.
 - **Report Swarm tooling friction**: When Swarm itself causes friction during a run (awkward UX, noisy or truncated tool output, stale state/hooks, overlap false positives/negatives, retry/merge rough edges, or avoidable round-trips), call out the concrete issue in your handoff to the user and propose a targeted improvement. Skip when execution was smooth.

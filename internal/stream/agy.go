@@ -7,13 +7,20 @@ import (
 // agyDriver parses Antigravity's JSONL output: either step_update records
 // (current CLI) or flat tool_call/tool_result/message records.
 type agyDriver struct {
-	seenActive map[string]bool // step ids already announced as ACTIVE
-	doneResp   map[string]bool // agent_response step ids already completed
-	targets    *targetMemo     // call id -> path the call was about
+	seenActive   map[string]bool             // step ids already announced as ACTIVE
+	doneResp     map[string]bool             // agent_response step ids already completed
+	respText     map[string]*strings.Builder // streamed text_delta per agent_response step
+	lastRespText string                      // last non-empty completed agent_response turn text
+	targets      *targetMemo                 // call id -> path the call was about
 }
 
 func newAgyDriver() *agyDriver {
-	return &agyDriver{seenActive: map[string]bool{}, doneResp: map[string]bool{}, targets: newTargetMemo(1024)}
+	return &agyDriver{
+		seenActive: map[string]bool{},
+		doneResp:   map[string]bool{},
+		respText:   map[string]*strings.Builder{},
+		targets:    newTargetMemo(1024),
+	}
 }
 
 func (d *agyDriver) Name() string { return "agy" }
@@ -39,7 +46,7 @@ func (d *agyDriver) Parse(line []byte) []Event {
 	case "assistant", "message", "text":
 		return agyMessage(name, obj)
 	case "result":
-		return agyResult(name, obj)
+		return d.result(name, obj)
 	case "error":
 		msg := or(str(obj, "message"), str(obj, "error"), "AgY error")
 		return []Event{{Kind: KindError, IsError: true, Summary: runePrefix(msg, 200), Text: msg, RawType: name}}
@@ -50,20 +57,43 @@ func (d *agyDriver) Parse(line []byte) []Event {
 func (d *agyDriver) stepUpdate(name string, su object) []Event {
 	stype := str(su, "step_type")
 	state := strings.ToUpper(str(su, "state"))
-	if stype == "agent_response" && state == "DONE" {
+	if stype == "agent_response" {
+		stepKey, hasKey := idKey(firstOf(su["step_index"], su["step_id"]))
+		if delta := str(su, "text_delta"); delta != "" && hasKey {
+			if len(d.respText) > 256 {
+				clear(d.respText)
+			}
+			b := d.respText[stepKey]
+			if b == nil {
+				b = &strings.Builder{}
+				d.respText[stepKey] = b
+			}
+			b.WriteString(delta)
+		}
+		if state != "DONE" {
+			return nil
+		}
+		if hasKey {
+			if b := d.respText[stepKey]; b != nil {
+				if txt := strings.TrimSpace(b.String()); txt != "" {
+					d.lastRespText = txt
+				}
+				delete(d.respText, stepKey)
+			}
+		}
 		ev := Event{Kind: KindThinking, Summary: "Agent turn completed", RawType: name + ":agent_response:done"}
 		ev.Usage = agyUsage(child(su, "usage"))
 		ev.UsageDelta = ev.Usage != nil
-		if key, ok := idKey(firstOf(su["step_index"], su["step_id"])); ok {
+		if hasKey {
 			// Replayed completions may correct usage, but never start a new turn.
-			ev.UsageID = "step:" + key
-			if d.doneResp[key] {
+			ev.UsageID = "step:" + stepKey
+			if d.doneResp[stepKey] {
 				if ev.Usage == nil {
 					return nil
 				}
 				ev.Kind, ev.Summary = KindUsage, "Turn usage"
 			}
-			d.doneResp[key] = true
+			d.doneResp[stepKey] = true
 		}
 		return []Event{ev}
 	}
@@ -177,7 +207,7 @@ func agyUsage(usage object) *Usage {
 	})
 }
 
-func agyResult(name string, obj object) []Event {
+func (d *agyDriver) result(name string, obj object) []Event {
 	terminal := child(obj, "result")
 	if terminal == nil {
 		return nil
@@ -187,9 +217,18 @@ func agyResult(name string, obj object) []Event {
 	if len(usage) == 0 {
 		usage = child(obj, "usage")
 	}
+	text := or(str(terminal, "response"), str(terminal, "error"))
+	if status == "SUCCESS" && d.lastRespText != "" {
+		// AgY's result.response concatenates every agent_response turn in the
+		// session. When earlier narration turns were prepended before the last
+		// completed agent_response turn, keep only that final turn as Result.
+		if trimmed := strings.TrimSpace(text); len(trimmed) > len(d.lastRespText) && strings.HasSuffix(trimmed, d.lastRespText) {
+			text = d.lastRespText
+		}
+	}
 	return []Event{{
 		Kind: KindResult, IsError: status != "SUCCESS", RawType: name,
-		Text:    or(str(terminal, "response"), str(terminal, "error")),
+		Text:    text,
 		Summary: "AgY result: " + or(status, "unknown"),
 		Usage:   agyUsage(usage),
 	}}

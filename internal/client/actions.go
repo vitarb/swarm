@@ -1017,6 +1017,74 @@ func (s *Session) CloseRun(ctx context.Context, r CloseRunRequest) (*RunInfo, er
 	return &info, nil
 }
 
+// Messages returns the chronological message log (peer notes, lead notes,
+// questions, and answers) recorded on an open or closed run.
+func (s *Session) Messages(ctx context.Context, r MessagesRequest) (*MessagesResult, error) {
+	if r.Limit < 0 {
+		return nil, fmt.Errorf("limit must be >= 0 (got %d)", r.Limit)
+	}
+	views, err := s.refreshAllowEmpty(ctx)
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	cur := s.loadSessionCursors()
+	var focused *api.RunView
+	switch {
+	case r.Run != "":
+		focused, err = s.findRunReadOnly(ctx, views, model.RunID(r.Run))
+		if err != nil {
+			return nil, err
+		}
+	case s.attempt != nil && len(views) > 0:
+		focused = views[0]
+	default:
+		if cur.JoinedRun != "" {
+			for _, v := range views {
+				if v.Run.ID == cur.JoinedRun {
+					focused = v
+					break
+				}
+			}
+		}
+		if focused == nil && cur.ActiveRun != "" {
+			for _, v := range views {
+				if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
+					focused = v
+					break
+				}
+			}
+		}
+		if focused == nil {
+			for _, v := range slices.Backward(views) {
+				if v.Run.Status == model.StatusOpen {
+					focused = v
+					break
+				}
+			}
+		}
+		if focused == nil && len(views) > 0 {
+			focused = views[len(views)-1]
+		}
+	}
+	if focused == nil {
+		return nil, errors.New("no run found; pass --run ID to inspect a specific run")
+	}
+	out := make([]Message, 0, len(focused.Run.Messages))
+	for _, m := range focused.Run.Messages {
+		if r.Task != "" && m.From != r.Task && m.To != r.Task && !slices.Contains(m.Recipients, r.Task) {
+			continue
+		}
+		out = append(out, toMessage(focused.Run, m))
+	}
+	if r.Limit > 0 && len(out) > r.Limit {
+		out = out[len(out)-r.Limit:]
+	}
+	return &MessagesResult{
+		Run:      string(focused.Run.ID),
+		Messages: out,
+	}, nil
+}
+
 // reload fetches the run again and projects one agent.
 func (s *Session) reload(ctx context.Context, run model.RunID, id model.TaskID) (*Agent, *api.RunView, error) {
 	v, err := s.api.Run(ctx, run, 0, 0)

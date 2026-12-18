@@ -15,7 +15,10 @@ import (
 // Inspection limits.
 const (
 	defaultMaxBytes = 60000
-	stderrTail      = 4000 // bytes of stderr appended to the log of an attempt that did not end done
+	// UnlimitedMaxBytes disables truncation in Inspect (pass --max-bytes -1 on the CLI;
+	// CLI `inspect diff` uses it automatically when --max-bytes is omitted).
+	UnlimitedMaxBytes = -1
+	stderrTail        = 4000 // bytes of stderr appended to the log of an attempt that did not end done
 )
 
 // Inspect shows one aspect of an agent in full.
@@ -31,8 +34,10 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 		return nil, fmt.Errorf("attempt must be >= 1 (got %d)", r.Attempt)
 	}
 	max := r.MaxBytes
-	if max <= 0 {
+	if max == 0 {
 		max = defaultMaxBytes
+	} else if max < 0 {
+		max = UnlimitedMaxBytes
 	}
 	filter := s.inspectable
 	if view == ViewHistory {
@@ -218,7 +223,7 @@ func (s *Session) logView(ctx context.Context, t *model.Task, a *model.Attempt, 
 		}
 	}
 	in := &Inspection{Text: text}
-	if len(text) > max {
+	if max > 0 && len(text) > max {
 		in.Text, in.Truncated, in.Bytes = cutStart(text, max), true, int64(len(text))
 	}
 	return in, nil
@@ -343,7 +348,7 @@ func (s *Session) filesView(ctx context.Context, t *model.Task, a *model.Attempt
 }
 
 func cutEnd(text string, max int) *Inspection {
-	if len(text) <= max {
+	if max < 0 || len(text) <= max {
 		return &Inspection{Text: text}
 	}
 	return &Inspection{Text: text[:max], Truncated: true, Bytes: int64(len(text))}

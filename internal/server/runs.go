@@ -589,6 +589,11 @@ func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverri
 			next.Model = ""
 			next.Models = nil
 			next.Effort = ""
+			if cur.Role != "" {
+				if role, ok := run.Spec.Roles[cur.Role]; ok && role.Harness != "" && role.Harness != *ov.Harness {
+					next.Role = ""
+				}
+			}
 		}
 	}
 	if ov.Model != nil {

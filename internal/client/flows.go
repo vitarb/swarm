@@ -111,6 +111,19 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 			mergedRoles[k] = v
 		}
 	}
+	if err := validateFlowResources("flow", FlowResources{
+		CPU: r.CPU, MemoryMiB: r.MemoryMiB, TimeoutSeconds: r.TimeoutSeconds,
+	}); err != nil {
+		return nil, err
+	}
+	for step, res := range r.StepResources {
+		if !slices.Contains(meta.Steps, step) {
+			return nil, fmt.Errorf("step_resources: flow %q has no step %q (valid steps: %s)", baseName, step, strings.Join(meta.Steps, ", "))
+		}
+		if err := validateFlowResources("step_resources["+step+"]", res); err != nil {
+			return nil, err
+		}
+	}
 
 	if r.Workspace == "none" && !meta.ScratchOK {
 		return nil, fmt.Errorf("flow %q requires a repository checkout and cannot run with workspace: \"none\"", baseName)
@@ -133,6 +146,11 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		}
 		if sl.Harness != "" && !knownHarness(sl.Harness) {
 			return nil, fmt.Errorf("slices[%d]: harness %q is not one of claude, codex, agy, pi", i, sl.Harness)
+		}
+		if err := validateFlowResources(fmt.Sprintf("slices[%d]", i), FlowResources{
+			CPU: sl.CPU, MemoryMiB: sl.MemoryMiB, TimeoutSeconds: sl.TimeoutSeconds,
+		}); err != nil {
+			return nil, err
 		}
 	}
 
@@ -186,6 +204,9 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	if err != nil {
 		return nil, err
 	}
+	applyFlowResources(tasks, FlowResources{
+		CPU: r.CPU, MemoryMiB: r.MemoryMiB, TimeoutSeconds: r.TimeoutSeconds,
+	}, r.StepResources)
 	// Reject internal task ID collisions (for example a slice named "accept",
 	// "integrate", or "review") up front during preview and execution.
 	seenID := make(map[string]bool, len(tasks))
@@ -217,17 +238,20 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		previews := make([]FlowTaskPreview, len(tasks))
 		for i, t := range tasks {
 			previews[i] = FlowTaskPreview{
-				ID:         t.ID,
-				Title:      t.Title,
-				Role:       t.Role,
-				Stage:      t.Stage,
-				Track:      t.Track,
-				ReadOnly:   taskIsReadOnly(availRoles, t.ReadOnly, t.Role),
-				SkipChecks: t.SkipChecks,
-				Hold:       t.Hold,
-				Isolated:   t.Isolated,
-				From:       slices.Clone(t.From),
-				Ref:        slices.Clone(t.Ref),
+				ID:             t.ID,
+				Title:          t.Title,
+				Role:           t.Role,
+				Stage:          t.Stage,
+				Track:          t.Track,
+				ReadOnly:       taskIsReadOnly(availRoles, t.ReadOnly, t.Role),
+				SkipChecks:     t.SkipChecks,
+				Hold:           t.Hold,
+				Isolated:       t.Isolated,
+				CPU:            t.CPU,
+				MemoryMiB:      t.MemoryMiB,
+				TimeoutSeconds: t.TimeoutSeconds,
+				From:           slices.Clone(t.From),
+				Ref:            slices.Clone(t.Ref),
 			}
 		}
 		return &SpawnFlowResult{
@@ -467,17 +491,20 @@ func buildPlanReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, erro
 			}
 			reviewIDs = append(reviewIDs, revID)
 			tasks = append(tasks, BatchTaskSpec{
-				ID:       revID,
-				Title:    titleOf("Review (" + suf + "): " + sl.Task),
-				Role:     revRole,
-				Stage:    "review",
-				Track:    a.Prefix,
-				Isolated: true, // independent reviewers must not bias each other
-				ReadOnly: revRO,
-				Harness:  sl.Harness,
-				Model:    sl.Model,
-				Effort:   sl.Effort,
-				Ref:      append([]string{planID}, a.Ref...),
+				ID:             revID,
+				Title:          titleOf("Review (" + suf + "): " + sl.Task),
+				Role:           revRole,
+				Stage:          "review",
+				Track:          a.Prefix,
+				Isolated:       true, // independent reviewers must not bias each other
+				ReadOnly:       revRO,
+				Harness:        sl.Harness,
+				Model:          sl.Model,
+				Effort:         sl.Effort,
+				CPU:            sl.CPU,
+				MemoryMiB:      sl.MemoryMiB,
+				TimeoutSeconds: sl.TimeoutSeconds,
+				Ref:            append([]string{planID}, a.Ref...),
 				Task: fmt.Sprintf(
 					"Critically audit the plan produced by %s with the specific review focus below.\n"+
 						"Read /inputs/%s/plan.md (fallback: /inputs/%s/result.md). If the plan evidence is missing or empty, REFUSE approval and report what is missing.\n"+
@@ -551,10 +578,10 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 		From:     []string{buildOutID},
 		Ref:      buildRefs,
 		Task: fmt.Sprintf(
-			"Perform a cold adversarial acceptance review and surgical fix pass on the implementation from %s.\n"+
+			"Perform a cold adversarial acceptance review and root-cause fix pass on the implementation from %s.\n"+
 				"1. Inspect /inputs/%s/diff.patch, /inputs/%s/result.md, any conflict-demoted inputs under /inputs/, and the live code in /workspace. If implementation evidence is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
-				"2. Audit every requirement (including every slice below), checking for omitted work, concurrency/lifecycle bugs, error handling, edge cases, regressions, and verification gaps.\n"+
-				"3. Apply all needed surgical fixes directly in /workspace (keep edits tightly scoped; no unrelated refactors). Inspect your own delta with `git diff HEAD` and `git status --short`, and run targeted verification synchronously.\n"+
+				"2. Audit every requirement (including every slice below) for omitted work, edge cases, regressions, and verification gaps, AND audit structural concurrency, lifecycle, and hot-path invariants: lock ordering or lock nesting across I/O/fsync, backpressure and control-plane isolation, cross-module fault/health propagation, and cleanup on cancel/close/eviction.\n"+
+				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Inspect your final delta with `git diff HEAD` and `git status --short`, and run full targeted verification synchronously.\n"+
 				"4. Write a severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
 			buildOutID, buildOutID, buildOutID, sliceBlock, a.Task,
 		),
@@ -660,21 +687,24 @@ func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]str
 			workerIDs = append(workerIDs, wid)
 			sliceSpecs = append(sliceSpecs, builtSliceSpec{id: wid, task: strings.TrimSpace(sl.Task)})
 			tasks = append(tasks, BatchTaskSpec{
-				ID:         wid,
-				Title:      titleOf("Build (" + suf + "): " + sl.Task),
-				Role:       wRole,
-				Stage:      "build",
-				Track:      a.Prefix,
-				Hold:       holdBuild,
-				ReadOnly:   wRO,
-				SkipChecks: true, // checked downstream on the integrate task
-				Harness:    sl.Harness,
-				Model:      sl.Model,
-				Effort:     sl.Effort,
-				From:       slices.Clone(a.From), // propagate top-level from to every builder
-				Ref:        buildRefs,
+				ID:             wid,
+				Title:          titleOf("Build (" + suf + "): " + sl.Task),
+				Role:           wRole,
+				Stage:          "build",
+				Track:          a.Prefix,
+				Hold:           holdBuild,
+				ReadOnly:       wRO,
+				SkipChecks:     true, // checked downstream on the integrate task
+				Harness:        sl.Harness,
+				Model:          sl.Model,
+				Effort:         sl.Effort,
+				CPU:            sl.CPU,
+				MemoryMiB:      sl.MemoryMiB,
+				TimeoutSeconds: sl.TimeoutSeconds,
+				From:           slices.Clone(a.From), // propagate top-level from to every builder
+				Ref:            buildRefs,
 				Task: fmt.Sprintf(
-					"%sImplement your owned slice cleanly without editing unrelated files, run targeted tests for your changed packages synchronously (do not background test commands or run full-repo race suites; Swarm checks run on integrate), and coordinate shared interfaces with peers via `swarm message peers` if needed.\n\n"+
+					"%sImplement your owned slice cleanly without editing unrelated files, run targeted tests for your changed packages synchronously (do not background test commands or run full-repo race suites; Swarm checks run on integrate), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed, and write any integration notes or interface caveats for downstream integrate to /publish/ or your final summary (`peers` only reaches active siblings).\n\n"+
 						"Your slice:\n%s\n\nOverall task:\n%s",
 					scoutHint, sl.Task, a.Task,
 				),
@@ -808,18 +838,21 @@ func buildCompareJudgeFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, er
 		}
 		optIDs = append(optIDs, oid)
 		tasks = append(tasks, BatchTaskSpec{
-			ID:       oid,
-			Title:    titleOf("Option (" + suf + "): " + sl.Task),
-			Role:     optRole,
-			Stage:    "option",
-			Track:    a.Prefix,
-			Isolated: true, // independent options must not cross-contaminate via peers
-			ReadOnly: optRO,
-			Harness:  sl.Harness,
-			Model:    sl.Model,
-			Effort:   sl.Effort,
-			From:     slices.Clone(a.From),
-			Ref:      slices.Clone(a.Ref),
+			ID:             oid,
+			Title:          titleOf("Option (" + suf + "): " + sl.Task),
+			Role:           optRole,
+			Stage:          "option",
+			Track:          a.Prefix,
+			Isolated:       true, // independent options must not cross-contaminate via peers
+			ReadOnly:       optRO,
+			Harness:        sl.Harness,
+			Model:          sl.Model,
+			Effort:         sl.Effort,
+			CPU:            sl.CPU,
+			MemoryMiB:      sl.MemoryMiB,
+			TimeoutSeconds: sl.TimeoutSeconds,
+			From:           slices.Clone(a.From),
+			Ref:            slices.Clone(a.Ref),
 			Task: fmt.Sprintf(
 				"Independently develop your proposal for the task below using the specific angle given.\n"+
 					"Write your complete proposal (design, tradeoffs, risks, and concrete steps) to /publish/proposal.md and summarize concisely.\n\n"+
@@ -859,4 +892,54 @@ func buildCompareJudgeFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, er
 		),
 	})
 	return tasks, nil
+}
+
+func validateFlowResources(scope string, res FlowResources) error {
+	if res.CPU < 0 {
+		return fmt.Errorf("%s: cpu must be >= 0 (got %g)", scope, res.CPU)
+	}
+	if res.MemoryMiB < 0 {
+		return fmt.Errorf("%s: memory_mib must be >= 0 (got %d)", scope, res.MemoryMiB)
+	}
+	if res.TimeoutSeconds < 0 {
+		return fmt.Errorf("%s: timeout_seconds must be >= 0 (got %d)", scope, res.TimeoutSeconds)
+	}
+	return nil
+}
+
+func flowStepForStage(stage string) string {
+	if stage == "build" {
+		return "impl"
+	}
+	return stage
+}
+
+// applyFlowResources applies optional step-level and flow-wide resource
+// overrides with precedence: slice > step_resources[step] > flow > role/defaults.
+func applyFlowResources(tasks []BatchTaskSpec, top FlowResources, byStep map[string]FlowResources) {
+	for i := range tasks {
+		t := &tasks[i]
+		stepRes := byStep[flowStepForStage(t.Stage)]
+		if t.CPU == 0 {
+			if stepRes.CPU > 0 {
+				t.CPU = stepRes.CPU
+			} else if top.CPU > 0 {
+				t.CPU = top.CPU
+			}
+		}
+		if t.MemoryMiB == 0 {
+			if stepRes.MemoryMiB > 0 {
+				t.MemoryMiB = stepRes.MemoryMiB
+			} else if top.MemoryMiB > 0 {
+				t.MemoryMiB = top.MemoryMiB
+			}
+		}
+		if t.TimeoutSeconds == 0 {
+			if stepRes.TimeoutSeconds > 0 {
+				t.TimeoutSeconds = stepRes.TimeoutSeconds
+			} else if top.TimeoutSeconds > 0 {
+				t.TimeoutSeconds = top.TimeoutSeconds
+			}
+		}
+	}
 }

@@ -1,0 +1,167 @@
+package client
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSpawnFlowResourcesPrecedenceAndStructuralAcceptPrompt(t *testing.T) {
+	e := newEnv(t, map[string]string{"app.txt": "base\n"})
+	writeFile(t, filepath.Join(e.repo, "swarm.toml"), `
+[roles.worker]
+harness = "claude"
+model = "local-worker"
+
+[roles.architect]
+harness = "codex"
+model = "frontier-accept"
+`)
+	lead := openWorktree(e, e.repo, "lead-flow-res")
+
+	prev, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:           "implement-accept",
+		Task:           "Harden distributed state machine",
+		Preview:        true,
+		CPU:            4,
+		MemoryMiB:      8192,
+		TimeoutSeconds: 1800,
+		StepResources: map[string]FlowResources{
+			"integrate": {CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400},
+			"accept":    {CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400},
+		},
+		Slices: []FlowSlice{
+			{ID: "raft", Role: "architect", Task: "Fix Raft lock nesting", CPU: 6, MemoryMiB: 12288},
+			{ID: "watch", Role: "worker", Task: "Fix WATCH visibility"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SpawnFlow preview: %v", err)
+	}
+	if len(prev.Tasks) != 4 {
+		t.Fatalf("tasks = %d, want 4", len(prev.Tasks))
+	}
+	// Slice override beats flow defaults; omitted slice timeout inherits flow default.
+	sRaft := prev.Tasks[0]
+	if sRaft.Role != "architect" || sRaft.CPU != 6 || sRaft.MemoryMiB != 12288 || sRaft.TimeoutSeconds != 1800 {
+		t.Fatalf("raft slice preview = %+v, want role=architect cpu=6 mem=12288 timeout=1800", sRaft)
+	}
+	// Worker slice inherits flow defaults.
+	sWatch := prev.Tasks[1]
+	if sWatch.Role != "worker" || sWatch.CPU != 4 || sWatch.MemoryMiB != 8192 || sWatch.TimeoutSeconds != 1800 {
+		t.Fatalf("watch slice preview = %+v, want role=worker cpu=4 mem=8192 timeout=1800", sWatch)
+	}
+	// Integrate & accept take step_resources over flow defaults.
+	for _, idx := range []int{2, 3} {
+		st := prev.Tasks[idx]
+		if st.CPU != 8 || st.MemoryMiB != 16384 || st.TimeoutSeconds != 2400 {
+			t.Fatalf("step %s preview = %+v, want cpu=8 mem=16384 timeout=2400", st.ID, st)
+		}
+	}
+
+	// Unknown step in step_resources fails fast.
+	if _, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:          "implement-accept",
+		Task:          "Harden",
+		Preview:       true,
+		StepResources: map[string]FlowResources{"review": {CPU: 8}},
+	}); err == nil || !strings.Contains(err.Error(), `has no step "review"`) {
+		t.Fatalf("invalid step_resources err = %v, want unknown step error", err)
+	}
+
+	// Launch real flow and verify upgraded structural accept prompt and slice integrator hint.
+	res, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:          "implement-accept",
+		Task:          "Harden distributed state machine",
+		Prefix:        "h1",
+		CPU:           4,
+		StepResources: map[string]FlowResources{"accept": {CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400}},
+		Slices:        []FlowSlice{{ID: "raft", Role: "architect", Task: "Fix Raft lock nesting"}},
+	})
+	if err != nil {
+		t.Fatalf("SpawnFlow launch: %v", err)
+	}
+	accPrompt, err := lead.Inspect(e.ctx, InspectRequest{Run: res.Run, ID: "h1-accept", View: ViewPrompt})
+	if err != nil {
+		t.Fatalf("inspect accept prompt: %v", err)
+	}
+	for _, want := range []string{"structural concurrency", "supporting files outside the initial slice diff", "Fix Raft lock nesting"} {
+		if !strings.Contains(accPrompt.Text, want) {
+			t.Errorf("accept prompt missing %q:\n%s", want, accPrompt.Text)
+		}
+	}
+	slicePrompt, err := lead.Inspect(e.ctx, InspectRequest{Run: res.Run, ID: "h1-raft", View: ViewPrompt})
+	if err != nil {
+		t.Fatalf("inspect slice prompt: %v", err)
+	}
+	if !strings.Contains(slicePrompt.Text, "only reaches active siblings") {
+		t.Errorf("slice prompt missing peers active-siblings guidance:\n%s", slicePrompt.Text)
+	}
+}
+
+func TestInspectUnlimitedMaxBytesAndRunMessages(t *testing.T) {
+	e := newEnv(t, map[string]string{"big.txt": "base\n"})
+	e.startNode("n1")
+	lead := openWorktree(e, e.repo, "lead-inspect-msg")
+
+	// Produce a patch larger than 60,000 bytes (FAKE_WRITE:path:content).
+	largePayload := strings.Repeat("x", 70000)
+	ag, err := lead.Spawn(e.ctx, SpawnRequest{
+		ID:      "big",
+		Harness: "fake",
+		Task:    "FAKE_SLEEP:1\nFAKE_WRITE:big.txt:" + largePayload + "\nFAKE_RESULT:wrote big",
+	})
+	if err != nil {
+		t.Fatalf("Spawn big: %v", err)
+	}
+	if _, err := lead.Message(e.ctx, MessageRequest{
+		Run:  ag.Run,
+		To:   ag.ID,
+		Text: "hello from lead",
+	}); err != nil {
+		t.Fatalf("lead.Message: %v", err)
+	}
+	w, err := lead.Wait(e.ctx, WaitRequest{IDs: []string{ag.ID}, All: true, TimeoutSeconds: 30})
+	if err != nil || w.TimedOut {
+		t.Fatalf("Wait big: %+v (%v)", w, err)
+	}
+
+	// Default MaxBytes == 0 truncates at 60000 (protects MCP context windows).
+	capped, err := lead.Inspect(e.ctx, InspectRequest{Run: ag.Run, ID: ag.ID, View: ViewDiff})
+	if err != nil {
+		t.Fatalf("Inspect capped diff: %v", err)
+	}
+	if !capped.Truncated || len(capped.Text) != defaultMaxBytes || capped.Bytes <= defaultMaxBytes {
+		t.Fatalf("capped diff: truncated=%v len=%d bytes=%d", capped.Truncated, len(capped.Text), capped.Bytes)
+	}
+
+	// UnlimitedMaxBytes (-1) returns the complete patch untruncated.
+	full, err := lead.Inspect(e.ctx, InspectRequest{Run: ag.Run, ID: ag.ID, View: ViewDiff, MaxBytes: UnlimitedMaxBytes})
+	if err != nil {
+		t.Fatalf("Inspect unlimited diff: %v", err)
+	}
+	if full.Truncated || int64(len(full.Text)) != capped.Bytes {
+		t.Fatalf("unlimited diff: truncated=%v len=%d want=%d", full.Truncated, len(full.Text), capped.Bytes)
+	}
+
+	// Close the run and verify Session.Messages reads recorded messages on a closed run.
+	if _, err := lead.CloseRun(e.ctx, CloseRunRequest{Run: ag.Run, Reason: "done"}); err != nil {
+		t.Fatalf("CloseRun: %v", err)
+	}
+
+	allMsgs, err := lead.Messages(e.ctx, MessagesRequest{Run: ag.Run})
+	if err != nil {
+		t.Fatalf("Messages closed run: %v", err)
+	}
+	if allMsgs.Run != ag.Run || len(allMsgs.Messages) != 1 || allMsgs.Messages[0].Body != "hello from lead" {
+		t.Fatalf("Messages = %+v", allMsgs)
+	}
+	filtered, err := lead.Messages(e.ctx, MessagesRequest{Run: ag.Run, Task: "other-task"})
+	if err != nil || len(filtered.Messages) != 0 {
+		t.Fatalf("filtered Messages = %+v (%v), want 0", filtered, err)
+	}
+	matched, err := lead.Messages(e.ctx, MessagesRequest{Run: ag.Run, Task: ag.ID, Limit: 1})
+	if err != nil || len(matched.Messages) != 1 {
+		t.Fatalf("matched Messages = %+v (%v), want 1", matched, err)
+	}
+}

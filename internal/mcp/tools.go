@@ -17,20 +17,21 @@ import (
 type kind string
 
 const (
-	kString  kind = "string"
-	kInt     kind = "integer"
-	kNumber  kind = "number"
-	kBool    kind = "boolean"
-	kStrings kind = "strings" // array of strings
-	kObjects kind = "objects" // array of typed objects
-	kLabels  kind = "labels"  // object of string values
+	kString    kind = "string"
+	kInt       kind = "integer"
+	kNumber    kind = "number"
+	kBool      kind = "boolean"
+	kStrings   kind = "strings"   // array of strings
+	kObjects   kind = "objects"   // array of typed objects
+	kLabels    kind = "labels"    // object of string values
+	kObjectMap kind = "objectmap" // object mapping string keys to typed objects
 )
 
 func (k kind) schemaType() string {
 	switch k {
 	case kStrings, kObjects:
 		return "array"
-	case kLabels:
+	case kLabels, kObjectMap:
 		return "object"
 	default:
 		return string(k)
@@ -251,6 +252,21 @@ func (p *param) check(path string, v json.RawMessage) (json.RawMessage, error) {
 		if json.Unmarshal(v, &m) != nil {
 			return nil, bad("an object of string values")
 		}
+	case kObjectMap:
+		var rawMap map[string]json.RawMessage
+		if json.Unmarshal(v, &rawMap) != nil || rawMap == nil {
+			return nil, bad("an object mapping names to typed objects")
+		}
+		out := make(map[string]json.RawMessage, len(rawMap))
+		for k, val := range rawMap {
+			itemPath := path + "." + k
+			norm, err := bindObject(val, p.itemParams, p.itemRequired, itemPath, itemPath)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = norm
+		}
+		return json.Marshal(out)
 	}
 	return v, nil
 }
@@ -294,7 +310,7 @@ type propSchema struct {
 	Description          string          `json:"description,omitempty"`
 	Enum                 []string        `json:"enum,omitempty"`
 	Items                json.RawMessage `json:"items,omitempty"`
-	AdditionalProperties *propSchema     `json:"additionalProperties,omitempty"`
+	AdditionalProperties json.RawMessage `json:"additionalProperties,omitempty"`
 }
 
 func (t *tool) def() toolDef {
@@ -325,7 +341,9 @@ func objectSchema(params []param, required []string) json.RawMessage {
 		case kObjects:
 			ps.Items = objectSchema(p.itemParams, p.itemRequired)
 		case kLabels:
-			ps.AdditionalProperties = &propSchema{Type: "string"}
+			ps.AdditionalProperties = json.RawMessage(`{"type":"string"}`)
+		case kObjectMap:
+			ps.AdditionalProperties = objectSchema(p.itemParams, p.itemRequired)
 		}
 		name, _ := compact(p.name)
 		prop, _ := compact(ps)

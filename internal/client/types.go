@@ -363,51 +363,69 @@ type SpawnBatchResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// FlowResources specifies optional sandbox resource overrides for a flow step
+// or slice. Zero fields inherit from wider flow defaults, roles, or swarm.toml.
+type FlowResources struct {
+	CPU            float64 `json:"cpu,omitempty"`
+	MemoryMiB      int     `json:"memory_mib,omitempty"`
+	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
+}
+
 // FlowSlice is one parallel worker, reviewer, or comparison option slice in SpawnFlowRequest.
 type FlowSlice struct {
-	ID      string `json:"id,omitempty"`
-	Task    string `json:"task"`
-	Role    string `json:"role,omitempty"`
-	Harness string `json:"harness,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	ID             string  `json:"id,omitempty"`
+	Task           string  `json:"task"`
+	Role           string  `json:"role,omitempty"`
+	Harness        string  `json:"harness,omitempty"`
+	Model          string  `json:"model,omitempty"`
+	Effort         string  `json:"effort,omitempty"`
+	CPU            float64 `json:"cpu,omitempty"`
+	MemoryMiB      int     `json:"memory_mib,omitempty"`
+	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
 }
 
 // SpawnFlowRequest expands a built-in DAG flow (plan-review, implement-review,
-// scout-build, compare-judge) or [flows.<name>] preset into an atomic batch.
+// implement-accept, scout-build, compare-judge) or [flows.<name>] preset into an atomic batch.
 type SpawnFlowRequest struct {
-	Dir       string            `json:"dir,omitempty"`
-	Session   string            `json:"session,omitempty"`
-	Flow      string            `json:"flow"`
-	Task      string            `json:"task"`
-	Prefix    string            `json:"prefix,omitempty"`
-	Slices    []FlowSlice       `json:"slices,omitempty"`
-	Roles     map[string]string `json:"roles,omitempty"`
-	Gate      *bool             `json:"gate,omitempty"`
-	From      []string          `json:"from,omitempty"`
-	Ref       []string          `json:"ref,omitempty"`
-	Workspace string            `json:"workspace,omitempty"`
-	Preview   bool              `json:"preview,omitempty"`
-	Goal      string            `json:"goal,omitempty"`
-	MaxTasks  int               `json:"max_tasks,omitempty"`
-	NewRun    bool              `json:"new_run,omitempty"`
-	Run       string            `json:"run,omitempty"`
-	Key       string            `json:"key,omitempty"`
+	Dir            string                   `json:"dir,omitempty"`
+	Session        string                   `json:"session,omitempty"`
+	Flow           string                   `json:"flow"`
+	Task           string                   `json:"task"`
+	Prefix         string                   `json:"prefix,omitempty"`
+	Slices         []FlowSlice              `json:"slices,omitempty"`
+	Roles          map[string]string        `json:"roles,omitempty"`
+	CPU            float64                  `json:"cpu,omitempty"`
+	MemoryMiB      int                      `json:"memory_mib,omitempty"`
+	TimeoutSeconds int                      `json:"timeout_seconds,omitempty"`
+	StepResources  map[string]FlowResources `json:"step_resources,omitempty"`
+	Gate           *bool                    `json:"gate,omitempty"`
+	From           []string                 `json:"from,omitempty"`
+	Ref            []string                 `json:"ref,omitempty"`
+	Workspace      string                   `json:"workspace,omitempty"`
+	Preview        bool                     `json:"preview,omitempty"`
+	Goal           string                   `json:"goal,omitempty"`
+	MaxTasks       int                      `json:"max_tasks,omitempty"`
+	NewRun         bool                     `json:"new_run,omitempty"`
+	Run            string                   `json:"run,omitempty"`
+	Key            string                   `json:"key,omitempty"`
 }
 
 // FlowTaskPreview summarizes one expanded task returned by SpawnFlow(preview: true).
 type FlowTaskPreview struct {
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	Role       string   `json:"role,omitempty"`
-	Stage      string   `json:"stage,omitempty"`
-	Track      string   `json:"track,omitempty"`
-	ReadOnly   bool     `json:"read_only,omitempty"`
-	SkipChecks bool     `json:"skip_checks,omitempty"`
-	Hold       bool     `json:"hold,omitempty"`
-	Isolated   bool     `json:"isolated,omitempty"`
-	From       []string `json:"from,omitempty"`
-	Ref        []string `json:"ref,omitempty"`
+	ID             string   `json:"id"`
+	Title          string   `json:"title"`
+	Role           string   `json:"role,omitempty"`
+	Stage          string   `json:"stage,omitempty"`
+	Track          string   `json:"track,omitempty"`
+	ReadOnly       bool     `json:"read_only,omitempty"`
+	SkipChecks     bool     `json:"skip_checks,omitempty"`
+	Hold           bool     `json:"hold,omitempty"`
+	Isolated       bool     `json:"isolated,omitempty"`
+	CPU            float64  `json:"cpu,omitempty"`
+	MemoryMiB      int      `json:"memory_mib,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	From           []string `json:"from,omitempty"`
+	Ref            []string `json:"ref,omitempty"`
 }
 
 // SpawnFlowResult is returned by SpawnFlow (both preview and real declarations).
@@ -654,6 +672,21 @@ type MessageRequest struct {
 	To      string `json:"to"`
 	Text    string `json:"text"`
 	ReplyTo string `json:"reply_to,omitempty"`
+}
+
+// MessagesRequest lists recorded messages for a run (open or closed).
+type MessagesRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
+	Task    string `json:"task,omitempty"`  // optional filter: sender, target, or recipient matches task id
+	Limit   int    `json:"limit,omitempty"` // optional tail cap (>0 returns at most the newest Limit messages)
+}
+
+// MessagesResult is the chronological message log of one run.
+type MessagesResult struct {
+	Run      string    `json:"run"`
+	Messages []Message `json:"messages"`
 }
 
 // Views of an agent.
