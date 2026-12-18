@@ -1,0 +1,253 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/vitarb/swarm/internal/client"
+	"github.com/vitarb/swarm/internal/mcp"
+)
+
+// mcpStdin is what `swarm mcp` reads; tests replace it because cli carries
+// no stdin.
+var mcpStdin io.Reader = os.Stdin
+
+// runMCP serves MCP on stdin/stdout for an agent CLI. stdout carries the
+// protocol only, so every diagnostic goes to stderr.
+func runMCP(c *cli, args []string) int {
+	flags := c.flags("mcp")
+	dir := flags.String("dir", "", "the Lead's working directory (default: the current one)")
+	session := flags.String("session", "", "session name (default: detected from the environment or the repository)")
+	if code, ok := c.parse(flags, args); !ok {
+		return code
+	}
+	if *dir == "" {
+		*dir = c.cwd
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Isolate each MCP process from the plain-terminal cursor when the harness
+	// does not expose a conversation/session env var (e.g. AgY, Pi, OpenCode).
+	inst := client.DetectInstance(c.env)
+	ephemeral := false
+	if inst == "" {
+		var rnd [6]byte
+		_, _ = rand.Read(rnd[:])
+		inst = "mcp-" + hex.EncodeToString(rnd[:])
+		ephemeral = true
+	}
+	lead := &lazyLead{
+		opts: client.Options{
+			Dir: *dir, Session: *session, Instance: inst,
+			Getenv: c.env, Version: version, Stderr: c.stderr, Hints: client.HintsMCP,
+		},
+		ephemeral: ephemeral,
+	}
+	defer lead.close()
+	err := mcp.Serve(ctx, mcpStdin, c.stdout, mcp.Options{
+		Lead: lead, Version: version, Log: slog.New(slog.NewTextHandler(c.stderr, nil)),
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(c.stderr, "swarm mcp:", err)
+		return exitError
+	}
+	return exitOK
+}
+
+// lazyLead opens the session on the first tool call. A harness starts every
+// registered MCP server with every session, in whatever directory: starting
+// must cost nothing and must not fail, so no server is started and no
+// repository is looked for until swarm is actually used, and a session that
+// cannot be opened is a tool error the Lead can read, tried again on the
+// next call.
+type sessionKey struct {
+	dir     string
+	session string
+}
+
+type lazyLead struct {
+	opts      client.Options
+	ephemeral bool
+	mu        sync.Mutex
+	sessions  map[sessionKey]*client.Session
+}
+
+func (l *lazyLead) keyFor(dir, session string) sessionKey {
+	resolvedDir := l.opts.Dir
+	if dir != "" {
+		if filepath.IsAbs(dir) {
+			resolvedDir = filepath.Clean(dir)
+		} else {
+			resolvedDir = filepath.Join(l.opts.Dir, dir)
+		}
+	}
+	resolvedSess := l.opts.Session
+	if session != "" {
+		resolvedSess = session
+	}
+	return sessionKey{dir: resolvedDir, session: resolvedSess}
+}
+
+func (l *lazyLead) open(ctx context.Context, dir, session string) (*client.Session, error) {
+	key := l.keyFor(dir, session)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.sessions == nil {
+		l.sessions = map[sessionKey]*client.Session{}
+	}
+	if s := l.sessions[key]; s != nil {
+		return s, nil
+	}
+	opts := l.opts
+	opts.Dir = key.dir
+	opts.Session = key.session
+	s, err := client.Open(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	l.sessions[key] = s
+	return s, nil
+}
+
+func (l *lazyLead) close() {
+	l.mu.Lock()
+	sessions := l.sessions
+	l.sessions = nil
+	ephemeral := l.ephemeral
+	l.mu.Unlock()
+	if ephemeral && len(sessions) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		for _, s := range sessions {
+			s.CleanupEphemeral(ctx)
+		}
+	}
+	for _, s := range sessions {
+		s.Close()
+	}
+}
+
+func (l *lazyLead) Status(ctx context.Context, r client.StatusRequest) (*client.StatusResult, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Status(ctx, r)
+}
+
+func (l *lazyLead) JoinRun(ctx context.Context, r client.JoinRunRequest) (*client.JoinRunResult, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.JoinRun(ctx, r)
+}
+
+func (l *lazyLead) Spawn(ctx context.Context, r client.SpawnRequest) (*client.Agent, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Spawn(ctx, r)
+}
+
+func (l *lazyLead) SpawnBatch(ctx context.Context, r client.SpawnBatchRequest) (*client.SpawnBatchResult, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.SpawnBatch(ctx, r)
+}
+
+func (l *lazyLead) SpawnFlow(ctx context.Context, r client.SpawnFlowRequest) (*client.SpawnFlowResult, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.SpawnFlow(ctx, r)
+}
+
+func (l *lazyLead) Wait(ctx context.Context, r client.WaitRequest) (*client.WaitResult, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Wait(ctx, r)
+}
+
+func (l *lazyLead) Message(ctx context.Context, r client.MessageRequest) (*client.Message, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Message(ctx, r)
+}
+
+func (l *lazyLead) Inspect(ctx context.Context, r client.InspectRequest) (*client.Inspection, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Inspect(ctx, r)
+}
+
+func (l *lazyLead) Update(ctx context.Context, r client.UpdateRequest) (*client.Agent, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Update(ctx, r)
+}
+
+func (l *lazyLead) Retry(ctx context.Context, r client.RetryRequest) (*client.Agent, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Retry(ctx, r)
+}
+
+func (l *lazyLead) Accept(ctx context.Context, r client.AcceptRequest) (*client.Agent, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Accept(ctx, r)
+}
+
+func (l *lazyLead) Cancel(ctx context.Context, r client.CancelRequest) (*client.Agent, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Cancel(ctx, r)
+}
+
+func (l *lazyLead) Apply(ctx context.Context, r client.ApplyRequest) (*client.ApplyResult, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Apply(ctx, r)
+}
+
+func (l *lazyLead) CloseRun(ctx context.Context, r client.CloseRunRequest) (*client.RunInfo, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.CloseRun(ctx, r)
+}

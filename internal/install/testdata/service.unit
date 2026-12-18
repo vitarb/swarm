@@ -1,0 +1,10 @@
+# written by `swarm install`; `swarm uninstall` removes it
+[Unit]
+Description=swarm server
+
+[Service]
+ExecStart=/opt/sw/bin/swarm server
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

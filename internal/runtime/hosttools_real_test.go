@@ -1,0 +1,125 @@
+package runtime
+
+import (
+	"archive/zip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// These run real tools in the real sandbox, with a temporary directory as
+// the host home whose caches are shared. Nothing touches the real caches.
+
+func fakeCacheHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	for _, c := range cacheDirs {
+		if err := os.MkdirAll(filepath.Join(home, strings.TrimPrefix(c.src, "~/")), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return home
+}
+
+// Every cache is writable from inside, and what is written lands in the
+// host's cache.
+func TestCachesWritable(t *testing.T) {
+	requireSandbox(t)
+	t.Parallel()
+	home := fakeCacheHome(t)
+	s := testSandbox(t, "/bin/sh", "-c", `
+for v in GOMODCACHE GOCACHE UV_CACHE_DIR PIP_CACHE_DIR npm_config_cache; do
+	eval d=\$$v
+	touch "$d/probe" && echo "$v ok"
+done
+touch "$CARGO_HOME/registry/probe" "$CARGO_HOME/git/probe" "$CARGO_HOME/.package-cache" && echo "CARGO_HOME ok"
+`)
+	HostTools{Caches: true}.mounts(home, "").Apply(&s)
+	out, errOut, code := runSandbox(t, s, "")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errOut)
+	}
+	for _, v := range []string{"GOMODCACHE", "GOCACHE", "UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache", "CARGO_HOME"} {
+		if !strings.Contains(out, v+" ok\n") {
+			t.Errorf("%s not writable: %s %s", v, out, errOut)
+		}
+	}
+	for _, c := range cacheDirs {
+		if _, err := os.Stat(filepath.Join(home, strings.TrimPrefix(c.src, "~/"), "probe")); err != nil {
+			t.Errorf("%s: %v", c.src, err)
+		}
+	}
+}
+
+// cargo and rustc keep working with the caches' own CARGO_HOME: the
+// toolchains come from the real host (read-only), the caches from the fake
+// home.
+func TestCargoInSandbox(t *testing.T) {
+	requireSandbox(t)
+	lookOrSkip(t, "cargo")
+	t.Parallel()
+	realHome, _ := os.UserHomeDir()
+	if out, err := exec.Command("cargo", "--version").CombinedOutput(); err != nil {
+		t.Skipf("cargo does not run on this host: %v %s", err, out)
+	}
+	s := testSandbox(t, "/bin/sh", "-c", `
+cargo --version && rustc --version && test -w "$CARGO_HOME" &&
+cargo new -q --vcs none /tmp/hello && cd /tmp/hello && cargo build -q --offline && ./target/debug/hello`)
+	HostTools{Toolchains: true}.mounts(realHome, os.Getenv("PATH")).Apply(&s)
+	HostTools{Caches: true}.mounts(fakeCacheHome(t), "").Apply(&s)
+	out, errOut, code := runSandbox(t, s, "")
+	if code != 0 || !strings.Contains(out, "cargo ") || !strings.Contains(out, "Hello, world!") {
+		t.Fatalf("exit %d:\n%s\n%s", code, out, errOut)
+	}
+}
+
+// uv installs from its shared cache without a warning: the cache and the
+// workspace are different mounts, where it cannot hard-link.
+func TestUVInSandbox(t *testing.T) {
+	requireSandbox(t)
+	lookOrSkip(t, "uv", "python3")
+	t.Parallel()
+	wheels := t.TempDir()
+	writeWheel(t, filepath.Join(wheels, "swarmprobe-1.0-py3-none-any.whl"))
+	s := testSandbox(t, "/bin/sh", "-c", `
+uv venv -q --offline /workspace/.venv && uv pip install --offline --python /workspace/.venv/bin/python /inputs/swarmprobe-1.0-py3-none-any.whl &&
+/workspace/.venv/bin/python -c 'import swarmprobe; print(swarmprobe.X)'`)
+	s.Inputs = wheels
+	HostTools{Caches: true}.mounts(fakeCacheHome(t), "").Apply(&s)
+	out, errOut, code := runSandbox(t, s, "")
+	if code != 0 || out != "42\n" {
+		t.Fatalf("exit %d:\n%s\n%s", code, out, errOut)
+	}
+	if strings.Contains(strings.ToLower(errOut), "warn") {
+		t.Errorf("uv warned:\n%s", errOut)
+	}
+}
+
+// writeWheel writes the smallest wheel uv installs: a module and the
+// metadata files.
+func writeWheel(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z := zip.NewWriter(f)
+	for name, body := range map[string]string{
+		"swarmprobe.py":                     "X = 42\n",
+		"swarmprobe-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: swarmprobe\nVersion: 1.0\n",
+		"swarmprobe-1.0.dist-info/WHEEL":    "Wheel-Version: 1.0\nGenerator: swarm-test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+		"swarmprobe-1.0.dist-info/RECORD":   "swarmprobe.py,,\nswarmprobe-1.0.dist-info/METADATA,,\nswarmprobe-1.0.dist-info/WHEEL,,\nswarmprobe-1.0.dist-info/RECORD,,\n",
+	} {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(body))
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,154 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "thread.started",
+   "summary": "Codex thread started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "I’ll check the message files and run both commands in `/workspace`.",
+   "text": "I’ll check the message files and run both commands in `/workspace`.",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: echo SWARM_CAPTURE_OK",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: echo SWARM_CAPTURE_OK",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: ls /workspace/nonexistent_capture_target_42",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: ls /workspace/nonexistent_capture_target_42 (exit 2) — ls: cannot access '/workspace/nonexistent_capture_target_42': No such file or directory",
+   "text": "exit 2: ls: cannot access '/workspace/nonexistent_capture_target_42': No such file or directory",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: cat /share/lead/messages.md /share/w-codex/inbox.md",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: cat /share/lead/messages.md /share/w-codex/inbox.md",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "`echo` printed `SWARM_CAPTURE_OK`, `ls` exited with status 2 because the target was missing, and no files changed.",
+   "text": "`echo` printed `SWARM_CAPTURE_OK`, `ls` exited with status 2 because the target was missing, and no files changed.",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 14464,
+    "cache_write_tokens": null,
+    "input_tokens": 29066,
+    "output_tokens": 143
+   },
+   "usage_cumulative": false
+  }
+ ],
+ "fixture": "codex.jsonl",
+ "harness": "codex",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "`echo` printed `SWARM_CAPTURE_OK`, `ls` exited with status 2 because the target was missing, and no files changed.",
+  "first_event_ms": 500,
+  "last_action": "`echo` printed `SWARM_CAPTURE_OK`, `ls` exited with status 2 because the target was missing, and no files changed.",
+  "last_error_msg": "",
+  "last_tool_name": "shell",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 3,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": 14464,
+   "cache_write_tokens": null,
+   "input_tokens": 29066,
+   "output_tokens": 143
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "`echo` printed `SWARM_CAPTURE_OK`, `ls` exited with status 2 because the target was missing, and no files changed.",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": true
+ },
+ "validation": {
+  "final_text": "`echo` printed `SWARM_CAPTURE_OK`, `ls` exited with status 2 because the target was missing, and no files changed.",
+  "ok": true
+ }
+}

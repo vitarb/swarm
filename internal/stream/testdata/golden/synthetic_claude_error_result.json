@@ -1,0 +1,74 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "system",
+   "summary": "Session initialized",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "Partial work so far",
+   "text": "Partial work so far",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Completed (error_max_turns)",
+   "text": "Reached turn limit",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": 500,
+    "output_tokens": 200
+   },
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_claude_error_result.jsonl",
+ "harness": "claude",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Partial work so far",
+  "first_event_ms": 500,
+  "last_action": "Partial work so far",
+  "last_error_msg": "Reached turn limit",
+  "last_tool_name": "",
+  "phase": "finishing",
+  "result_is_error": true,
+  "tool_calls": 0,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": 500,
+   "output_tokens": 200
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "Reached turn limit",
+  "last_message_text": "Partial work so far",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": true,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Partial work so far",
+  "ok": true
+ }
+}

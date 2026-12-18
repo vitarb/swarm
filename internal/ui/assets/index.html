@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>swarm</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%231c1917'/%3E%3Crect x='2.5' y='3.5' width='7' height='2.2' rx='1.1' fill='%232e856e'/%3E%3Crect x='5.5' y='7' width='8' height='2.2' rx='1.1' fill='%233b76a8'/%3E%3Crect x='3.5' y='10.5' width='6' height='2.2' rx='1.1' fill='%23d49b38'/%3E%3C/svg%3E">
+<style>/*CSS*/</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="rail" id="rail" aria-label="Runs">
+    <div class="rail-head">
+      <span class="eyebrow">Runs <span class="count" id="railCount"></span> <span id="railNeed" class="need" hidden></span></span>
+      <div class="seg" id="scopeSeg" role="group" aria-label="Which runs">
+        <button type="button" data-scope="open">Open</button>
+        <button type="button" data-scope="all">All</button>
+      </div>
+    </div>
+    <div class="rail-tools">
+      <input type="search" id="filter" class="filter" placeholder="Filter runs  /" aria-label="Filter runs (/)" autocomplete="off">
+      <select id="runSort" class="filter" aria-label="Sort runs" title="Sort runs (s)">
+        <option value="activity">Activity</option>
+        <option value="tokens">Tokens ↓</option>
+        <option value="agents">Agents ↓</option>
+      </select>
+    </div>
+    <nav class="run-list" id="runList"></nav>
+    <button type="button" class="cluster-box" id="clusterBox" title="Show fleet capacity" hidden></button>
+    <div class="rail-foot">swarm {{version}}</div>
+  </aside>
+  <main class="main" id="main" tabindex="-1">
+    <header class="top">
+      <button type="button" class="icon-btn" id="railBtn" title="Show or hide runs" aria-controls="rail">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+      </button>
+      <div class="head" id="head"></div>
+      <div class="controls">
+        <span class="conn" id="conn" role="status" hidden></span>
+        <button type="button" class="btn" id="resume" title="Pinned to this run · Follow executing work (0)" hidden>Follow</button>
+        <div class="seg" id="viewSeg" role="group" aria-label="View">
+          <button type="button" data-view="live" title="Live agents (v)">Live</button>
+          <button type="button" data-view="timeline" title="Timeline (v)">Timeline</button>
+          <button type="button" data-view="list" title="List (v)">List</button>
+          <button type="button" data-view="nodes" title="Active hosts or fleet (f)">Fleet</button>
+        </div>
+        <button type="button" class="icon-btn" id="telemetryBtn" title="Toggle telemetry rail (t)" aria-label="Toggle telemetry rail" aria-controls="telemetryRail" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/><line x1="10" y1="2.5" x2="10" y2="13.5"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="displayBtn" title="Display settings" aria-label="Display settings" aria-haspopup="dialog" aria-controls="display">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2 5h3m4 0h5M2 11h5m4 0h3"/><circle cx="7" cy="5" r="2"/><circle cx="9" cy="11" r="2"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="shortcutsBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-haspopup="dialog" aria-controls="shortcuts">?</button>
+      </div>
+    </header>
+    <div class="attn" id="attn" role="region" aria-label="Needs attention" hidden></div>
+    <div class="members-strip" id="membersStrip" role="region" aria-label="Participants" hidden></div>
+    <details class="block run-messages" id="runMessages" hidden>
+      <summary></summary>
+      <div class="run-messages-body" id="runMessagesBody"></div>
+    </details>
+    <details class="block progress" id="progress" hidden>
+      <summary></summary>
+      <ol id="milestones" aria-label="Run history, newest first" tabindex="0"></ol>
+    </details>
+    <section class="body" id="body"></section>
+    <footer class="keys" id="keys"></footer>
+  </main>
+  <div class="t-scrim" id="telemetryScrim" hidden></div>
+  <aside class="t-rail" id="telemetryRail" aria-label="Telemetry" hidden></aside>
+  <aside class="drawer" id="drawer" aria-label="Agent" hidden>
+    <span class="conn" role="status" hidden></span>
+  </aside>
+</div>
+<dialog class="shortcuts fault" id="fault" aria-labelledby="faultTitle">
+  <div class="shortcuts-content">
+    <div class="shortcuts-head">
+      <h2 id="faultTitle">Run fault</h2>
+      <button type="button" class="icon-btn" id="faultClose" aria-label="Close fault details" autofocus>×</button>
+    </div>
+    <pre class="text" id="faultText"></pre>
+  </div>
+</dialog>
+<dialog class="shortcuts" id="display" aria-labelledby="displayTitle">
+  <form method="dialog" class="shortcuts-content">
+    <div class="shortcuts-head"><h2 id="displayTitle">Display</h2><button type="submit" class="icon-btn" aria-label="Close settings" autofocus>×</button></div>
+    <label><input type="checkbox" id="lightTheme"> Light theme</label>
+    <label><input type="checkbox" id="present" aria-describedby="presentHelp"> Presentation mode</label>
+    <p id="presentHelp">Masks host names and private path prefixes, hides generated text and pauses generation. Run content can still contain private details.</p>
+    <label><input type="checkbox" id="insights" aria-describedby="insightHelp"> Generate titles and insights</label>
+    <p id="insightHelp">While you watch a run, Swarm can send task titles and short result or message excerpts to an idle model on a trusted fleet node. It never loads a model for this.</p>
+  </form>
+</dialog>
+<dialog class="shortcuts" id="shortcuts" aria-labelledby="shortcutsTitle">
+  <div class="shortcuts-content">
+    <div class="shortcuts-head">
+      <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
+      <button type="button" class="icon-btn" id="shortcutsClose" aria-label="Close keyboard shortcuts" autofocus>×</button>
+    </div>
+    <dl>
+      <dt>Move between agents</dt><dd><kbd>j</kbd> <kbd>k</kbd> or <kbd>↑</kbd> <kbd>↓</kbd></dd>
+      <dt>Open agent</dt><dd><kbd>Enter</kbd></dd>
+      <dt>Widen or restore drawer</dt><dd><kbd>w</kbd></dd>
+      <dt>Close or go back</dt><dd><kbd>Esc</kbd></dd>
+      <dt>Filter runs</dt><dd><kbd>/</kbd></dd>
+      <dt>Sort by activity, tokens or agents</dt><dd><kbd>s</kbd></dd>
+      <dt>Focus Runs or follow live work</dt><dd><kbd>r</kbd> <kbd>0</kbd></dd>
+      <dt>Cycle Live, Timeline and List</dt><dd><kbd>v</kbd></dd>
+      <dt>Focus a live agent or restore tiles</dt><dd><kbd>g</kbd></dd>
+      <dt>Switch live agents or pages</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>Open numbered agent</dt><dd><kbd>1</kbd> – <kbd>9</kbd></dd>
+      <dt>Jump to the next action</dt><dd><kbd>a</kbd></dd>
+      <dt>Run hosts or Fleet</dt><dd><kbd>f</kbd></dd>
+      <dt>History or refresh snapshot</dt><dd><kbd>h</kbd> <kbd>Home</kbd></dd>
+      <dt>Log, checks, diff, files, result</dt><dd><kbd>l</kbd> <kbd>c</kbd> <kbd>d</kbd> <kbd>p</kbd> <kbd>o</kbd></dd>
+      <dt>Messages</dt><dd><kbd>m</kbd></dd>
+      <dt>Switch drawer tabs (in tab bar)</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>Previous or next attempt, file or check</dt><dd><kbd>[</kbd> <kbd>]</kbd></dd>
+      <dt>Toggle sidebar outside those tabs</dt><dd><kbd>[</kbd></dd>
+      <dt>Toggle telemetry rail</dt><dd><kbd>t</kbd></dd>
+      <dt>Show or hide shortcuts</dt><dd><kbd>?</kbd></dd>
+    </dl>
+    <p class="muted">Tokens include retries. * marks partial usage and — means unreported.</p>
+  </div>
+</dialog>
+<script>/*JS*/</script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "system",
+   "summary": "Session initialized",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "Bash: echo word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word wo...",
+   "text": "",
+   "tool_name": "Bash",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "Read: /a b",
+   "text": "",
+   "tool_name": "Read",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "Grep: pattern here",
+   "text": "",
+   "tool_name": "Grep",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "NoId: q",
+   "text": "",
+   "tool_name": "NoId",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "tool",
+   "text": "",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "Fetch: https://example.invalid/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé...",
+   "text": "",
+   "tool_name": "Fetch",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\nrest",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "a",
+   "text": "a\r\nb\rc",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "user",
+   "summary": "Bash failed: tail line",
+   "text": "first\n\ntail line",
+   "tool_name": "Bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "user",
+   "summary": "Tool completed",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "user",
+   "summary": "Read failed: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "tool_name": "Read",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "user",
+   "summary": "tool failed",
+   "text": "",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Completed (error_during_execution)",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Error",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Completed",
+   "text": "Edge final",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": null,
+    "output_tokens": 3
+   },
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_claude_edge.jsonl",
+ "harness": "claude",
+ "idle_lines": 1,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Edge final",
+  "first_event_ms": 500,
+  "last_action": "tool failed",
+  "last_error_msg": "Error",
+  "last_tool_name": "Fetch",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 6,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": 3
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "Error",
+  "last_message_text": "a\r\nb\rc",
+  "last_result_text": "Edge final",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Edge final",
+  "ok": true
+ }
+}

@@ -1,0 +1,134 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "system",
+   "summary": "Session initialized",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "assistant",
+   "summary": "Thinking...",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 100,
+    "cache_write_tokens": 7,
+    "input_tokens": 10,
+    "output_tokens": 2
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "step 1",
+   "text": "step 1",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "assistant",
+   "summary": "Turn usage",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": 3,
+    "output_tokens": 0
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "step 2",
+   "text": "step 2",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": null,
+    "output_tokens": 4
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Completed (success)",
+   "text": "usage done",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": null,
+    "input_tokens": 50,
+    "output_tokens": null
+   },
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "late",
+   "text": "late",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": 1,
+    "input_tokens": 1,
+    "output_tokens": null
+   },
+   "usage_cumulative": false
+  }
+ ],
+ "fixture": "synthetic_claude_usage.jsonl",
+ "harness": "claude",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "usage done",
+  "first_event_ms": 500,
+  "last_action": "late",
+  "last_error_msg": "",
+  "last_tool_name": "",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": 0,
+   "cache_write_tokens": 8,
+   "input_tokens": 51,
+   "output_tokens": 6
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "late",
+  "last_result_text": "usage done",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "usage done",
+  "ok": true
+ }
+}

@@ -1,0 +1,69 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "Early partial step",
+   "text": "Early partial step",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "provider overloaded",
+   "text": "provider overloaded",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "Recovered final answer",
+   "text": "Recovered final answer",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  }
+ ],
+ "fixture": "synthetic_pi_error_recovered.jsonl",
+ "harness": "pi",
+ "idle_lines": 0,
+ "max_line_bytes": 256,
+ "outcome": {
+  "final_text": "Recovered final answer",
+  "first_event_ms": 500,
+  "last_action": "Recovered final answer",
+  "last_error_msg": "provider overloaded",
+  "last_tool_name": "",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "provider overloaded",
+  "last_message_text": "Recovered final answer",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Recovered final answer",
+  "ok": true
+ }
+}

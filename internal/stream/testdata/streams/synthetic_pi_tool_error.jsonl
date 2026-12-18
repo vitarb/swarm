@@ -1,0 +1,11 @@
+{"type": "agent_start"}
+{"type": "tool_execution_start", "toolName": "bash", "args": "  ls\n -la "}
+{"type": "tool_execution_end", "toolName": "bash", "isError": true, "result": {"content": [{"type": "text", "text": "bash: foo: command not found\nmore"}]}}
+{"type": "tool_execution_end", "name": "read", "isError": true, "result": {"message": "boom"}}
+{"type": "tool_execution_end", "toolName": "edit", "isError": true, "result": {}, "error": "x error string"}
+{"type": "tool_execution_end", "isError": true}
+{"type": "tool_execution_end", "toolName": "bash", "isError": true, "result": "  eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}
+{"type": "tool_execution_end", "toolName": "bash", "isError": true, "result": {"content": "  str content  ", "message": "unused"}}
+{"type": "tool_execution_end", "toolName": "bash", "isError": true, "result": {"content": [], "message": null}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done with errors."}]}}
+{"type": "agent_end", "messages": [{"role": "assistant", "content": [{"type": "text", "text": "Done with errors."}]}]}

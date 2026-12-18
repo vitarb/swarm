@@ -1,0 +1,42 @@
+{
+  "base": {
+    "skipped": 2,
+    "tree": "517844b0f0f0f9043bb17c0325c388a09aa78a8a"
+  },
+  "comment": "Frozen reference data recorded from the first implementation over testdata/corpus.json; do not edit. 'python_patch_*' describe that implementation's patch, which differs by design from this one's (no --full-index); tests compare tree hashes and numstat instead.",
+  "edits": {
+    "mixed": {
+      "files": 18,
+      "numstat": {
+        "deletions": 6,
+        "files": 17,
+        "insertions": 11
+      },
+      "reference_patch_bytes": 2710,
+      "reference_patch_sha256": "d73d6f3b14df635fde05c548f19f2e931d571561fe6eca2b19efdf0bb705f8bc",
+      "tree": "e427777a3cc90ccd4aac0be950a9762c8c010f47"
+    },
+    "noop": {
+      "files": 0,
+      "numstat": {
+        "deletions": 0,
+        "files": 0,
+        "insertions": 0
+      },
+      "reference_patch_bytes": 0,
+      "reference_patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tree": "517844b0f0f0f9043bb17c0325c388a09aa78a8a"
+    },
+    "typechange": {
+      "files": 3,
+      "numstat": {
+        "deletions": 3,
+        "files": 5,
+        "insertions": 2
+      },
+      "reference_patch_bytes": 742,
+      "reference_patch_sha256": "bf80858312ad7354d42ce04d03342714cc533986c4ad2a9cbad11617b68c2b94",
+      "tree": "2e62be6cb110cb3defa877ebc1a3b6c4e7ebb898"
+    }
+  }
+}

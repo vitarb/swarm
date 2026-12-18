@@ -1,0 +1,149 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "init",
+   "summary": "AgY session ready",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "step_update:agent_response:done",
+   "summary": "Agent turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": null,
+    "input_tokens": 9290,
+    "output_tokens": 593
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "run_command: echo SWARM_CAPTURE_OK",
+   "text": "",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "run_command completed",
+   "text": "",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "step_update:agent_response:done",
+   "summary": "Agent turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 6908,
+    "cache_write_tokens": null,
+    "input_tokens": 3014,
+    "output_tokens": 76
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "run_command: ls /workspace/nonexistent_capture_target_42",
+   "text": "",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "run_command completed",
+   "text": "",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "step_update:agent_response:done",
+   "summary": "Agent turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 7873,
+    "cache_write_tokens": null,
+    "input_tokens": 2180,
+    "output_tokens": 241
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "AgY result: SUCCESS",
+   "text": "Ran `echo SWARM_CAPTURE_OK` (exit code 0, output `SWARM_CAPTURE_OK`) and `ls /workspace/nonexistent_capture_target_42` (failed as expected with exit code 2, `No such file or directory`), with no files changed.\n",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 14781,
+    "cache_write_tokens": null,
+    "input_tokens": 14484,
+    "output_tokens": 910
+   },
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "agy.jsonl",
+ "harness": "agy",
+ "idle_lines": 9,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Ran `echo SWARM_CAPTURE_OK` (exit code 0, output `SWARM_CAPTURE_OK`) and `ls /workspace/nonexistent_capture_target_42` (failed as expected with exit code 2, `No such file or directory`), with no files changed.",
+  "first_event_ms": 500,
+  "last_action": "Agent turn completed",
+  "last_error_msg": "",
+  "last_tool_name": "run_command",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 2,
+  "turn_count": 3,
+  "usage": {
+   "cache_read_tokens": 14781,
+   "cache_write_tokens": null,
+   "input_tokens": 14484,
+   "output_tokens": 910
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "",
+  "last_result_text": "Ran `echo SWARM_CAPTURE_OK` (exit code 0, output `SWARM_CAPTURE_OK`) and `ls /workspace/nonexistent_capture_target_42` (failed as expected with exit code 2, `No such file or directory`), with no files changed.\n",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Ran `echo SWARM_CAPTURE_OK` (exit code 0, output `SWARM_CAPTURE_OK`) and `ls /workspace/nonexistent_capture_target_42` (failed as expected with exit code 2, `No such file or directory`), with no files changed.",
+  "ok": true
+ }
+}

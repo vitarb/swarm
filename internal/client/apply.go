@@ -1,0 +1,309 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+	"github.com/vitarb/swarm/internal/repo"
+)
+
+// minSHAPrefix is the shortest patch sha prefix apply accepts.
+const minSHAPrefix = 8
+
+// Apply merges an agent's patch into the Lead's checkout, 3-way against the
+// task's effective base so local edits and earlier applies are kept, and
+// records a checkout-scoped receipt. It is the only call that changes the
+// repository. A conflict writes nothing and returns *ConflictError.
+func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, error) {
+	if s.attempt != nil {
+		return nil, errors.New("an agent cannot apply to the Lead's checkout; `swarm pull <id>` merges a child's result into your workspace")
+	}
+	f, _, err := s.lookup(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	if f.view.Run.Spec.Workspace.Scratch {
+		return nil, fmt.Errorf("%s belongs to a scratch run (workspace: \"none\") and cannot be applied to a checkout; read its output with %s",
+			r.ID, s.hints.inspect(r.ID, ViewResult))
+	}
+	if s.root == "" {
+		return nil, s.hints.noRepo()
+	}
+
+	// Verify the member binding and repository before touching the checkout.
+	op, err := s.memberOpContext(ctx, f.view, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if op.memberID == "" && len(f.view.Run.Members) > 0 {
+		return nil, s.applyRequiresMembership(f.view.Run.ID)
+	}
+	if f.view.Run.Spec.RepoKey != "" && s.repoKey != "" && f.view.Run.Spec.RepoKey != s.repoKey {
+		return nil, fmt.Errorf("run %s belongs to repository %s, not this checkout (%s); switch to a matching worktree before applying",
+			f.view.Run.ID, f.view.Run.Spec.RepoKey, s.repoKey)
+	}
+
+	ag := s.agentOf(ctx, f)
+	deciding, patch, bypassedChecks, err := applicable(f, ag, s.checkoutID, s.hints, r.Force)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(r.ExpectedSHA) == "" {
+		return nil, fmt.Errorf("give the sha of the patch you reviewed: %s's is %s; review it with %s, then %s",
+			r.ID, string(patch.Digest)[:12], s.hints.inspect(r.ID, "diff"), s.hints.apply(r.ID, string(patch.Digest)[:12]))
+	}
+	if !shaMatches(r.ExpectedSHA, string(patch.Digest)) {
+		return nil, fmt.Errorf("sha %q is not the patch of %s, which is %s; review that patch with %s, then apply it by its sha: %s",
+			r.ExpectedSHA, r.ID, patch.Digest, s.hints.inspect(r.ID, "diff"), s.hints.apply(r.ID, string(patch.Digest)[:12]))
+	}
+
+	st, err := s.snapshotStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	patchBase := f.view.Run.EffectiveBase(f.task).Commit
+	for _, c := range []model.GitHash{patchBase, patch.Commit} {
+		if err := st.Fetch(ctx, op.api, c); err != nil {
+			return nil, fmt.Errorf("fetching %s's result: %w", r.ID, s.serverErr(err))
+		}
+	}
+	if err := st.VerifyPatch(ctx, patchBase, patch.Commit, patch.Digest); err != nil {
+		return nil, fmt.Errorf("the result of %s does not match its recorded patch, so it was not applied: %w", r.ID, err)
+	}
+
+	// Hold the canonical per-worktree checkout lock around the final binding check,
+	// disk apply and HEAD read. Release it before any retried receipt call.
+	var (
+		applied repo.Applied
+		head    model.GitHash
+	)
+	err = s.withCheckoutLock(ctx, func() error {
+		fresh, err := op.api.Run(ctx, op.run, 0, 0)
+		if err != nil {
+			return s.serverErr(err)
+		}
+		s.setView(fresh)
+		if op.memberID != "" {
+			if err := s.checkMemberBinding(fresh, op.memberID, op.clientID); err != nil {
+				return err
+			}
+		} else if len(fresh.Run.Members) > 0 {
+			return s.applyRequiresMembership(op.run)
+		}
+
+		var applyErr error
+		applied, applyErr = st.Apply(ctx, s.root, patchBase, patch.Commit, repo.ApplyOptions{DryRun: r.DryRun})
+		if applyErr != nil {
+			return applyErr
+		}
+		if !r.DryRun {
+			head, _ = headOf(ctx, s.root)
+		}
+		return nil
+	})
+	var ce *repo.ConflictError
+	if errors.As(err, &ce) {
+		return nil, &ConflictError{ID: r.ID, Paths: ce.Paths, byHand: s.hints.byHand(r.ID)}
+	}
+	if err != nil {
+		return nil, err
+	}
+	res := &ApplyResult{
+		SHA:            string(patch.Digest),
+		Paths:          applied.Paths,
+		Exact:          applied.Exact,
+		Includes:       ag.Includes,
+		BypassedChecks: bypassedChecks,
+		DryRun:         r.DryRun,
+	}
+	if len(res.Paths) == 0 {
+		res.Paths = []string{}
+		res.Note = "its changes are already in the checkout"
+		if !r.DryRun {
+			res.Note += "; recorded as applied"
+		}
+	}
+	if r.DryRun {
+		return res, nil
+	}
+	req := api.AppliedRequest{
+		Attempt:  deciding.ID,
+		Tasks:    append(taskIDs(ag.Includes), f.task.Spec.ID),
+		Patch:    patch.Digest,
+		Checkout: s.checkoutID,
+		Head:     head,
+	}
+	// The checkout has changed: the record must not be lost to a transient blip.
+	if err := api.Retry(ctx, func(ctx context.Context) error {
+		_, err := op.api.Applied(ctx, f.view.Run.ID, req)
+		return err
+	}); err != nil {
+		return res, fmt.Errorf("the patch of %s was applied to the checkout but recording it failed: %w", r.ID, s.serverErr(err))
+	}
+	return res, nil
+}
+
+func (s *Session) applyRequiresMembership(run model.RunID) error {
+	return fmt.Errorf("cannot apply patches from run %s without joining it first; call %s", run, s.hints.join(string(run)))
+}
+
+// applicable returns the deciding attempt and its patch if it may be applied,
+// any required checks bypassed via force, or an explanation of why apply is
+// refused. Already-applied checks are scoped to checkoutID so sibling
+// worktrees record independent checkout receipts.
+func applicable(f found, ag Agent, checkoutID string, h Hints, force bool) (*model.Attempt, *model.Patch, []string, error) {
+	id := ag.ID
+	if f.task.State != model.StateDone {
+		if !force || !f.task.State.Terminal() {
+			msg := fmt.Sprintf("%s is %s, not done; only a done agent's patch can be applied", id, f.task.State)
+			if ag.Why != "" {
+				msg += " (" + ag.Why + ")"
+			}
+			if !f.task.State.Terminal() {
+				msg += "; wait for it with " + h.wait(id)
+			} else if a := f.view.Run.Deciding(f.task); a != nil && a.Result != nil && a.Result.Patch != nil && a.Result.Patch.Bytes > 0 {
+				sha := string(a.Result.Patch.Digest)
+				if len(sha) > 12 {
+					sha = sha[:12]
+				}
+				msg += fmt.Sprintf("; it left a partial patch (%s) — review with %s and pass --force to apply it anyway",
+					sha, h.inspect(id, ViewDiff))
+			}
+			return nil, nil, nil, errors.New(msg)
+		}
+	}
+	alreadyHere := f.task.Applied
+	if checkoutID != "" {
+		alreadyHere = f.task.AppliedInCheckout(checkoutID)
+	}
+	if alreadyHere {
+		return nil, nil, nil, fmt.Errorf("%s is already applied", id)
+	}
+	var bypassed []string
+	if f.task.Spec.SkipChecks && !f.view.Run.Spec.Workspace.Scratch {
+		var reqNames []string
+		for _, c := range f.view.Run.Spec.Checks {
+			if c.Required {
+				reqNames = append(reqNames, c.Name)
+			}
+		}
+		if len(reqNames) > 0 {
+			if !force {
+				return nil, nil, nil, fmt.Errorf("required checks (%s) were skipped on %s; apply the checked downstream integration task or pass --force",
+					strings.Join(reqNames, ", "), id)
+			}
+			bypassed = append(bypassed, reqNames...)
+		}
+	}
+	for _, c := range ag.Checks {
+		if c.Advisory {
+			continue
+		}
+		st := model.TaskState(c.State)
+		if st == model.StateDone {
+			continue
+		}
+		if force {
+			bypassed = append(bypassed, c.Name)
+			continue
+		}
+		if !st.Terminal() {
+			state := c.State
+			if c.Reason != "" {
+				state += " (" + c.Reason + ")"
+			}
+			return nil, nil, nil, fmt.Errorf("required check %s is still %s on %s; wait for it with %s", c.Name, state, id, h.wait(id))
+		}
+		if c.Reason != "" {
+			return nil, nil, nil, fmt.Errorf("required check %s could not finish on %s: %s. See %s and check the node and its limits", c.Name, id, c.Reason, h.inspect(id, "checks"))
+		}
+		detail := c.State
+		if c.Exit != nil {
+			detail = fmt.Sprintf("exit %d", *c.Exit)
+		}
+		return nil, nil, nil, fmt.Errorf("required check %s failed on %s (%s); see %s, and spawn a fix with %s",
+			c.Name, id, detail, h.inspect(id, "checks"), h.spawnFrom(id))
+	}
+	if f.task.Spec.ReadOnly {
+		return nil, nil, nil, fmt.Errorf("%s ran read-only, so there is nothing to apply; its answer is in %s", id, h.inspect(id, ViewResult))
+	}
+	w := f.view.Run.Attempt(f.task.Winner)
+	if w == nil && force {
+		w = f.view.Run.Deciding(f.task)
+	}
+	if w == nil || w.Result == nil || w.Result.Patch == nil || w.Result.Patch.Bytes == 0 {
+		return nil, nil, nil, fmt.Errorf("%s changed nothing relative to its base, so there is nothing to apply. See %s", id, h.inspect(id, "result"))
+	}
+	return w, w.Result.Patch, bypassed, nil
+}
+
+// builtOn lists the done or accepted-with-patch agents whose work was actually
+// merged into t's deciding attempt (excluding inputs demoted by
+// from_conflict="ref" and inputs already applied in checkoutID), earliest first.
+func builtOn(run *model.Run, t *model.Task, checkoutID string) []string {
+	var out []string
+	seen := map[model.TaskID]bool{t.Spec.ID: true}
+	var walk func(*model.Task)
+	walk = func(cur *model.Task) {
+		a := run.Deciding(cur)
+		if a == nil {
+			return
+		}
+		demoted := make(map[model.TaskID]bool, len(a.Demoted))
+		for _, d := range a.Demoted {
+			demoted[d] = true
+		}
+		for _, in := range a.From {
+			id := in.Task
+			if demoted[id] || seen[id] {
+				continue
+			}
+			p := run.Tasks[id]
+			if p == nil {
+				continue
+			}
+			seen[id] = true
+			walk(p)
+			if checkoutID != "" {
+				if p.AppliedInCheckout(checkoutID) {
+					continue
+				}
+			} else if p.Applied {
+				continue
+			}
+			if p.State == model.StateDone {
+				out = append(out, string(id))
+				continue
+			}
+			if p.Accepted != nil {
+				if pa := run.Deciding(p); pa != nil && pa.Result != nil && pa.Result.Patch != nil {
+					out = append(out, string(id))
+				}
+			}
+		}
+	}
+	walk(t)
+	return out
+}
+
+// shaMatches accepts the full digest or a prefix of at least minSHAPrefix
+// hex digits. A prefix that long names one patch among any a person reviews.
+func shaMatches(expected, actual string) bool {
+	expected = strings.ToLower(strings.TrimSpace(expected))
+	if expected == actual {
+		return actual != ""
+	}
+	if len(expected) < minSHAPrefix || len(expected) > len(actual) {
+		return false
+	}
+	for _, c := range expected {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return strings.HasPrefix(actual, expected)
+}

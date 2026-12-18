@@ -1,0 +1,486 @@
+{
+  "run": {
+    "id": "r-261208-101500-abcd",
+    "repo": "demo",
+    "session": "s1",
+    "title": "Speed up the parser",
+    "status": "open",
+    "created": "2026-12-08T10:15:00Z",
+    "head": "9f2e6d33a3717ee826353a404ba4618d1aeeb687",
+    "dirty": true,
+    "totals": {
+      "agents": {
+        "done": 3,
+        "failed": 1,
+        "running": 3
+      },
+      "tokens": 30410,
+      "usage": {
+        "input_tokens": 27100,
+        "output_tokens": 3310
+      },
+      "token_partial": true,
+      "token_reported": true,
+      "cpu_seconds": 225,
+      "peak_memory_mib": 700
+    }
+  },
+  "agents": [
+    {
+      "id": "mgr",
+      "run": "r-261208-101500-abcd",
+      "title": "Split the parser",
+      "by": "lead",
+      "spec_rev": 2,
+      "harness": "claude",
+      "model": "opus",
+      "node": "n1",
+      "state": "running",
+      "settled": false,
+      "activity": {
+        "node": "n1",
+        "phase": "waiting",
+        "doing": "swarm wait",
+        "waiting": true
+      },
+      "children": {
+        "done": 1,
+        "running": 1
+      },
+      "seconds": 597,
+      "token_reported": true,
+      "tokens": 2100,
+      "usage": {
+        "input_tokens": 2000,
+        "output_tokens": 100
+      },
+      "depth": 0,
+      "created": "2026-12-08T10:15:01Z",
+      "attempt": "r-261208-101500-abcd-01",
+      "cpu_seconds": 3,
+      "peak_memory_mib": 120,
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-01",
+          "n": 1,
+          "cause": "initial",
+          "node": "n1",
+          "created": "2026-12-08T10:15:01Z",
+          "placed": "2026-12-08T10:15:01Z",
+          "started": "2026-12-08T10:15:03Z",
+          "waiting": true
+        }
+      ],
+      "display_state": "waiting",
+      "executing": false,
+      "unblocks": 0
+    },
+    {
+      "id": "c1",
+      "run": "r-261208-101500-abcd",
+      "title": "Tokenizer",
+      "by": "task:mgr",
+      "spec_rev": 6,
+      "harness": "claude",
+      "model": "opus",
+      "parent": "mgr",
+      "node": "n1",
+      "state": "done",
+      "settled": true,
+      "patch": {
+        "sha": "0ba43acb3637098fffce0dc2a4d730f2e741847c7c1fdc395f971377ef638104",
+        "files": 2,
+        "insertions": 30,
+        "deletions": 4
+      },
+      "seconds": 118,
+      "token_reported": true,
+      "tokens": 10200,
+      "usage": {
+        "input_tokens": 9000,
+        "output_tokens": 1200
+      },
+      "depth": 1,
+      "created": "2026-12-08T10:15:20Z",
+      "attempt": "r-261208-101500-abcd-02",
+      "result": "8d80f55d45eef35d821f0eab124a989548fd0745bc7e2ef2985b6a94d2d9671a",
+      "cpu_seconds": 40,
+      "peak_memory_mib": 300,
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-02",
+          "n": 1,
+          "cause": "initial",
+          "node": "n1",
+          "created": "2026-12-08T10:15:20Z",
+          "placed": "2026-12-08T10:15:20Z",
+          "started": "2026-12-08T10:15:22Z",
+          "finished": "2026-12-08T10:17:20Z",
+          "outcome": "done"
+        }
+      ],
+      "checks": [
+        {
+          "name": "test",
+          "state": "done",
+          "exit": 0,
+          "attempt": "r-261208-101500-abcd-04",
+          "log": "12dc66c47a29b55ad4a879719774296f53812f14e3422625823b7f3f2b368ecc",
+          "started": "2026-12-08T10:17:21Z",
+          "finished": "2026-12-08T10:17:50Z"
+        }
+      ],
+      "display_state": "done",
+      "executing": false,
+      "unblocks": 0
+    },
+    {
+      "id": "c2",
+      "run": "r-261208-101500-abcd",
+      "title": "Grammar",
+      "by": "task:mgr",
+      "spec_rev": 10,
+      "harness": "claude",
+      "model": "opus",
+      "parent": "mgr",
+      "node": "n2",
+      "state": "running",
+      "settled": false,
+      "activity": {
+        "node": "n2",
+        "phase": "tool",
+        "doing": "Edit: grammar.go",
+        "quiet_seconds": 4
+      },
+      "seconds": 575,
+      "token_reported": true,
+      "tokens": 4300,
+      "usage": {
+        "input_tokens": 4000,
+        "output_tokens": 300
+      },
+      "depth": 1,
+      "created": "2026-12-08T10:15:21Z",
+      "attempt": "r-261208-101500-abcd-03",
+      "cpu_seconds": 25,
+      "peak_memory_mib": 500,
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-03",
+          "n": 1,
+          "cause": "initial",
+          "node": "n2",
+          "created": "2026-12-08T10:15:21Z",
+          "placed": "2026-12-08T10:15:21Z",
+          "started": "2026-12-08T10:15:25Z"
+        }
+      ],
+      "display_state": "running",
+      "executing": true,
+      "unblocks": 0
+    },
+    {
+      "id": "bench",
+      "run": "r-261208-101500-abcd",
+      "title": "Benchmark the parser",
+      "by": "lead",
+      "spec_rev": 20,
+      "harness": "claude",
+      "model": "opus",
+      "node": "n1",
+      "state": "done",
+      "settled": true,
+      "why": "check test failed (exit 1)",
+      "patch": {
+        "sha": "a7014f51f8dc12bb52dcad3e2f64a4c9b60ffd2ade633c13de1967a203f42ca0",
+        "files": 1,
+        "insertions": 12,
+        "deletions": 0
+      },
+      "seconds": 137,
+      "token_reported": true,
+      "tokens": 5800,
+      "usage": {
+        "input_tokens": 5000,
+        "output_tokens": 800
+      },
+      "depth": 0,
+      "created": "2026-12-08T10:15:02Z",
+      "attempt": "r-261208-101500-abcd-06",
+      "result": "1902476644ff831cdbbea16ac7be43c681cfa070ecde13ea1de36e014091a670",
+      "files": [
+        {
+          "path": "bench.txt",
+          "digest": "341f6d4ba9aaf48264c1423f178cbacf8025fe102b14e53ab1901a133554001a",
+          "size": 42
+        }
+      ],
+      "cpu_seconds": 90,
+      "peak_memory_mib": 700,
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-05",
+          "n": 1,
+          "cause": "initial",
+          "node": "n2",
+          "created": "2026-12-08T10:15:02Z",
+          "placed": "2026-12-08T10:15:02Z",
+          "started": "2026-12-08T10:15:04Z",
+          "lost": true,
+          "lost_at": "2026-12-08T10:16:00Z",
+          "harness": "claude",
+          "model": "opus"
+        },
+        {
+          "id": "r-261208-101500-abcd-06",
+          "n": 2,
+          "cause": "lost",
+          "node": "n1",
+          "created": "2026-12-08T10:16:01Z",
+          "placed": "2026-12-08T10:16:01Z",
+          "started": "2026-12-08T10:16:03Z",
+          "finished": "2026-12-08T10:18:20Z",
+          "outcome": "done"
+        }
+      ],
+      "checks": [
+        {
+          "name": "test",
+          "state": "failed",
+          "exit": 1,
+          "attempt": "r-261208-101500-abcd-07",
+          "log": "9cb5e9a06dfc9d06fdaacb6ed9ff182208f2e9ca329b3671695ef737e2138b79",
+          "started": "2026-12-08T10:18:21Z",
+          "finished": "2026-12-08T10:18:50Z"
+        }
+      ],
+      "display_state": "check_failed",
+      "executing": false,
+      "unblocks": 0
+    },
+    {
+      "id": "fix",
+      "run": "r-261208-101500-abcd",
+      "title": "Fix the benchmark",
+      "by": "lead",
+      "spec_rev": 34,
+      "harness": "claude",
+      "model": "opus",
+      "from": [
+        "bench"
+      ],
+      "node": "n1",
+      "state": "done",
+      "settled": true,
+      "patch": {
+        "sha": "8ec5d089846591f70e7e14931a6eb71f476a704fe458392ccca8daf9938ffb81",
+        "files": 3,
+        "insertions": 40,
+        "deletions": 10
+      },
+      "applied": true,
+      "applied_here": true,
+      "applied_in": [
+        {
+          "by": "lead",
+          "time": "2026-12-08T10:20:40Z"
+        }
+      ],
+      "seconds": 93,
+      "token_reported": true,
+      "tokens": 7900,
+      "usage": {
+        "input_tokens": 7000,
+        "output_tokens": 900
+      },
+      "depth": 0,
+      "created": "2026-12-08T10:18:25Z",
+      "attempt": "r-261208-101500-abcd-08",
+      "result": "5b9e955e73b7d239f9e0f17e5aca159805f9f8e1722dc7dbc58c2d39bf9ec279",
+      "cpu_seconds": 30,
+      "peak_memory_mib": 400,
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-08",
+          "n": 1,
+          "cause": "initial",
+          "node": "n1",
+          "created": "2026-12-08T10:18:25Z",
+          "placed": "2026-12-08T10:18:25Z",
+          "started": "2026-12-08T10:18:27Z",
+          "finished": "2026-12-08T10:20:00Z",
+          "outcome": "done"
+        }
+      ],
+      "checks": [
+        {
+          "name": "test",
+          "state": "done",
+          "exit": 0,
+          "attempt": "r-261208-101500-abcd-09",
+          "log": "cdb3f4ed647d4fcab6de6de646e25815ae9a8a6e56bc33bdbbf8bbba403e7477",
+          "started": "2026-12-08T10:20:01Z",
+          "finished": "2026-12-08T10:20:30Z"
+        }
+      ],
+      "display_state": "applied",
+      "executing": false,
+      "unblocks": 0
+    },
+    {
+      "id": "docs",
+      "run": "r-261208-101500-abcd",
+      "title": "Document the results",
+      "by": "lead",
+      "spec_rev": 45,
+      "harness": "claude",
+      "model": "opus",
+      "ref": [
+        "bench"
+      ],
+      "node": "n2",
+      "state": "failed",
+      "settled": true,
+      "why": "claude exited 2",
+      "seconds": 48,
+      "token_reported": true,
+      "tokens": 110,
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 10
+      },
+      "depth": 0,
+      "created": "2026-12-08T10:18:30Z",
+      "attempt": "r-261208-101500-abcd-10",
+      "cpu_seconds": 5,
+      "peak_memory_mib": 150,
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-10",
+          "n": 1,
+          "cause": "initial",
+          "node": "n2",
+          "created": "2026-12-08T10:18:30Z",
+          "placed": "2026-12-08T10:18:30Z",
+          "started": "2026-12-08T10:18:32Z",
+          "finished": "2026-12-08T10:19:20Z",
+          "outcome": "failed",
+          "error": "exit"
+        }
+      ],
+      "attention": "failed",
+      "display_state": "failed",
+      "executing": false,
+      "unblocks": 0
+    },
+    {
+      "id": "ask",
+      "run": "r-261208-101500-abcd",
+      "title": "Pick a storage format",
+      "by": "lead",
+      "spec_rev": 50,
+      "harness": "claude",
+      "model": "opus",
+      "node": "n1",
+      "state": "running",
+      "settled": false,
+      "activity": {
+        "node": "n1"
+      },
+      "questions": [
+        {
+          "id": "m3",
+          "run": "r-261208-101500-abcd",
+          "from": "ask",
+          "to": "lead",
+          "kind": "question",
+          "body": "Keep the old reader?\nIt is slow.",
+          "time": "2026-12-08T10:23:20Z"
+        }
+      ],
+      "seconds": 198,
+      "depth": 0,
+      "created": "2026-12-08T10:21:40Z",
+      "attempt": "r-261208-101500-abcd-11",
+      "attempts": [
+        {
+          "id": "r-261208-101500-abcd-11",
+          "n": 1,
+          "cause": "initial",
+          "node": "n1",
+          "created": "2026-12-08T10:21:40Z",
+          "placed": "2026-12-08T10:21:40Z",
+          "started": "2026-12-08T10:21:42Z"
+        }
+      ],
+      "attention": "question",
+      "display_state": "question",
+      "executing": false,
+      "unblocks": 0
+    }
+  ],
+  "default_agent": "c2",
+  "messages": [
+    {
+      "id": "m1",
+      "time": "2026-12-08T10:22:30Z",
+      "from": "ask",
+      "to": "lead",
+      "recipients": [
+        "lead"
+      ],
+      "kind": "question",
+      "body": "JSON or CBOR?"
+    },
+    {
+      "id": "m2",
+      "time": "2026-12-08T10:22:40Z",
+      "from": "lead",
+      "to": "ask",
+      "recipients": [
+        "ask"
+      ],
+      "kind": "answer",
+      "reply_to": "m1",
+      "body": "JSON."
+    },
+    {
+      "id": "m3",
+      "time": "2026-12-08T10:23:20Z",
+      "from": "ask",
+      "to": "lead",
+      "recipients": [
+        "lead"
+      ],
+      "kind": "question",
+      "body": "Keep the old reader?\nIt is slow."
+    },
+    {
+      "id": "m4",
+      "time": "2026-12-08T10:23:30Z",
+      "from": "mgr",
+      "to": "children",
+      "recipients": [
+        "c1",
+        "c2"
+      ],
+      "kind": "note",
+      "body": "Use the new lexer."
+    }
+  ],
+  "attention": [
+    {
+      "kind": "question",
+      "agent": "ask",
+      "message_id": "m3",
+      "text": "Keep the old reader?"
+    },
+    {
+      "kind": "failed",
+      "agent": "docs",
+      "text": "claude exited 2"
+    }
+  ],
+  "version": 42,
+  "now": "2026-12-08T10:25:00Z"
+}

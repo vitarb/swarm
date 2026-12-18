@@ -1,0 +1,162 @@
+package install
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/vitarb/swarm/internal/config"
+)
+
+// Codex reads MCP servers from config.toml, which users edit by hand, so our
+// table lives in a marked block that is replaced or removed as a whole.
+
+var (
+	codexBegin = "# BEGIN " + config.AppName + " install (`" + config.AppName + " uninstall` removes this block)"
+	codexEnd   = "# END " + config.AppName + " install"
+)
+
+// codexEnv is what Codex passes through from its own environment to the MCP
+// server; it starts servers with a cleaned environment otherwise.
+var codexEnv = []string{
+	"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_THREAD_ID", "HOME", "PI_CODING_AGENT_DIR", "PI_RUNTIME_ROOT",
+	"SWARM_CONFIG", "SWARM_INSTANCE", "SWARM_SESSION", "SWARM_STATE_DIR",
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME",
+}
+
+// codexApproved are the tools that change nothing in the user's repository,
+// so Codex may call them without asking. Per-turn discovery joins a run with
+// focus/scope metadata only, so join_run is approved too; apply_patch — the
+// one tool that writes code — is never among them.
+var codexApproved = []string{
+	"swarm_status",
+	"join_run",
+	"spawn_agent",
+	"spawn_agents",
+	"spawn_flow",
+	"wait_agents",
+	"message_agent",
+	"inspect_agent",
+	"update_agent",
+	"retry_agent",
+	"accept_agent",
+	"cancel_agent",
+	"close_run",
+}
+
+func codexBlock(server, binary string) string {
+	var b strings.Builder
+	fmt.Fprintln(&b, codexBegin)
+	fmt.Fprintf(&b, "[mcp_servers.%s]\n", server)
+	fmt.Fprintf(&b, "command = %s\n", tomlString(binary))
+	fmt.Fprintln(&b, `args = ["mcp"]`)
+	quoted := make([]string, len(codexEnv))
+	for i, v := range codexEnv {
+		quoted[i] = tomlString(v)
+	}
+	fmt.Fprintf(&b, "env_vars = [%s]\n", strings.Join(quoted, ", "))
+	fmt.Fprintln(&b, "startup_timeout_sec = 30")
+	fmt.Fprintln(&b, "tool_timeout_sec = 3600")
+	for _, tool := range codexApproved {
+		fmt.Fprintf(&b, "\n[mcp_servers.%s.tools.%s]\napproval_mode = \"approve\"\n", server, tool)
+	}
+	fmt.Fprintln(&b, codexEnd)
+	return b.String()
+}
+
+// tomlString quotes s as a TOML basic string; JSON's escapes are a subset.
+func tomlString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// cutBlock returns text without our block and where it was, or at=-1.
+func cutBlock(text string) (rest string, at int) {
+	start := -1
+	if strings.HasPrefix(text, codexBegin+"\n") {
+		start = 0
+	} else if i := strings.Index(text, "\n"+codexBegin+"\n"); i >= 0 {
+		start = i + 1
+	}
+	if start < 0 {
+		return text, -1
+	}
+	n := strings.Index(text[start:], "\n"+codexEnd)
+	if n < 0 {
+		return text, -1
+	}
+	end := start + n + 1 + len(codexEnd)
+	if end < len(text) && text[end] == '\n' {
+		end++
+	}
+	return text[:start] + text[end:], start
+}
+
+func (j *job) codex(dir string) {
+	path := filepath.Join(dir, "config.toml")
+	data, exists, err := readOptional(path)
+	if err != nil {
+		j.fail("codex", "mcp", err)
+		return
+	}
+	text := string(data)
+	rest, at := cutBlock(text)
+	if j.remove {
+		if at < 0 {
+			j.say("codex", "mcp", "absent "+j.short(path))
+			return
+		}
+		// Undo the blank line install put before the block.
+		if at > 0 && strings.HasSuffix(rest[:at], "\n\n") {
+			rest = rest[:at-1] + rest[at:]
+		}
+		var out []byte
+		if strings.TrimSpace(rest) != "" {
+			out = []byte(rest)
+		}
+		j.writeCodex(path, out, "removed", "from")
+		return
+	}
+	var parsed struct {
+		MCPServers map[string]any `toml:"mcp_servers"`
+	}
+	if _, err := toml.Decode(rest, &parsed); err != nil {
+		j.say("codex", "mcp", fmt.Sprintf("left alone %s: does not parse as TOML (%v)", j.short(path), err))
+		return
+	}
+	if _, ok := parsed.MCPServers[j.server]; ok {
+		j.say("codex", "mcp", fmt.Sprintf("left alone %s: it already has an unmarked [mcp_servers.%s]; remove it and rerun", j.short(path), j.server))
+		return
+	}
+	block := codexBlock(j.server, j.Binary)
+	var out string
+	switch {
+	case at >= 0:
+		out = rest[:at] + block + rest[at:]
+	case strings.TrimSpace(text) == "":
+		out = block
+	default:
+		if !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		out = text + "\n" + block
+	}
+	if exists && out == string(data) {
+		j.say("codex", "mcp", "unchanged "+j.short(path))
+		return
+	}
+	j.writeCodex(path, []byte(out), "registered", "in")
+}
+
+func (j *job) writeCodex(path string, out []byte, verb, prep string) {
+	if !j.DryRun {
+		if err := writeOrRemove(path, out, 0o600); err != nil {
+			j.fail("codex", "mcp", err)
+			return
+		}
+	}
+	j.did("codex", "mcp", verb, fmt.Sprintf("%s %s %s", j.server, prep, j.short(path)))
+}

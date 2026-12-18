@@ -1,0 +1,258 @@
+package node
+
+import (
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+// resultFile and diffFile are the names under which the server hands over a
+// finished input's final answer and patch, next to the files it published.
+const (
+	resultFile = "result.md"
+	diffFile   = "diff.patch"
+)
+
+// demotedInput records a From input that conflicted during --from-conflict=ref
+// materialization and was left under /inputs/<task>/ instead of /workspace.
+type demotedInput struct {
+	Task  model.TaskID
+	Paths []string
+}
+
+// brief is what an agent reads before its task: who it is, where its
+// deliverable goes, what it builds on, how to reach the others and, only
+// when it may delegate, how. Plain sentences, one topic per line; the task
+// text follows after a blank line.
+func brief(as api.Assignment) string {
+	return briefWithConflicts(as, nil)
+}
+
+func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+
+	switch {
+	case as.Workspace.Scratch && as.Task.ReadOnly:
+		line(`You are agent %q on swarm. This is a scratch run with no repository; /workspace is empty and read-only.`, as.Task.ID)
+	case as.Workspace.Scratch:
+		line(`You are agent %q on swarm. This is a scratch run with no repository; /workspace is an empty scratch directory.`, as.Task.ID)
+	case as.Task.ReadOnly:
+		line(`You are agent %q on swarm. /workspace is a read-only copy of the repository; do not modify files there or run builds that write into /workspace.`, as.Task.ID)
+	default:
+		line(`You are agent %q on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/tests in /tmp (no need to commit).`, as.Task.ID)
+	}
+	demotedSet := map[model.TaskID]bool{}
+	for _, d := range demoted {
+		demotedSet[d.Task] = true
+	}
+	from := map[model.TaskID]bool{}
+	var built []string
+	for _, f := range as.From {
+		if demotedSet[f.Task] {
+			continue
+		}
+		from[f.Task] = true
+		built = append(built, string(f.Task))
+	}
+	var reports, diffs, refs, refDirs []string
+	for _, in := range as.Inputs {
+		switch {
+		case from[in.Task]:
+			if slices.ContainsFunc(in.Files, func(f model.File) bool { return f.Path == resultFile }) {
+				reports = append(reports, path.Join("/inputs", string(in.Task), resultFile))
+			}
+			if as.Task.ReadOnly && slices.ContainsFunc(in.Files, func(f model.File) bool { return f.Path == diffFile }) {
+				diffs = append(diffs, path.Join("/inputs", string(in.Task), diffFile))
+			}
+		case !from[in.Task] && !demotedSet[in.Task] && len(in.Files) > 0:
+			refs = append(refs, string(in.Task))
+			refDirs = append(refDirs, "/inputs/"+string(in.Task)+"/")
+		}
+	}
+	switch {
+	case len(built) == 0:
+	case len(reports) == 0:
+		line(`/workspace already contains the changes of %s.`, agents(built))
+	case len(built) == 1:
+		line(`/workspace already contains the changes of %s; its final report is at %s.`, agents(built), reports[0])
+	case len(reports) == len(built):
+		line(`/workspace already contains the changes of %s; their final reports are at %s.`, agents(built), and(reports))
+	default:
+		line(`/workspace already contains the changes of %s; final reports are at %s.`, agents(built), and(reports))
+	}
+	if len(diffs) == 1 {
+		line(`Its patch diff is at %s.`, diffs[0])
+	} else if len(diffs) > 1 {
+		line(`Their patch diffs are at %s.`, and(diffs))
+	}
+	for _, d := range demoted {
+		paths := make([]string, len(d.Paths))
+		for i, p := range d.Paths {
+			paths[i] = sanitizeDisplay(p)
+		}
+		line(`Agent %q conflicted with earlier inputs in %v and was NOT merged into /workspace; reconcile its changes from /inputs/%s/diff.patch and /inputs/%s/result.md.`,
+			d.Task, paths, d.Task, d.Task)
+	}
+	if len(as.Task.DiffInputs) > 0 {
+		diffPaths := make([]string, 0, len(as.Task.DiffInputs))
+		for _, f := range as.Task.DiffInputs {
+			diffPaths = append(diffPaths, path.Join("/inputs/_diff", sanitizeDisplay(f.Path)))
+		}
+		if as.Task.DiffBase != "" {
+			line(`A diff against %q is mounted at %s.`, as.Task.DiffBase, and(diffPaths))
+		} else {
+			line(`Diff context is mounted at %s.`, and(diffPaths))
+		}
+	}
+	if as.PrevAttempt > 0 && (as.PrevPatch != nil || as.PrevResult != nil || len(as.PrevPublished) > 0) {
+		shown := make([]string, 0, min(3, prevOutputCount(as)))
+		if as.PrevPatch != nil {
+			shown = append(shown, path.Join("/inputs/_prev", diffFile))
+		}
+		if as.PrevResult != nil {
+			shown = append(shown, path.Join("/inputs/_prev", resultFile))
+		}
+		for _, f := range as.PrevPublished {
+			if len(shown) >= 3 {
+				break
+			}
+			shown = append(shown, path.Join("/inputs/_prev", prevPublishedDir, sanitizeDisplay(f.Path)))
+		}
+		if extra := prevOutputCount(as) - len(shown); extra > 0 {
+			shown = append(shown, fmt.Sprintf("+%d more", extra))
+		}
+		// Only an explicitly captured workspace patch (PrevPatch) may be
+		// recommended for `git apply`; a published file named diff.patch
+		// mounts under published/ and is never apply-able.
+		if !as.Task.ReadOnly && as.PrevPatch != nil {
+			line("Previous attempt (#%d) left partial outputs under /inputs/_prev/ (%s); inspect them or run `git apply /inputs/_prev/%s` instead of starting from scratch.", as.PrevAttempt, and(shown), diffFile)
+		} else {
+			line(`Previous attempt (#%d) left partial outputs under /inputs/_prev/ (%s); inspect them before starting over.`, as.PrevAttempt, and(shown))
+		}
+	}
+	if len(refs) > 0 {
+		line(`The reports and files published by %s are under %s.`, agents(refs), and(refDirs))
+	}
+	if as.Task.ReadOnly {
+		line(`Write any reports or artifacts you want to hand over in /publish/.`)
+	} else {
+		line(`Put reusable contracts, test scripts or reports to hand over in /publish/.`)
+	}
+	line(`Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).`)
+	if len(as.Peers) > 0 {
+		if as.Task.MaxChildren > 0 {
+			line(`Peers: %s; swarm message peers 'note'.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers))
+		} else {
+			line(`Peers: %s; swarm message peers 'note' or swarm inspect <id> result.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers+1))
+		}
+	}
+	if n := as.Task.MaxChildren; n > 0 {
+		noun := "agents"
+		if n == 1 {
+			noun = "agent"
+		}
+		if as.Task.ReadOnly {
+			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].`, n, noun)
+		} else {
+			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.`, n, noun)
+		}
+	}
+	if as.Task.ReadOnly {
+		line(`Keep chatter terse and end with a concise findings report.`)
+	} else {
+		line(`Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.`)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// prevOutputCount is how many files the prior attempt left, mounted or not.
+func prevOutputCount(as api.Assignment) int {
+	n := len(as.PrevPublished)
+	if as.PrevPatch != nil {
+		n++
+	}
+	if as.PrevResult != nil {
+		n++
+	}
+	return n
+}
+
+// sanitizeDisplay escapes control characters (C0/C1 incl. newlines, tabs,
+// DEL), bidirectional and other format controls, and the Unicode line and
+// paragraph separators in a displayed path, so a published filename cannot
+// inject extra lines into the prompt or reorder its display.
+func sanitizeDisplay(p string) string {
+	if strings.IndexFunc(p, needEscape) < 0 {
+		return p
+	}
+	var b strings.Builder
+	for _, r := range p {
+		if needEscape(r) {
+			if r <= 0xFF {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			}
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// needEscape reports whether a rune must be escaped in a displayed path: any
+// Unicode control character, any bidirectional/format control (unicode.Cf),
+// or the line/paragraph separators U+2028/U+2029 (a terminal renders them as
+// real line breaks even though Go does not split on them).
+func needEscape(r rune) bool {
+	switch r {
+	case '\u2028', '\u2029':
+		return true
+	}
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+}
+
+// agents names one or more agents in a sentence.
+func agents(ids []string) string {
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = fmt.Sprintf("%q", id)
+	}
+	if len(ids) == 1 {
+		return "agent " + quoted[0]
+	}
+	return "agents " + and(quoted)
+}
+
+// and joins a list as prose: "a", "a and b", "a, b and c".
+func and(items []string) string {
+	if len(items) <= 1 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+const maxBriefPeers = 3
+
+func formatPeers(peers []api.PeerRef, total, limit int) string {
+	shown := min(len(peers), limit)
+	parts := make([]string, shown)
+	for i := range shown {
+		parts[i] = string(peers[i].ID)
+	}
+	out := strings.Join(parts, ", ")
+	if total < len(peers) {
+		total = len(peers)
+	}
+	if extra := total - shown; extra > 0 {
+		out += fmt.Sprintf(" (+%d)", extra)
+	}
+	return out
+}

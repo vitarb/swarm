@@ -1,0 +1,437 @@
+/* ---- Collapsible Right Telemetry Rail ------------------------------------ */
+
+.t-rail {
+  grid-column: 3;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  width: var(--trail-w);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: var(--rail-bg);
+  border-left: 1px solid var(--rule);
+  font-variant-numeric: tabular-nums;
+}
+.t-scrim {
+  position: fixed;
+  top: var(--top-h, 58px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 34;
+  background: rgb(5 8 14 / 48%);
+  backdrop-filter: blur(1px);
+}
+.app.telemetry-overlay > .t-rail {
+  position: fixed;
+  right: 0;
+  top: var(--top-h, 58px);
+  height: calc(100dvh - var(--top-h, 58px));
+  width: min(264px, 90vw);
+  z-index: 35;
+  border-left: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow);
+}
+.app.drawer-open:not(:has(.workspace)) > .t-rail {
+  display: none;
+}
+/* Avoid duplicating hardware inside Live when the right telemetry rail is docked or open as an overlay. */
+.app.telemetry-docked #runHosts, .app.telemetry-overlay #runHosts {
+  display: none;
+}
+
+.tr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--rule);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--rail-bg);
+}
+.tr-head .icon-btn {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 4px;
+  font-size: 13px;
+}
+
+.tr-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.tr-sec:last-child { border-bottom: 0; }
+.tr-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tr-sec-head .link { font-size: 11px; }
+
+.tr-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  line-height: 1.08;
+}
+.tr-big {
+  font: 700 26px/1.05 var(--mono);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.tr-big.live { color: var(--accent); }
+.tr-big.bad { color: var(--err-ink); }
+.tr-sub {
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-top: -2px;
+}
+.tr-sub .ok { color: var(--ok-ink); }
+.tr-sub .live { color: var(--run-ink); }
+.tr-sub .warn { color: var(--warn-ink); }
+.tr-sub .bad { color: var(--err-ink); }
+
+.tr-kv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.tr-k { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-v { font-family: var(--mono); color: var(--ink-2); text-align: right; white-space: nowrap; }
+.tr-v.hi { color: var(--ink); font-weight: 600; }
+.tr-v.ok { color: var(--ok-ink); }
+.tr-v.live { color: var(--run-ink); }
+.tr-v.warn { color: var(--warn-ink); }
+.tr-v.bad { color: var(--err-ink); }
+
+.tr-node {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 0;
+  border-top: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+}
+.tr-node:first-of-type { border-top: 0; padding-top: 2px; }
+.tr-node-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: 600 11.5px var(--mono);
+  color: var(--ink);
+}
+.tr-node-top .ell { margin-right: auto; }
+.tr-node-meta { font-weight: 500; font-size: 10.5px; color: var(--ink-3); white-space: nowrap; }
+.tr-prio {
+  font: 500 9.5px var(--mono);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--soft);
+  color: var(--ink-3);
+  border: 1px solid var(--rule);
+}
+
+/* Interactive slot occupancy strip (Swarm adaptation of page-table squares). */
+.slot-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.slot-sq {
+  appearance: none;
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 2.5px;
+  border: 1px solid var(--rule-strong);
+  background: var(--bg);
+  flex: 0 0 auto;
+  transition: transform 90ms ease, border-color 90ms ease;
+}
+button.slot-sq { cursor: pointer; }
+button.slot-sq:hover, button.slot-sq:focus-visible {
+  transform: scale(1.22);
+  border-color: var(--ink);
+  outline: none;
+}
+.slot-sq.slot-live { background: var(--s-running); border-color: color-mix(in srgb, var(--s-running) 75%, white); }
+.slot-sq.slot-wait { background: var(--s-waiting); border-color: color-mix(in srgb, var(--s-waiting) 75%, white); }
+.slot-sq.slot-check { background: var(--s-done); border-color: color-mix(in srgb, var(--s-done) 75%, white); }
+.slot-sq.slot-other { background: var(--ink-3); border-color: var(--ink-2); opacity: 0.7; }
+.slot-more { font: 10px var(--mono); color: var(--ink-3); margin-left: 2px; }
+
+.row.slot-hi, .live-tile.slot-hi {
+  border-color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent), 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.tr-meter {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font: 10.5px var(--mono);
+  color: var(--ink-2);
+}
+.tr-meter-k { color: var(--ink-3); font-size: 10px; }
+.tr-meter-v { white-space: nowrap; text-align: right; color: var(--ink-2); }
+.tr-gpu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--rule) 80%, transparent);
+}
+.tr-gpu-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font: 10.5px var(--mono);
+  color: var(--ink-2);
+}
+.tr-gpu-top .ell { color: var(--ink); font-weight: 550; }
+.tr-gpu-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font: 10px var(--mono);
+  color: var(--ink-3);
+}
+.tr-node .host-model { font-size: 10.5px; line-height: 1.35; }
+
+/* ---- Timeline Controls, Phase Segments & Anomaly Markers ----------------- */
+
+.tl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  margin-bottom: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.tl-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--ink-3);
+  min-width: 0;
+}
+.tl-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.tl-sw {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+.tl-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.tl-tools .seg button { font: 11px var(--mono); padding: 2px 7px; }
+.tl-pause {
+  height: 24px;
+  min-width: 28px;
+  padding: 0 8px;
+  font: 600 11px var(--mono);
+}
+.tl-pause.paused {
+  color: var(--warn-ink);
+  border-color: color-mix(in srgb, var(--warn-dot) 60%, transparent);
+  background: var(--warn-bg);
+}
+
+/* Phase-segmented execution spans. */
+.span.has-phases {
+  background: var(--p-writing);
+  overflow: visible;
+}
+.span.has-phases > .seg-track {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+.span.has-phases.failed, .span.has-phases.input_conflict {
+  box-shadow: inset 0 -2px 0 var(--s-failed);
+}
+.span.has-phases.timed_out {
+  box-shadow: inset 0 -2px 0 var(--s-timed_out);
+}
+.span.has-phases.oom {
+  box-shadow: inset 0 -2px 0 var(--s-oom);
+}
+.pseg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: block;
+}
+.pseg.p-preparing { background: var(--p-preparing); }
+.pseg.p-thinking { background: var(--p-thinking); }
+.pseg.p-tool { background: var(--p-tool); }
+.pseg.p-writing { background: var(--p-writing); }
+.pseg.p-waiting { background: var(--p-waiting); }
+
+/* Clickable inline anomaly/event badges pinned on the timeline track. */
+.track-spans, .track-marks {
+  position: absolute;
+  inset: 0;
+}
+.track-marks { pointer-events: none; }
+.tmark {
+  pointer-events: auto;
+  appearance: none;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--bg);
+  font: 700 9.5px/1 var(--mono);
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+}
+.tmark:hover, .tmark:focus-visible {
+  transform: translate(-50%, -50%) scale(1.14);
+  z-index: 4;
+}
+.tmark.err { background: var(--s-failed); color: #fff; }
+.tmark.chk { background: var(--s-failed); color: #fff; }
+.tmark.retry { background: var(--s-timed_out); color: #12151c; }
+.tmark.ask { background: var(--s-waiting); color: #fff; }
+
+/* Keep mini-timeline in Live ultra-compact. */
+#miniTimeline .tmark {
+  min-width: 12px;
+  height: 12px;
+  padding: 0 2.5px;
+  font-size: 8.5px;
+  border-radius: 3px;
+}
+
+/* ---- Collapsible Time-Aligned Hardware Correlation Track ----------------- */
+
+.hw-track {
+  margin-top: 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.hw-head {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+.hw-head:hover { background: var(--hover); }
+.hw-chev {
+  display: inline-block;
+  width: 10px;
+  font: 11px var(--mono);
+  color: var(--ink-3);
+  text-align: center;
+}
+.hw-head-meta { color: var(--ink-3); font-size: 11px; margin-right: auto; }
+.hw-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font: 10.5px var(--mono);
+  color: var(--ink-3);
+}
+.hw-rows { border-top: 1px solid var(--rule); }
+.hw-row {
+  display: grid;
+  grid-template-columns: var(--label-w) minmax(0, 1fr) var(--right-w);
+  align-items: center;
+  height: 32px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+}
+.hw-row:last-child { border-bottom: 0; }
+.hw-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+  min-width: 0;
+  font: 600 11.5px var(--mono);
+  color: var(--ink);
+}
+.hw-lane {
+  position: relative;
+  height: 22px;
+  margin: 0 12px 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  overflow: hidden;
+}
+.hw-lane svg { display: block; width: 100%; height: 100%; }
+.hw-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: 6px;
+  font: 10.5px var(--mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.hw-right .gpu-v { color: var(--run-ink); }
+.hw-right .cpu-v { color: var(--wait-ink); }
+
+@container (width < 680px) {
+  .tl-legend { display: none; }
+  .hw-legend { display: none; }
+}
+@container (width < 600px) {
+  .hw-right { display: none; }
+}

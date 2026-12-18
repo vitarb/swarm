@@ -1,0 +1,218 @@
+# swarm built-in defaults. Every key swarm understands is listed here.
+#
+# Layers, later wins per key: these defaults < the machine file
+# (~/.config/swarm/swarm.toml, or $SWARM_CONFIG) < the project's swarm.toml
+# at the repository root < call overrides (--set key=value). Arrays and label
+# tables are replaced whole; [checks.<name>] tables merge key by key.
+#
+# [client], [server] and [node] describe this machine and are accepted only
+# here and in the machine file. The other sections describe runs and may be
+# set in any layer. `swarm config show --origin` prints the effective values
+# and where each one came from.
+
+# ---------------------------------------------------------------- machine ----
+
+[client]
+# URL of the swarm server this machine's CLI and MCP server talk to.
+server = "http://127.0.0.1:8743"
+# File holding the shared API token. Empty means <state dir>/token, where the
+# state dir is $SWARM_STATE_DIR, $XDG_STATE_HOME/swarm or
+# ~/.local/state/swarm.
+token_file = ""
+
+[server]
+# Address `swarm server` listens on. Loopback keeps other machines out; to
+# add machines (`swarm nodes add` says how) use "0.0.0.0:8743" or one
+# address, such as your VPN's: there is no TLS. With one address the server
+# also listens on 127.0.0.1 at the same port, for this machine's own calls.
+listen = "127.0.0.1:8743"
+# Closed runs older than this are pruned.
+retention_hours = 168
+# Also run this machine's node inside `swarm server`; false gives a server-only hub.
+node = true
+# Require bearer/cookie auth even on loopback connections (set true when
+# exposing this server via reverse SSH tunnels `ssh -R` or proxies that strip
+# forwarding headers; local CLI/MCP/embedded node read the token file automatically).
+require_auth = false
+
+# Attempts of each harness running at once across all nodes; 0 = no limit.
+[server.harness.claude]
+max_concurrent = 0
+
+[server.harness.codex]
+max_concurrent = 0
+
+[server.harness.agy]
+max_concurrent = 0
+
+[server.harness.pi]
+max_concurrent = 0
+
+[node]
+# Node id the server knows this machine by. Empty means the host name.
+name = ""
+# Generate titles and observations on an idle, already loaded local model.
+# Observations can use short agent result and message excerpts from any run.
+# auto uses the exact [defaults.pi] model in this machine file, if set.
+# To choose another local model use provider/model. Empty disables both.
+summary_model = "auto"
+# Automatically update this remote node's binary when the server runs a newer
+# build for the same OS/arch, waiting until active attempts finish first.
+auto_update = true
+# Attempts this node runs at once.
+max_tasks = 4
+# Scheduling preference weight (higher preferred within a residency tier;
+# 0 spreads evenly across equal nodes, e.g. 10 for primary GPU, -10 for cloud burst).
+priority = 0
+# Cores offered to tasks; 0 = every core detected.
+cpu = 0.0
+# Memory offered to tasks, in MiB; 0 = the memory detected. Memory is never
+# overcommitted.
+memory_mib = 0
+# CPU reservations may add up to this multiple of the cores offered.
+cpu_overcommit = 2.0
+# Mount curated host language toolchains (rustup, Go, JVM, ...) read-only in
+# the sandbox.
+toolchains = true
+# Share the host's package caches (cargo, Go modules and build cache, uv, pip,
+# npm) read-write with the sandbox, so one agent's downloads serve the next.
+caches = true
+# Labels tasks can require through [placement.labels], e.g. { gpu = "a100" }.
+labels = {}
+
+# Per-harness executable (empty = found on PATH), extra arguments added to
+# every launch of it on this node, how many attempts of it run at once here
+# (0 = no limit), and logical single-segment model aliases mapped to this
+# node's concrete model selectors (e.g. fast = "local/fast-coder").
+[node.harness.claude]
+binary = ""
+extra_args = []
+max_concurrent = 0
+aliases = {}
+
+[node.harness.codex]
+binary = ""
+extra_args = []
+max_concurrent = 0
+aliases = {}
+
+[node.harness.agy]
+binary = ""
+extra_args = []
+max_concurrent = 0
+aliases = {}
+
+[node.harness.pi]
+binary = ""
+extra_args = []
+max_concurrent = 0
+aliases = {}
+
+# Per-model concurrency caps on this node, keyed by the exact model selector
+# (machine file only; 0 = no limit). Useful when a local model spills to host
+# RAM and should run solo while smaller models run in parallel on the same GPU:
+#
+# [node.model."local/large-moe"]
+# max_concurrent = 1
+
+# -------------------------------------------------------------------- run ----
+
+[defaults]
+# Harness a task uses when its declaration names none: claude, codex, agy, pi.
+harness = "claude"
+# Caps one attempt runs under unless its task sets its own.
+cpu = 1.0
+memory_mib = 4096
+pids = 256
+timeout_seconds = 1800
+# Wake `swarm wait` early if a running agent produces no output for this many seconds (0 disables).
+wait_stall_seconds = 0
+
+# Model and reasoning effort per harness. Empty means the harness's own default.
+[defaults.claude]
+model = ""
+effort = ""
+
+[defaults.codex]
+model = ""
+effort = ""
+
+[defaults.agy]
+model = ""
+effort = ""
+
+[defaults.pi]
+model = ""
+effort = ""
+
+# Roles are named presets of agent execution defaults inherited when a task
+# specifies role = "<name>". Explicit task flags override role fields.
+#
+# [roles.scout]
+# description = "Fast local codebase reconnaissance"
+# harness = "pi"
+# model = "local/fast-coder"
+# effort = "high"
+# read_only = true
+# timeout_seconds = 600
+
+# Flow presets bind a built-in DAG flow (plan-review, implement-review,
+# scout-build, compare-judge) to reusable role and gate defaults.
+#
+# [flows.fast-impl]
+# flow = "implement-review"
+# description = "Fast local build + heavy review"
+# gate = true
+# roles = { impl = "worker", review = "reviewer", fix = "worker" }
+
+# Checks are named commands that give evidence about a tree. None by default.
+# Every check runs once after each successful agent task. cpu, memory_mib,
+# pids and timeout_seconds inherit [defaults] when absent.
+#
+# [checks.test]
+# command = "go test ./..."  # required
+# required = false           # true: a failure blocks applying; otherwise it is shown and does not block
+# offline = false            # run without network
+# timeout_seconds = 600
+
+[workspace]
+# How dependencies reach the sandbox:
+#   none  - the workspace is the base tree and nothing else;
+#   bind  - bind_dirs are bound read-only from the Lead's checkout, which pins
+#           the run to that machine;
+#   setup - [workspace.setup].command installs them in the workspace before
+#           every agent and check, so the run can go to any node.
+# The built-in default resolves to "none" when all bind_dirs are absent.
+# Setting "bind" explicitly always pins the run to the checkout's node.
+deps = "bind"
+# Repository-relative dependency directories, for deps = "bind".
+bind_dirs = ["node_modules", ".venv"]
+# Host executables exposed in the sandbox, by name.
+allow_binaries = ["uv"]
+# Give the worker a local one-commit .git so git status and diff work.
+git_baseline = true
+
+[workspace.setup]
+# Command run by /bin/sh -c in the workspace, inside the sandbox and under the
+# task's limits, for deps = "setup". Install into ignored directories: what it
+# writes there stays out of the patch. A non-zero exit fails the attempt.
+command = ""
+
+[policy]
+# Attempts of one run executing at once.
+max_parallel = 4
+# Agent tasks in one run, at every level.
+max_tasks = 64
+# Delegation depth: 1 = only the Lead starts agents; 2 = an agent the Lead
+# allowed to (max_children on its spawn) may start agents of its own.
+max_depth = 2
+# Attempts per task, automatic retries included.
+max_attempts = 2
+# A task that cannot be placed for this long fails as unschedulable.
+pending_timeout_seconds = 600
+
+[placement]
+# Pin every task of the run to one node id. Empty = any node.
+node = ""
+# Node labels every task requires, e.g. { gpu = "a100" }.
+labels = {}

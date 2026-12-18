@@ -1,0 +1,116 @@
+/* Live shares the same time axis, labels and links as the full timeline.
+   The drawer overlays the right edge so tiles, scroll positions and streams
+   stay mounted while inspecting an agent. */
+.main:has(> .workspace) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding-bottom: 10px;
+}
+.main:has(> .workspace) > :not(.workspace) { flex-shrink: 0; }
+.workspace {
+  display: grid;
+  grid-template-columns: clamp(320px, 35cqi, 520px) minmax(0, 1fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 380px;
+}
+#livePane { min-height: 0; min-width: 0; position: relative; }
+.run-context {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  container: run-context / inline-size;
+}
+#miniTimeline {
+  --label-w: clamp(130px, 43cqi, 224px);
+  --right-w: 58px;
+  --row-h: 41px;
+  min-height: 118px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+#miniTimeline .ruler { top: 0; }
+#miniTimeline .row { scroll-margin-top: 28px; }
+#miniTimeline .label .tag, #miniTimeline .model-tag, #miniTimeline .label-sub .node { display: none; }
+#miniTimeline .label-sub { margin-left: 18px; }
+#miniTimeline .label-top { gap: 5px; }
+#miniTimeline .label-top .aid { max-width: calc(100% - 24px); }
+#miniTimeline .label { padding-right: 3px; }
+#miniTimeline .atitle { font-size: 11.5px; color: var(--ink-3); }
+#miniTimeline .compact-result { align-items: end; gap: 1px; }
+#miniTimeline .compact-result .dur { font-size: 10.5px; color: var(--ink-3); }
+#miniTimeline .row.sel .aid { color: var(--accent); }
+#runBrief { min-height: 46px; overflow: auto; scrollbar-width: thin; }
+.brief-label, .brief-now, .brief-sel, .brief-wait, .brief-event { display: flex; align-items: center; gap: 8px; }
+.brief-label { justify-content: space-between; border-bottom: 1px solid var(--rule); padding: 4px 5px 7px; }
+.brief-lines { display: grid; gap: 7px; padding: 9px 5px; font-size: 12px; color: var(--ink-2); }
+.brief-event, .brief-sel, .brief-wait { min-width: 0; }
+.brief-sel {
+  padding: 5px 7px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--ink);
+}
+.brief-sel .mono { font-weight: 600; flex: 0 0 auto; }
+.brief-sel .link { margin-left: auto; flex: 0 0 auto; font-size: 11.5px; }
+.brief-wait .pill { flex: 0 0 auto; font-size: 10px; padding: 0 6px; }
+.brief-event .mono { font-size: 10.5px; min-width: 44px; white-space: nowrap; }
+.brief-now { color: var(--run-ink); min-width: 0; }
+.brief-detail { color: var(--ink); overflow-wrap: anywhere; }
+.brief-insight { color: var(--accent); overflow-wrap: anywhere; }
+#runHosts { margin-top: auto; max-height: 44%; overflow: auto; flex-shrink: 0; scrollbar-width: thin; }
+
+/* In Live mode the drawer overlays the right edge so opening, resizing, or
+   closing it never reflows or unmounts the workspace underneath. */
+.app:has(.workspace).drawer-open {
+  --rail-display: flex;
+  --rail-position: sticky;
+  --rail-space: var(--rail-w);
+}
+.app:has(.workspace).rail-off { --rail-display: none; --rail-space: 0px; }
+.app:has(.workspace) > .drawer {
+  position: fixed;
+  right: 0;
+  width: min(var(--drawer-w), 100vw);
+  box-shadow: var(--shadow);
+}
+.app:has(.workspace).drawer-wide > .drawer { width: min(1120px, 100vw); }
+.app:has(.workspace).drawer-open .drawer .conn { display: inline-flex; align-self: flex-start; margin: 8px 16px 0; }
+
+/* On a laptop let the run occupy the full width. Runs remains an
+   overlay so opening it does not resize the tiles. */
+@media (width < 1340px) {
+  .app:has(.workspace), .app:has(.workspace).drawer-open { --rail-display: none; --rail-position: fixed; --rail-space: 0px; }
+}
+@media (width < 700px) {
+  .app:has(.workspace) > .drawer, .app:has(.workspace).drawer-wide > .drawer { width: 100vw; }
+}
+@container (width < 906px) {
+  .workspace {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: clamp(310px, 49dvh, 620px) auto;
+  }
+  #livePane { grid-row: 1; }
+  #runHosts { max-height: none; }
+  #miniTimeline { max-height: 50dvh; --label-w: clamp(180px, 38cqi, 320px); }
+}
+@container (width < 470px) {
+  .head-sub .head-repo, .head-sub .head-repo + .sep { display: none; }
+  .top { gap: 6px 4px; }
+  .controls { max-width: calc(100% - 32px); gap: 4px; }
+  .controls .seg button { padding: 2px 5px; }
+  .controls .btn { padding: 0 4px; }
+  .head-title { font-size: 15px; }
+}
+@container (width < 350px) {
+  .controls { gap: 3px; }
+  .controls .seg button { padding: 2px 4px; font-size: 11px; }
+  .controls .icon-btn { min-width: 23px; padding-inline: 3px; }
+  #resume { max-width: 45px; }
+}

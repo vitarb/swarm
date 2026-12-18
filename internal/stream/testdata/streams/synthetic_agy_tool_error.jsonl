@@ -1,0 +1,25 @@
+{"event": "init"}
+{"event": "step_update", "step_update": {"step_id": "s1", "step_type": "tool", "state": "ACTIVE", "tool_name": "run_command", "arguments": {"command": "python3 -m unittest"}}}
+{"event": "step_update", "step_update": {"step_id": "s1", "step_type": "tool", "state": "ACTIVE", "tool_name": "run_command"}}
+{"event": "step_update", "step_update": {"step_id": "s2", "step_type": "tool", "state": "ERROR", "tool": "read_file", "error": "access denied"}}
+{"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "ACTIVE", "tool_name": "read_file", "tool_input": {"Path": "/share/missing1"}}}
+{"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "ACTIVE", "tool_name": "read_file", "tool_input": {"Path": "/share/missing2"}}}
+{"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE", "tool_name": "read_file", "output": {"type": "TOOL_ERROR", "message": "file does not exist"}}}
+{"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "DONE", "tool_name": "read_file", "output": {"type": "TOOL_ERROR", "message": "no such file"}}}
+{"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool", "state": "CANCELLED", "tool_name": "run_command"}}
+{"event": "step_update", "step_update": {"step_index": 4, "step_type": "tool", "state": "FAILED", "tool_name": "run_command", "summary": "build broke"}}
+{"event": "step_update", "step_update": {"step_index": 5, "step_type": "tool", "state": "DONE", "tool_info": {"name": "write_file", "parameters": {"file_path": "/a"}, "error": {"message": "ENOENT: gone", "path": "/b"}}}}
+{"event": "step_update", "step_update": {"step_index": 6, "step_type": "tool", "state": "DONE", "tool_name": "t", "is_error": true, "result": ["line one", {"text": "line two"}, 5]}}
+{"event": "step_update", "step_update": {"step_index": 7, "step_type": "tool", "state": "ERROR", "tool_name": "t", "error": {"text": "file does not exist"}, "target": "/x"}}
+{"event": "step_update", "step_update": {"step_index": 8, "step_type": "tool", "state": "ERROR", "tool_name": "t", "error": {"type": "Not Found"}, "target_path": "  /y  "}}
+{"event": "tool_call", "call": {"id": "call-1", "name": "read_file", "arguments": {"path": "/share/call-path"}}}
+{"event": "tool_result", "tool_use_id": "call-1", "tool_name": "read_file", "error": {"type": "TOOL_ERROR", "message": "not found"}}
+{"event": "tool_result", "tool_use_id": "call-2", "tool_name": "read_file", "error": {"type": "TOOL_ERROR", "message": "ENOENT", "path": "/share/payload-path"}}
+{"event": "tool_call", "tool": {"call_id": 7, "name": "edit", "input": {"file_path": "/e"}}}
+{"event": "tool_result", "call_id": 7, "name": "edit", "output": {"type": "TOOL_ERROR", "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
+{"event": "tool_call", "tool": "grep", "id": "g1", "args": {"pattern": "p", "path": "/g"}}
+{"event": "tool_result", "id": "g1", "is_error": true, "message": "boom\nsecond"}
+{"event": "function_call", "call": "fn", "tool_use_id": "f1"}
+{"event": "function_response", "tool_use_id": "f1"}
+{"event": "tool_end", "error": "oops", "args": {"path": "/args-path"}}
+{"event": "result", "result": {"status": "SUCCESS", "response": "AgY done.", "usage": {"input_tokens": 0, "output_tokens": 0}}}

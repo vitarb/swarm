@@ -1,0 +1,350 @@
+package client
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+func TestDetectSession(t *testing.T) {
+	env := func(kv ...string) func(string) string {
+		m := map[string]string{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	root := "/home/u/src/proj"
+	byDir := DetectSession(env(), root, "home")
+	if !strings.HasPrefix(byDir, "dir-") || len(byDir) != 16 || !model.ValidName(byDir) {
+		t.Errorf("directory session %q", byDir)
+	}
+	if DetectSession(env(), root+"/", "home") != byDir || DetectSession(env(), "/elsewhere", "home") == byDir {
+		t.Error("the directory session must follow the cleaned root path on one node")
+	}
+	cases := []struct {
+		env      func(string) string
+		session  string
+		instance string
+		file     string // the cursor file's name
+	}{
+		{env(), byDir, "", byDir + ".json"},
+		{env("SWARM_SESSION", "mine", "CLAUDE_CODE_SESSION_ID", "c"), "mine", "c", "mine~c.json"},
+		// The harness's id names the instance, never the session: a Lead
+		// and a terminal in one checkout share its agents.
+		{env("CLAUDE_CODE_SESSION_ID", "3F2A-9C1B-AAAA"), byDir, "3f2a-9c1b-aaaa", byDir + "~3f2a-9c1b-aaaa.json"},
+		{env("CODEX_THREAD_ID", "thread:42/x"), byDir, "thread-42-x", byDir + "~thread-42-x.json"},
+		{env("CLAUDE_CODE_SESSION_ID", "c", "CODEX_THREAD_ID", "x"), byDir, "c", byDir + "~c.json"},
+		{env("CLAUDE_SESSION_ID", "old", "SWARM_LEAD_SESSION", "old"), byDir, "", byDir + ".json"},
+		{env("SWARM_SESSION", "  ", "CODEX_THREAD_ID", "___"), byDir, "", byDir + ".json"},
+		{env("SWARM_SESSION", strings.Repeat("a", 100)), strings.Repeat("a", 63), "", strings.Repeat("a", 63) + ".json"},
+	}
+	for _, c := range cases {
+		s := &Session{id: DetectSession(c.env, root, "home"), instance: DetectInstance(c.env), state: "/st"}
+		if s.id != c.session || s.instance != c.instance || s.cursorFile() != filepath.Join("/st", c.file) {
+			t.Errorf("session %q instance %q file %q, want %q %q %q", s.id, s.instance, s.cursorFile(), c.session, c.instance, c.file)
+		}
+	}
+}
+
+// TestPruneCursors: files untouched for 30 days go, newer ones and the
+// current one stay.
+func TestPruneCursors(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	ages := map[string]time.Duration{
+		"old.json": 31 * 24 * time.Hour, "old~lead.json": 40 * 24 * time.Hour, ".old.json.123": 31 * 24 * time.Hour,
+		"mine.json": 90 * 24 * time.Hour, "recent~x.json": 29 * 24 * time.Hour,
+	}
+	for name, age := range ages {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneCursors(dir, filepath.Join(dir, "mine.json"), now)
+	var left []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if strings.Join(left, " ") != "mine.json recent~x.json" {
+		t.Errorf("left %v", left)
+	}
+	pruneCursors(filepath.Join(dir, "missing"), "", now) // no directory yet: nothing to do
+}
+
+func TestNextID(t *testing.T) {
+	b := newRunBuilder(t)
+	b.agent("a1", "")
+	b.agent("a3", "")
+	b.agent("fix", "")
+	b.agent("a3.1", "a3")
+	other := newRunBuilder(t)
+	other.agent("a7", "")
+	s := &Session{me: model.AddrLead}
+	if got := s.nextIDWith([]*api.RunView{b.view()}, nil); got != "a4" {
+		t.Errorf("lead: got %s, want a4", got)
+	}
+	if got := s.nextIDWith([]*api.RunView{b.view(), other.view()}, nil); got != "a8" {
+		t.Errorf("across runs: got %s, want a8", got)
+	}
+	if got := s.nextIDWith(nil, nil); got != "a1" {
+		t.Errorf("empty: got %s, want a1", got)
+	}
+	in := &Session{attempt: &attemptID{run: "r1", task: "a3"}, me: "a3"}
+	if got := in.nextIDWith([]*api.RunView{b.view()}, nil); got != "a3.2" {
+		t.Errorf("attempt: got %s, want a3.2", got)
+	}
+	longParent := model.TaskID(strings.Repeat("p", 63))
+	longSess := &Session{attempt: &attemptID{run: "r1", task: longParent}, me: string(longParent)}
+	if got := longSess.nextIDWith(nil, nil); !model.ValidName(string(got)) || !strings.HasSuffix(string(got), ".1") {
+		t.Errorf("long parent generated invalid id: %q", got)
+	}
+}
+
+func TestSHAMatches(t *testing.T) {
+	full := string(digestOf("x"))
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{full, true},
+		{strings.ToUpper(full), true},
+		{" " + full[:8] + " ", true},
+		{full[:12], true},
+		{full[:7], false},
+		{"", false},
+		{full[1:9], false},
+		{full + "0", false},
+		{"zzzzzzzz", false},
+		{full[:8] + "g", false},
+	}
+	for _, c := range cases {
+		if got := shaMatches(c.in, full); got != c.want {
+			t.Errorf("shaMatches(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	if shaMatches("", "") {
+		t.Error("an empty sha matched an empty patch")
+	}
+}
+
+func TestRenderLog(t *testing.T) {
+	ev := func(sec int, kind, tool, summary string, isErr bool) string {
+		b, _ := json.Marshal(api.LogEvent{T: t0.Add(time.Duration(sec) * time.Second), Kind: kind, Tool: tool, Summary: summary, Error: isErr})
+		return string(b) + "\n"
+	}
+	log := ev(0, "init", "", "model fake", false) +
+		ev(3, "tool_start", "Bash", "go test ./...\nsecond line", false) +
+		ev(65, "tool_end", "Bash", "exit 1", true) +
+		ev(66, "tool_start", "Read", "main.go", false) +
+		ev(67, "tool_end", "Read", "Tool completed", false) +
+		"not json\n\n" +
+		ev(3725, "result", "", "FAKE_OK", false)
+	got := renderLog([]byte(log))
+	want := []string{
+		"    +0s  start       model fake",
+		"    +3s  tool        Bash  go test ./...",
+		" +1m05s  tool failed Bash  exit 1",
+		" +1m06s  tool        Read  main.go",
+		"not json",
+		" +1h02m  result      FAKE_OK",
+	}
+	if strings.TrimRight(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", got, strings.Join(want, "\n"))
+	}
+	if renderLog(nil) != "" {
+		t.Error("an empty log renders as text")
+	}
+}
+
+func TestCutStart(t *testing.T) {
+	text := "line one\nline two\nline three\n"
+	if got := cutStart(text, 15); got != "line three\n" {
+		t.Errorf("got %q", got)
+	}
+	in := cutEnd(text, 9)
+	if in.Text != "line one\n" || !in.Truncated || in.Bytes != int64(len(text)) {
+		t.Errorf("cutEnd: %+v", in)
+	}
+}
+
+func TestCursorFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", "s.json")
+	b := newRunBuilder(t)
+	b.agent("a1", "")
+	b.agent("a2", "")
+	a1 := b.run.Tasks["a1"]
+
+	c := loadCursors(path) // missing: empty
+	if c.reported("r1", a1) || c.Seen["r1"] != 0 {
+		t.Fatal("a fresh cursor reports something as seen")
+	}
+	if err := updateCursors(path, func(cur *cursors) {
+		cur.markReported("r1", a1)
+		cur.see("r1", 7)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second process saved meanwhile; both survive.
+	if err := updateCursors(path, func(cur *cursors) {
+		cur.markReported("r1", b.run.Tasks["a2"])
+		cur.see("r1", 5)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadCursors(path)
+	if !got.reported("r1", a1) || !got.reported("r1", b.run.Tasks["a2"]) || got.Seen["r1"] != 7 {
+		t.Errorf("merged cursors %+v", got)
+	}
+
+	// A retry adds an attempt: the agent is due for a report again.
+	b.finish(b.attempt("a1", model.PhaseRunning), model.OutcomeFailed, nil)
+	if got.reported("r1", b.run.Tasks["a1"]) {
+		t.Error("an agent with a new attempt still counts as reported")
+	}
+
+	// A corrupt file starts afresh instead of failing every wait.
+	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := loadCursors(path); len(c.Reported) != 0 {
+		t.Errorf("corrupt file read as %+v", c)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	for _, e := range entries {
+		if e.Name() != "s.json" && e.Name() != "s.json.lock" {
+			t.Errorf("temporary files left behind: %v", entries)
+			break
+		}
+	}
+}
+
+func TestTitleOf(t *testing.T) {
+	if got := titleOf("\n  Fix the parser  \nthen more"); got != "Fix the parser" {
+		t.Errorf("got %q", got)
+	}
+	if got := titleOf(strings.Repeat("x", 200)); len([]rune(got)) != titleLen {
+		t.Errorf("title of %d runes", len([]rune(got)))
+	}
+}
+
+func TestApplicableForcePartialPatch(t *testing.T) {
+	b := newRunBuilder(t)
+	b.agent("fix", "")
+	att := b.attempt("fix", model.PhaseRunning)
+	patch := &model.Patch{
+		Digest:     digestOf("partial"),
+		Commit:     model.GitHash(strings.Repeat("a", 40)),
+		Tree:       model.GitHash(strings.Repeat("b", 40)),
+		Bytes:      42,
+		Files:      1,
+		Insertions: 3,
+	}
+	b.finish(att, model.OutcomeTimedOut, func(af *model.AttemptFinished) { af.Patch = patch })
+	v := b.view()
+	f := found{view: v, task: v.Run.Tasks["fix"]}
+	ag := projectAgent(v, f.task, nil, model.AddrLead, "", time.Now(), HintsCLI)
+
+	// Default apply refuses timed_out, but hints --force and the partial SHA.
+	if _, _, _, err := applicable(f, ag, "", HintsCLI, false); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("force=false err = %v, want refusal with --force hint", err)
+	}
+	// Force apply accepts the terminal partial patch.
+	_, got, _, err := applicable(f, ag, "", HintsCLI, true)
+	if err != nil || got.Digest != patch.Digest {
+		t.Fatalf("force=true got (%v, %v), want digest %s", got, err, patch.Digest)
+	}
+
+	// Even with force=true, an active running task is still refused.
+	b2 := newRunBuilder(t)
+	b2.agent("live", "")
+	b2.attempt("live", model.PhaseRunning)
+	v2 := b2.view()
+	f2 := found{view: v2, task: v2.Run.Tasks["live"]}
+	ag2 := projectAgent(v2, f2.task, nil, model.AddrLead, "", time.Now(), HintsCLI)
+	if _, _, _, err := applicable(f2, ag2, "", HintsCLI, true); err == nil {
+		t.Fatal("force=true allowed applying a running task")
+	}
+}
+
+func TestEvaluateStallDetection(t *testing.T) {
+	b := newRunBuilder(t)
+	b.agent("hung", "")
+	a1 := b.attempt("hung", model.PhaseRunning)
+	b.agent("asking", "")
+	a2 := b.attempt("asking", model.PhaseRunning)
+	v := b.view()
+	v.Live = map[model.AttemptID]api.Live{
+		a1: {Progress: api.Progress{Phase: "tool", LastAction: "bash: sleep", IdleSeconds: 185}},
+		a2: {Waiting: true, Progress: api.Progress{Phase: "waiting", IdleSeconds: 300}},
+	}
+	s := &Session{me: model.AddrLead, hints: HintsCLI, now: time.Now}
+	byRun := map[model.RunID]*api.RunView{v.Run.ID: v}
+	scope := map[model.RunID]bool{v.Run.ID: true}
+	watch := []model.RunID{v.Run.ID}
+	ops := map[model.RunID]opContext{v.Run.ID: {run: v.Run.ID, actor: model.AddrLead}}
+	targets := []target{{v.Run.ID, "hung"}, {v.Run.ID, "asking"}}
+	cur := cursors{}
+
+	// Disabled (stallSeconds=0): neither triggers early wakeup.
+	res0, _, done0 := s.evaluate(t.Context(), byRun, scope, watch, targets, false, true, false, 0, &cur, ops)
+	if done0 || len(res0.Stalled) != 0 {
+		t.Fatalf("stall=0: done=%v stalled=%+v", done0, res0.Stalled)
+	}
+	// Enabled (stallSeconds=120): only non-waiting hung worker wakes wait.
+	res1, _, done1 := s.evaluate(t.Context(), byRun, scope, watch, targets, false, true, false, 120, &cur, ops)
+	if !done1 || len(res1.Stalled) != 1 || res1.Stalled[0].ID != "hung" {
+		t.Fatalf("stall=120: done=%v stalled=%+v", done1, res1.Stalled)
+	}
+
+	// Quiet parent with an active child must NOT be flagged stalled.
+	b2 := newRunBuilder(t)
+	b2.agent("mgr", "")
+	ap := b2.attempt("mgr", model.PhaseRunning)
+	b2.agent("kid", "mgr")
+	b2.attempt("kid", model.PhaseRunning)
+	v2 := b2.view()
+	v2.Live = map[model.AttemptID]api.Live{
+		ap: {Progress: api.Progress{Phase: "tool", LastAction: "bash: swarm wait kid", IdleSeconds: 210}},
+	}
+	byRun2 := map[model.RunID]*api.RunView{v2.Run.ID: v2}
+	scope2 := map[model.RunID]bool{v2.Run.ID: true}
+	watch2 := []model.RunID{v2.Run.ID}
+	ops2 := map[model.RunID]opContext{v2.Run.ID: {run: v2.Run.ID, actor: model.AddrLead}}
+	res2, _, done2 := s.evaluate(t.Context(), byRun2, scope2, watch2, []target{{v2.Run.ID, "mgr"}}, false, true, false, 120, &cur, ops2)
+	if done2 || len(res2.Stalled) != 0 {
+		t.Fatalf("mgr with active child falsely stalled: done=%v stalled=%+v", done2, res2.Stalled)
+	}
+
+	// Permanently blocked child (waiting on a failed input) must NOT suppress stall on parent.
+	b3 := newRunBuilder(t)
+	b3.agent("mgr", "")
+	ap3 := b3.attempt("mgr", model.PhaseRunning)
+	b3.agent("dead-in", "")
+	b3.finish(b3.attempt("dead-in", model.PhaseRunning), model.OutcomeFailed, nil)
+	b3.agent("blocked-kid", "mgr", "dead-in")
+	v3 := b3.view()
+	v3.Live = map[model.AttemptID]api.Live{
+		ap3: {Progress: api.Progress{Phase: "tool", LastAction: "bash: swarm wait blocked-kid", IdleSeconds: 210}},
+	}
+	byRun3 := map[model.RunID]*api.RunView{v3.Run.ID: v3}
+	scope3 := map[model.RunID]bool{v3.Run.ID: true}
+	watch3 := []model.RunID{v3.Run.ID}
+	ops3 := map[model.RunID]opContext{v3.Run.ID: {run: v3.Run.ID, actor: model.AddrLead}}
+	res3, _, done3 := s.evaluate(t.Context(), byRun3, scope3, watch3, []target{{v3.Run.ID, "mgr"}}, false, true, false, 120, &cur, ops3)
+	if !done3 || len(res3.Stalled) != 1 || res3.Stalled[0].ID != "mgr" {
+		t.Fatalf("mgr with permanently blocked child should stall: done=%v stalled=%+v", done3, res3.Stalled)
+	}
+}

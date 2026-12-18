@@ -1,0 +1,219 @@
+package server
+
+import (
+	"cmp"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+type statsKey struct {
+	repo, role, harness, model string
+}
+
+type statsBucket struct {
+	row       api.StatsRow
+	durations []float64
+	tokens    []int64
+}
+
+// Stats aggregates attempt-attributed reliability, duration, and token metrics
+// across runs, optionally filtered by repo name and creation time. Each
+// finished agent attempt is attributed to t.SpecAt(a.SpecRev) so retried role
+// or model overrides are never conflated.
+func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	resp := api.StatsResponse{Repo: repo, Since: since, Rows: []api.StatsRow{}}
+	buckets := map[statsKey]*statsBucket{}
+	bucketFor := func(k statsKey) *statsBucket {
+		b := buckets[k]
+		if b == nil {
+			b = &statsBucket{row: api.StatsRow{
+				Repo: k.repo, Role: k.role, Tier: modelTier(k.harness, k.model), Harness: k.harness, Model: k.model,
+			}}
+			buckets[k] = b
+		}
+		return b
+	}
+
+	for _, rs := range e.order {
+		r := rs.run
+		if repo != "" && r.Spec.Repo != repo {
+			continue
+		}
+		if !since.IsZero() && r.Created.Before(since) {
+			continue
+		}
+		resp.Summary.Runs++
+		for _, id := range r.Order {
+			t := r.Tasks[id]
+			if t.Spec.Kind != model.KindAgent {
+				continue
+			}
+			resp.Summary.Agents++
+			if wasGate(t) {
+				resp.Summary.Gates++
+			}
+			if t.Accepted != nil {
+				resp.Summary.AcceptedPartial++
+			}
+			for _, a := range t.Attempts {
+				if a.N > 1 {
+					resp.Summary.Retries++
+					if a.ID == t.Winner {
+						resp.Summary.RetryWins++
+					}
+				}
+				resp.Summary.Demotions += len(a.Demoted)
+				if a.Phase != model.PhaseFinished || a.Result == nil {
+					continue
+				}
+				resp.Summary.Attempts++
+				spec := t.SpecAt(a.SpecRev)
+				b := bucketFor(statsKey{
+					repo:    r.Spec.Repo,
+					role:    spec.Role,
+					harness: spec.Harness,
+					model:   a.ResolvedModel(spec),
+				})
+				b.row.Attempts++
+				if a.N == 1 {
+					b.row.FirstAttempts++
+					if a.Result.Outcome == model.OutcomeDone {
+						b.row.FirstDone++
+					}
+				}
+				switch a.Result.Outcome {
+				case model.OutcomeDone:
+					b.row.Done++
+				case model.OutcomeFailed:
+					b.row.Failed++
+				case model.OutcomeOOM:
+					b.row.OOM++
+				case model.OutcomeTimedOut:
+					b.row.TimedOut++
+				case model.OutcomeInputConflict:
+					b.row.InputConflict++
+				case model.OutcomeStopped:
+					if t.Cancelled != nil {
+						b.row.Cancelled++
+					} else {
+						b.row.Stopped++
+					}
+				}
+				if dur := attemptDurationSeconds(a); dur >= 0 {
+					b.durations = append(b.durations, dur)
+				}
+				if u, _, ok := api.NormalizeUsage(spec.Harness, a.Result.Usage); ok {
+					b.row.TokensReported++
+					b.tokens = append(b.tokens, u.Total())
+				}
+			}
+		}
+	}
+
+	if resp.Summary.Runs > 0 {
+		resp.Summary.AvgAgents = round2(float64(resp.Summary.Agents) / float64(resp.Summary.Runs))
+	}
+
+	keys := make([]statsKey, 0, len(buckets))
+	for k := range buckets {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b statsKey) int {
+		return cmp.Or(
+			cmp.Compare(a.repo, b.repo),
+			cmp.Compare(a.role, b.role),
+			cmp.Compare(a.harness, b.harness),
+			cmp.Compare(a.model, b.model),
+		)
+	})
+	for _, k := range keys {
+		b := buckets[k]
+		if len(b.durations) > 0 {
+			slices.Sort(b.durations)
+			b.row.MedianSeconds = round2(percentileFloat(b.durations, 0.50))
+			b.row.P90Seconds = round2(percentileFloat(b.durations, 0.90))
+		}
+		if len(b.tokens) > 0 {
+			slices.Sort(b.tokens)
+			b.row.MedianTokens = medianInt64(b.tokens)
+		}
+		resp.Rows = append(resp.Rows, b.row)
+	}
+	return resp
+}
+
+func modelTier(harness, modelName string) string {
+	if harness == "pi" {
+		provider, _, ok := strings.Cut(modelName, "/")
+		if !ok || provider == "local" || provider == "ollama" || strings.HasSuffix(provider, "-local") {
+			return "local"
+		}
+	}
+	return "cloud"
+}
+
+func wasGate(t *model.Task) bool {
+	if t.Spec.Hold {
+		return true
+	}
+	for i := range t.PriorSpecs {
+		if t.PriorSpecs[i].Spec.Hold {
+			return true
+		}
+	}
+	return false
+}
+
+func attemptDurationSeconds(a *model.Attempt) float64 {
+	if a.Result != nil && a.Result.Metrics.DurationMS > 0 {
+		return float64(a.Result.Metrics.DurationMS) / 1000.0
+	}
+	if !a.Started.IsZero() && !a.Finished.IsZero() && !a.Finished.Before(a.Started) {
+		return a.Finished.Sub(a.Started).Seconds()
+	}
+	if a.Result != nil {
+		return float64(a.Result.Metrics.DurationMS) / 1000.0
+	}
+	return -1
+}
+
+func percentileFloat(sorted []float64, q float64) float64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	if n == 1 {
+		return sorted[0]
+	}
+	pos := q * float64(n-1)
+	lo := int(math.Floor(pos))
+	hi := int(math.Ceil(pos))
+	if lo == hi {
+		return sorted[lo]
+	}
+	frac := pos - float64(lo)
+	return sorted[lo]*(1-frac) + sorted[hi]*frac
+}
+
+func medianInt64(sorted []int64) int64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	if n%2 == 1 {
+		return sorted[n/2]
+	}
+	return (sorted[n/2-1] + sorted[n/2]) / 2
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}

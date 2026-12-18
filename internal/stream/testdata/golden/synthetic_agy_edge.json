@@ -1,0 +1,269 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "ready",
+   "summary": "AgY session ready",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "start",
+   "summary": "AgY session ready",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "step_update:agent_response:done",
+   "summary": "Agent turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "a",
+   "text": "",
+   "tool_name": "a",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "noidx",
+   "text": "",
+   "tool_name": "noidx",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "noidx",
+   "text": "",
+   "tool_name": "noidx",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "stridx",
+   "text": "",
+   "tool_name": "stridx",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "never_active completed",
+   "text": "",
+   "tool_name": "never_active",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "tool: summary as args",
+   "text": "",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "thought",
+   "summary": "Thinking...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "thinking",
+   "summary": "Thinking...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "reasoning",
+   "summary": "Thinking...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message",
+   "summary": "from",
+   "text": "from\nmessage",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message",
+   "summary": "content field",
+   "text": "content field",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "AgY result: FAILED",
+   "text": "quota",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": null,
+    "output_tokens": 1
+   },
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "text",
+   "summary": "text field",
+   "text": "text field",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "a",
+   "text": "a\nb",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "AgY result: unknown",
+   "text": "bad",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": 2,
+    "input_tokens": 3,
+    "output_tokens": null
+   },
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "error",
+   "summary": "only error field",
+   "text": "only error field",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "error",
+   "summary": "AgY error",
+   "text": "AgY error",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message",
+   "summary": "Edge final answer",
+   "text": "Edge final answer",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "AgY result: SUCCESS",
+   "text": "Edge final answer",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_agy_edge.jsonl",
+ "harness": "agy",
+ "idle_lines": 6,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Edge final answer",
+  "first_event_ms": 500,
+  "last_action": "Edge final answer",
+  "last_error_msg": "AgY error",
+  "last_tool_name": "tool",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 5,
+  "turn_count": 4,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": 2,
+   "input_tokens": 3,
+   "output_tokens": 1
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "AgY error",
+  "last_message_text": "Edge final answer",
+  "last_result_text": "Edge final answer",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Edge final answer",
+  "ok": true
+ }
+}

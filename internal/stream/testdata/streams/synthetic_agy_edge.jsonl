@@ -1,0 +1,28 @@
+{"type": "ready"}
+{"event": "", "type": "start"}
+{"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "done"}}
+{"event": "step_update", "step_update": {"step_index": 1, "step_type": "agent_response", "state": "ACTIVE", "text_delta": "hi"}}
+{"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "ACTIVE", "tool_name": "a"}}
+{"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", "tool_name": "noidx"}}
+{"event": "step_update", "step_update": {"step_type": "tool", "state": "ACTIVE", "tool_name": "noidx"}}
+{"event": "step_update", "step_update": {"step_index": "2", "step_type": "tool", "state": "ACTIVE", "tool_name": "stridx"}}
+{"event": "step_update", "step_update": {"step_index": 99, "step_type": "tool", "state": "DONE", "tool_name": "never_active"}}
+{"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "ACTIVE", "tool_name": "a"}}
+{"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool", "state": "PENDING", "tool_name": "a"}}
+{"event": "step_update", "step_update": {"step_index": 4, "step_type": "user_input", "state": "DONE"}}
+{"event": "step_update", "step_update": {"step_index": 5, "step_type": "tool", "state": "ACTIVE", "summary": "  summary  as args "}}
+{"event": "thought"}
+{"event": "thinking"}
+{"event": "reasoning"}
+{"event": "message", "message": {"content": [{"text": "from"}, "message", ""]}}
+{"event": "message", "content": "content field"}
+{"event": "result", "result": {"status": "FAILED", "response": "", "error": "quota"}, "usage": {"outputTokens": 1}}
+{"event": "text", "text": "  text field  "}
+{"event": "assistant", "content": null, "text": ["a", "b"]}
+{"event": "message"}
+{"event": "result", "result": "not dict"}
+{"event": "result", "result": {"error": "bad", "usage": {"inputTokens": 3, "cacheWriteTokens": 2}}}
+{"event": "error", "error": "only error field"}
+{"event": "error"}
+{"event": "message", "content": "Edge final answer"}
+{"event": "result", "result": {"status": "SUCCESS", "response": "Edge final answer"}}

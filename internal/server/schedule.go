@@ -1,0 +1,439 @@
+package server
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+// Offer is a node as the scheduler sees it.
+type Offer struct {
+	ID            model.NodeID
+	Info          api.NodeInfo
+	Inference     []api.InferenceModel
+	Live          bool
+	Draining      bool
+	Updating      bool
+	UpdateStalled bool // Updating has been latched past updateGrace without completing
+}
+
+// Placement assigns one attempt to a node at the node's current epoch.
+type Placement struct {
+	Run     model.RunID
+	Attempt model.AttemptID
+	Node    model.NodeID
+	Epoch   uint64
+	Model   string // resolved concrete model selector when distinct from task spec
+}
+
+// Miss says why an attempt was not placed.
+type Miss struct {
+	Reason string // short and human: the dashboard shows it
+	// Starved: no node could ever take it, or every node that could is held
+	// only by waiting attempts, so nothing executing will free room for it.
+	Starved bool
+}
+
+type Plan struct {
+	Placed []Placement
+	Missed map[model.AttemptID]Miss
+}
+
+// Place is the scheduler: it places wants, oldest declaration first, on nodes
+// given what holds them now. A want that does not fit is skipped and later
+// ones may still be placed (backfill).
+func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[string]int) Plan {
+	plan := Plan{Missed: map[model.AttemptID]Miss{}}
+	ld := newLoad(holds)
+	// Busy slots may already include our own agents. Take the larger
+	// number once, then account for every new placement in this pass.
+	for _, n := range nodes {
+		for _, m := range n.Inference {
+			key := nodeModel{n.ID, m.Model}
+			ld.models[key] = max(ld.models[key], m.Busy)
+		}
+	}
+	queue := slices.Clone(wants)
+	slices.SortStableFunc(queue, older)
+	for _, w := range queue {
+		feasible, why := filter(w, nodes)
+		if len(feasible) == 0 {
+			plan.Missed[w.Attempt] = Miss{Reason: why, Starved: true}
+			continue
+		}
+		if why := ld.capped(w, maxConcurrent); why != "" {
+			// Caps are held by executing attempts, which will finish.
+			plan.Missed[w.Attempt] = Miss{Reason: why}
+			continue
+		}
+		// A retry waits for a node it has not failed on rather than go back to
+		// one it has; only when there is none may it use one again.
+		cand := untried(w, feasible)
+		if len(cand) == 0 {
+			cand = feasible
+		}
+		// Never place onto a candidate whose probed local model is confirmed offline
+		// (ECONNREFUSED or unloaded); hold pending until a ready/sleeping candidate
+		// frees up or a local model comes online.
+		allCands := expandCandidates(cand, w)
+		onlineCands := slices.DeleteFunc(slices.Clone(allCands), func(c candidate) bool {
+			return c.node.concreteModelOffline(w.Harness, c.concrete)
+		})
+		if len(onlineCands) == 0 {
+			plan.Missed[w.Attempt] = Miss{
+				Reason:  offlineModelReason(cand, w),
+				Starved: true,
+			}
+			continue
+		}
+		fitCands := slices.DeleteFunc(slices.Clone(onlineCands), func(c candidate) bool {
+			return c.node.Updating || !ld.fitsConcrete(c.node, w, c.concrete)
+		})
+		if len(fitCands) == 0 {
+			onlineNodes := uniqueCandidateNodes(onlineCands)
+			updating := slices.ContainsFunc(onlineNodes, func(n Offer) bool { return n.Updating })
+			// An idle updating node is actively downloading/restarting and will
+			// return shortly; a node holding executing attempts will free up.
+			// A node holding ONLY waiting attempts (e.g. a waiting parent) while
+			// updating cannot update and cannot accept its child -> starved!
+			idleUpdating := slices.ContainsFunc(onlineNodes, func(n Offer) bool {
+				return n.Updating && !n.UpdateStalled && ld.tasks[n.ID] == 0 && ld.waiting[n.ID] == 0
+			})
+			reason := "waiting for capacity on " + nodeNames(onlineNodes)
+			if updating && !slices.ContainsFunc(onlineNodes, func(n Offer) bool { return !n.Updating }) {
+				reason = "waiting for " + nodeNames(onlineNodes) + " to finish updating"
+			} else if mReason := ld.modelCapReason(onlineCands, w); mReason != "" {
+				reason = mReason
+			}
+			if len(onlineNodes) < len(cand) {
+				onlineSet := map[model.NodeID]bool{}
+				for _, n := range onlineNodes {
+					onlineSet[n.ID] = true
+				}
+				var off []Offer
+				for _, n := range cand {
+					if !onlineSet[n.ID] {
+						off = append(off, n)
+					}
+				}
+				if len(off) > 0 {
+					reason += fmt.Sprintf(" (model offline on %s)", nodeNames(off))
+				}
+			}
+			plan.Missed[w.Attempt] = Miss{
+				Reason:  reason,
+				Starved: !ld.busy(onlineNodes) && !idleUpdating,
+			}
+			continue
+		}
+		picked := bestCandidate(w, fitCands, ld)
+		placedModel := ""
+		if picked.concrete != "" && picked.concrete != w.Model {
+			placedModel = picked.concrete
+		}
+		ld.add(Holding{Run: w.Run, Node: picked.node.ID, Harness: w.Harness, Model: picked.concrete, Res: w.Res})
+		plan.Placed = append(plan.Placed, Placement{
+			Run: w.Run, Attempt: w.Attempt, Node: picked.node.ID, Epoch: picked.node.Info.Epoch, Model: placedModel,
+		})
+	}
+	return plan
+}
+
+// older orders wants by task declaration, the fairness rule across runs.
+func older(a, b Want) int {
+	return cmp.Or(a.Declared.Compare(b.Declared), cmp.Compare(a.Run, b.Run), cmp.Compare(a.Order, b.Order))
+}
+
+// untried returns the feasible nodes where no earlier attempt of the task was
+// lost or failed for the node's own reasons: the nodes "another node could
+// take it" refers to.
+func untried(w Want, feasible []Offer) []Offer {
+	return slices.DeleteFunc(slices.Clone(feasible), func(n Offer) bool { return w.Avoid[n.ID] })
+}
+
+// candidate pairs one feasible node with one resolved model preference.
+type candidate struct {
+	node     Offer
+	rank     int    // index into w.candidateModels() (0 = highest preference)
+	reqModel string // requested model/alias, or "" for harness default
+	concrete string // node-resolved concrete model selector
+}
+
+func expandCandidates(nodes []Offer, w Want) []candidate {
+	ms := w.candidateModels()
+	if len(ms) == 0 {
+		out := make([]candidate, len(nodes))
+		for i, n := range nodes {
+			out[i] = candidate{node: n}
+		}
+		return out
+	}
+	var out []candidate
+	for _, n := range nodes {
+		for rank, m := range ms {
+			if concrete, ok := resolveNodeModel(n, w.Harness, m); ok {
+				out = append(out, candidate{node: n, rank: rank, reqModel: m, concrete: concrete})
+			}
+		}
+	}
+	return out
+}
+
+func uniqueCandidateNodes(cands []candidate) []Offer {
+	seen := make(map[model.NodeID]bool, len(cands))
+	var out []Offer
+	for _, c := range cands {
+		if !seen[c.node.ID] {
+			seen[c.node.ID] = true
+			out = append(out, c.node)
+		}
+	}
+	return out
+}
+
+// Among candidates that fit, prefer model residency tier (ready with free slot >
+// resident/loading/unprobed > sleeping), then candidate model order, then node
+// priority, then predecessor data locality, then lower load and node ID.
+func bestCandidate(w Want, fit []candidate, ld *load) candidate {
+	return slices.MinFunc(fit, func(a, b candidate) int {
+		return cmp.Or(
+			-cmp.Compare(a.node.residencyTierConcrete(w.Harness, a.concrete, ld), b.node.residencyTierConcrete(w.Harness, b.concrete, ld)),
+			cmp.Compare(a.rank, b.rank),
+			-cmp.Compare(a.node.Info.Priority, b.node.Info.Priority),
+			-cmp.Compare(boolInt(a.node.ID == w.Near), boolInt(b.node.ID == w.Near)),
+			cmp.Compare(ld.level(a.node), ld.level(b.node)),
+			cmp.Compare(a.node.ID, b.node.ID),
+		)
+	})
+}
+
+func (n Offer) resolvedModel(w Want) string {
+	if m, ok := resolveNodeModel(n, w.Harness, w.Model); ok {
+		return m
+	}
+	return w.Model
+}
+
+// inferenceFor returns the node's probed local Pi inference entry matching an
+// explicit concrete selector ("provider/id"), if reported.
+func (n Offer) inferenceFor(harness, concrete string) (api.InferenceModel, bool) {
+	if harness != "pi" || len(n.Inference) == 0 {
+		return api.InferenceModel{}, false
+	}
+	provider, id, ok := strings.Cut(concrete, "/")
+	if !ok || provider == "" || id == "" || id == "*" {
+		return api.InferenceModel{}, false
+	}
+	for _, m := range n.Inference {
+		if m.Model == concrete {
+			return m, true
+		}
+	}
+	return api.InferenceModel{}, false
+}
+
+func (n Offer) concreteModelOffline(harness, concrete string) bool {
+	m, ok := n.inferenceFor(harness, concrete)
+	return ok && m.State == api.ModelOffline
+}
+
+// residencyTierConcrete grades local inference residency for Pi models:
+//   - 3: ModelReady with a verified free slot (Queued == 0, Busy >= 0, below Slots)
+//   - 2: ModelReady (unpolled Busy == -1, saturated, or unknown slots),
+//     ModelLoading, ModelUnknown, or non-probed/cloud harnesses
+//   - 1: ModelSleeping (listening, auto-wakes on request, avoid waking if a
+//     resident/unprobed candidate is available)
+func (n Offer) residencyTierConcrete(harness, concrete string, ld *load) int {
+	m, ok := n.inferenceFor(harness, concrete)
+	if !ok {
+		return 2
+	}
+	switch m.State {
+	case api.ModelReady:
+		if m.Queued == 0 && m.Busy >= 0 && ld.models[nodeModel{n.ID, m.Model}] < m.Slots {
+			return 3
+		}
+		return 2
+	case api.ModelSleeping:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func offlineModelReason(cand []Offer, w Want) string {
+	if len(w.Models) > 0 {
+		return fmt.Sprintf("models [%s] are offline on %s (start a local model or pick a ready model)", strings.Join(w.Models, ", "), nodeNames(cand))
+	}
+	label := w.Model
+	if len(cand) == 1 {
+		if resolved := cand[0].resolvedModel(w); resolved != "" && resolved != w.Model {
+			label = fmt.Sprintf("%s (%s)", w.Model, resolved)
+		}
+	}
+	return fmt.Sprintf("model %s is offline on %s (start the local model or pick a ready model)", label, nodeNames(cand))
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// load is what the attempts on each node reserve. A waiting attempt reserves
+// memory only: no CPU, node slot, run slot, harness slot or model slot.
+type load struct {
+	cpu         map[model.NodeID]float64
+	mem         map[model.NodeID]int
+	tasks       map[model.NodeID]int
+	waiting     map[model.NodeID]int
+	runs        map[model.RunID]int
+	harness     map[string]int
+	nodeHarness map[nodeHarnessKey]int
+	models      map[nodeModel]int // warm inference slot accounting (Pi + external busy)
+	nodeModel   map[nodeModel]int // Swarm executing attempts per exact selector (node.model.<sel>.max_concurrent)
+}
+
+// nodeHarnessKey counts the executing attempts of one harness on one node,
+// for the node's own node.harness.<name>.max_concurrent.
+type nodeHarnessKey struct {
+	node    model.NodeID
+	harness string
+}
+
+type nodeModel struct {
+	node  model.NodeID
+	model string
+}
+
+func newLoad(holds []Holding) *load {
+	ld := &load{
+		cpu: map[model.NodeID]float64{}, mem: map[model.NodeID]int{}, tasks: map[model.NodeID]int{},
+		waiting: map[model.NodeID]int{}, runs: map[model.RunID]int{}, harness: map[string]int{},
+		nodeHarness: map[nodeHarnessKey]int{}, models: map[nodeModel]int{}, nodeModel: map[nodeModel]int{},
+	}
+	for _, h := range holds {
+		ld.add(h)
+	}
+	return ld
+}
+
+func (ld *load) add(h Holding) {
+	ld.mem[h.Node] += h.Res.MemoryMiB
+	if h.Waiting {
+		ld.waiting[h.Node]++
+		return
+	}
+	ld.cpu[h.Node] += h.Res.CPU
+	ld.tasks[h.Node]++
+	ld.runs[h.Run]++
+	if h.Harness == "pi" && h.Model != "" {
+		ld.models[nodeModel{h.Node, h.Model}]++
+	}
+	if h.Harness != "" {
+		ld.harness[h.Harness]++
+		ld.nodeHarness[nodeHarnessKey{h.Node, h.Harness}]++
+	}
+	if h.Model != "" {
+		ld.nodeModel[nodeModel{h.Node, h.Model}]++
+	}
+}
+
+func (ld *load) capped(w Want, maxConcurrent map[string]int) string {
+	if ld.runs[w.Run] >= w.MaxParallel {
+		return fmt.Sprintf("run is at policy.max_parallel = %d", w.MaxParallel)
+	}
+	if limit := maxConcurrent[w.Harness]; w.Harness != "" && limit > 0 && ld.harness[w.Harness] >= limit {
+		return fmt.Sprintf("%s is at max_concurrent = %d", w.Harness, limit)
+	}
+	return ""
+}
+
+// fitsConcrete reports whether the node has room now for concrete model. Memory
+// is never overcommitted; CPU may be, up to the node's factor; max_tasks 0
+// means no slot limit, and so does a harness or model max_concurrent of 0.
+func (ld *load) fitsConcrete(n Offer, w Want, concrete string) bool {
+	if !ld.fitsCapacity(n, w) {
+		return false
+	}
+	if limit := n.Info.ModelLimits[concrete]; concrete != "" && limit > 0 && ld.nodeModel[nodeModel{n.ID, concrete}] >= limit {
+		return false
+	}
+	return true
+}
+
+func (ld *load) fitsCapacity(n Offer, w Want) bool {
+	limit := n.Info.Harnesses[w.Harness].MaxConcurrent
+	switch {
+	case ld.mem[n.ID]+w.Res.MemoryMiB > n.Info.MemoryMiB:
+		return false
+	case ld.cpu[n.ID]+w.Res.CPU > cpuCap(n.Info):
+		return false
+	case n.Info.MaxTasks > 0 && ld.tasks[n.ID] >= n.Info.MaxTasks:
+		return false
+	case w.Harness != "" && limit > 0 && ld.nodeHarness[nodeHarnessKey{n.ID, w.Harness}] >= limit:
+		return false
+	}
+	return true
+}
+
+func (ld *load) modelCapReason(cands []candidate, w Want) string {
+	if len(w.candidateModels()) == 0 {
+		return ""
+	}
+	seen := map[model.NodeID]bool{}
+	var blocked []Offer
+	limit := 0
+	label := w.Model
+	for _, c := range cands {
+		ml := c.node.Info.ModelLimits[c.concrete]
+		if ml > 0 && ld.fitsCapacity(c.node, w) && ld.nodeModel[nodeModel{c.node.ID, c.concrete}] >= ml {
+			if !seen[c.node.ID] {
+				seen[c.node.ID] = true
+				blocked = append(blocked, c.node)
+			}
+			if limit == 0 || ml < limit {
+				limit = ml
+			}
+			if label == "" {
+				label = c.reqModel
+			}
+		}
+	}
+	if len(blocked) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("waiting for model slot on %s (%s max_concurrent = %d)", nodeNames(blocked), label, limit)
+}
+
+// busy reports whether an executing attempt holds any of the nodes: when it
+// finishes, room may appear.
+func (ld *load) busy(nodes []Offer) bool {
+	return slices.ContainsFunc(nodes, func(n Offer) bool { return ld.tasks[n.ID] > 0 })
+}
+
+// level is the node's fuller resource as a fraction of its capacity.
+func (ld *load) level(n Offer) float64 {
+	return max(ld.cpu[n.ID]/cpuCap(n.Info), float64(ld.mem[n.ID])/float64(max(n.Info.MemoryMiB, 1)))
+}
+
+func cpuCap(info api.NodeInfo) float64 {
+	factor := info.CPUOvercommit
+	if factor <= 0 {
+		factor = 1
+	}
+	return info.CPU * factor
+}
+
+func nodeNames(nodes []Offer) string {
+	names := make([]string, len(nodes))
+	for i, n := range nodes {
+		names[i] = string(n.ID)
+	}
+	return strings.Join(names, ", ")
+}

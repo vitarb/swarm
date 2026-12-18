@@ -1,0 +1,62 @@
+/* Scope the grid to event rows. A cited answer can have lists of its own. */
+.progress { margin: 8px 0 0; background: var(--surface); scroll-margin-top: var(--top-h); }
+.progress > summary { color: var(--ink-2); }
+.progress > summary:hover { background: var(--hover); }
+.progress > summary > :not(.grow) { flex-shrink: 0; }
+.progress[open] > summary .grow { text-align: right; color: var(--accent); }
+.progress .insight { color: var(--accent); background: var(--selected); }
+.progress .mono, .progress .via, .history-hint, .history-tools { font-size: 11px; }
+.progress .via { margin-top: 2px; color: var(--ink-3); }
+.progress .pill { justify-self: start; }
+.progress .link { font-size: 11px; text-align: left; }
+.progress > ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(31dvh, 325px);
+  scrollbar-width: thin;
+}
+#milestones > li {
+  display: grid;
+  grid-template-columns: 56px 70px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 9px;
+  padding: 7px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+#milestones > li + li { border-top: 1px solid var(--rule); }
+#milestones > li:hover { background: var(--hover); }
+#milestones > li[aria-current=true] { background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+.progress .sources { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px 10px; max-width: 34cqi; }
+.progress .sources:empty { display: none; }
+.progress .sources .link { max-width: 100%; overflow-wrap: anywhere; }
+.progress .sources .link[aria-current=true] { text-decoration: underline; text-underline-offset: 3px; }
+.progress > .history-detail { padding: 0; max-height: none; }
+.history-tools, .source-picker { display: flex; align-items: center; gap: 8px; }
+.history-tools { padding: 5px 10px; color: var(--ink-2); background: var(--soft); }
+.history-tools bdi { flex: 1; }
+.history-tools button { height: 23px; white-space: nowrap; }
+.history-tools .btn.on { color: var(--accent); border-color: var(--accent); }
+.source-picker { gap: 5px; }
+.source-picker button { width: 24px; }
+.history-preview {
+  padding: 8px 10px;
+  max-height: min(18dvh, 160px);
+  overflow: auto;
+  scrollbar-width: thin;
+  outline-offset: -2px;
+}
+.history-preview .prose > :last-child, .history-preview .note { margin-bottom: 0; }
+.history-preview .prose { font-size: 12px; }
+@container (width < 600px) {
+  .progress > summary .muted { display: none; }
+  #milestones > li { grid-template-columns: 56px minmax(0, 1fr); }
+  #milestones > li > div { grid-column: 1 / -1; }
+  .progress .sources { justify-content: start; max-width: none; }
+  .history-tools { flex-wrap: wrap; }
+  .history-tools bdi { flex-basis: 100%; order: 1; }
+  .history-tools > .mono { margin-right: auto; }
+}

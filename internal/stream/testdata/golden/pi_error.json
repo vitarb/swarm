@@ -1,0 +1,220 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi failed",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi failed",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi failed",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi failed",
+   "text": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "pi_error.jsonl",
+ "harness": "pi",
+ "idle_lines": 21,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "",
+  "first_event_ms": 500,
+  "last_action": "Reasoning...",
+  "last_error_msg": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+  "last_tool_name": "",
+  "phase": "finishing",
+  "result_is_error": true,
+  "tool_calls": 0,
+  "turn_count": 4,
+  "usage": {
+   "cache_read_tokens": 0,
+   "cache_write_tokens": 0,
+   "input_tokens": 0,
+   "output_tokens": 0
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": true,
+  "last_error_msg": "Connection error.: connect ECONNREFUSED 127.0.0.1:8008",
+  "last_message_text": "",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": true,
+  "turn_completed": null
+ },
+ "validation": {
+  "error": "RuntimeError",
+  "message": "pi emitted an error event after the last recorded message: Connection error.: connect ECONNREFUSED 127.0.0.1:8008; refusing to publish incomplete output (see events.jsonl)",
+  "ok": false
+ }
+}

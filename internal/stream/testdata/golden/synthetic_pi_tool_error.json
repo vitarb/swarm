@@ -1,0 +1,149 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_execution_start",
+   "summary": "bash: ls -la",
+   "text": "",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "bash failed: bash: foo: command not found",
+   "text": "bash: foo: command not found\nmore",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "read failed: boom",
+   "text": "boom",
+   "tool_name": "read",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "edit failed: x error string",
+   "text": "x error string",
+   "tool_name": "edit",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "tool failed",
+   "text": "",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "bash failed: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "text": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "bash failed: str content",
+   "text": "str content",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "bash failed",
+   "text": "",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "Done with errors.",
+   "text": "Done with errors.",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi completed",
+   "text": "Done with errors.",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_pi_tool_error.jsonl",
+ "harness": "pi",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Done with errors.",
+  "first_event_ms": 500,
+  "last_action": "Done with errors.",
+  "last_error_msg": "",
+  "last_tool_name": "bash",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 1,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "Done with errors.",
+  "last_result_text": "Done with errors.",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Done with errors.",
+  "ok": true
+ }
+}

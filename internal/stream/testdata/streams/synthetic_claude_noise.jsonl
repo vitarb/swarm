@@ -1,0 +1,22 @@
+
+   	 
+not json at all
+[1, 2, 3]
+"just a string"
+42
+null
+﻿{"type": "system", "subtype": "init"}
+{"type": "system", "subtype": "init"} trailing
+{"type": "system", "subtype": "init"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"raw	control"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"esc \u00e9 \ud83d\ude00 \/ \b end"}]}}
+{"type":"rate_limit_event","info":{"v":-0.0,"w":1.5e3}}
+{"type":"system","subtype":"init",}
+{"type":"system","subtype":"init","n":01}
+{"type":"system","subtype":"init","n":1.}
+{"type":"system","subtype":"init","n":1e}
+{"type":"system","subtype":"init","n":"\x"}
+{"type":"system","subtype":"init","n":nul}
+{"type": "error", "error": {"message": "Reconnecting... 1/5"}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Final noisy answer"}]}}
+{"type":"result","is_error":false,"result":""}

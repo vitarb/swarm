@@ -1,0 +1,12 @@
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": ""}, {"type": "text", "text": "kept"}, {"type": "image"}]}}
+{"type": "message_end", "message": {"role": "user", "content": "hi"}}
+{"type": "message_end", "message": {"role": "assistant", "content": "  plain string content  "}}
+{"type": "message_end", "message": {"role": "assistant", "stopReason": "error"}}
+{"type": "message_end", "message": {"role": "assistant", "content": []}}
+{"type": "message_end", "message": {"role": "assistant", "usage": {"inputTokens": 4, "outputTokens": 2, "cacheReadTokens": 1, "cacheWriteTokens": 0}, "content": []}}
+{"type": "tool_execution_start", "name": "fallback", "args": {"path": "/x"}}
+{"type": "tool_execution_start"}
+{"type": "agent_end"}
+{"type": "agent_end", "messages": [{"role": "assistant", "content": [{"type": "text", "text": "real"}]}, {"role": "user", "content": "u"}]}
+{"type": "agent_end", "messages": [{"role": "assistant", "stopReason": "error"}]}
+{"type": "agent_end", "messages": [{"role": "assistant", "content": [{"type": "text", "text": "Edge final"}]}]}

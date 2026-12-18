@@ -1,0 +1,6 @@
+{"type": "system", "subtype": "init"}
+{"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "hm"}, {"type": "text", "text": "step 1"}], "usage": {"input_tokens": 10, "output_tokens": 2, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 7}}}
+{"type": "assistant", "message": {"content": [], "usage": {"input_tokens": 3, "output_tokens": 0}}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "step 2"}], "usage": {"output_tokens": 4}}}
+{"type": "result", "subtype": "success", "result": "usage done", "usage": {"input_tokens": 50, "cache_read_input_tokens": 0}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "late"}], "usage": {"input_tokens": 1, "cache_creation_input_tokens": 1}}}

@@ -1,0 +1,360 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+// Inspection limits.
+const (
+	defaultMaxBytes = 60000
+	stderrTail      = 4000 // bytes of stderr appended to the log of an attempt that did not end done
+)
+
+// Inspect shows one aspect of an agent in full.
+func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, error) {
+	view := r.View
+	if view == "" {
+		view = ViewStatus
+	}
+	if !slices.Contains(Views, view) {
+		return nil, fmt.Errorf("no view %q; views are %s", view, strings.Join(Views, ", "))
+	}
+	if r.Attempt < 0 {
+		return nil, fmt.Errorf("attempt must be >= 1 (got %d)", r.Attempt)
+	}
+	max := r.MaxBytes
+	if max <= 0 {
+		max = defaultMaxBytes
+	}
+	filter := s.inspectable
+	if view == ViewHistory {
+		filter = s.visible
+	}
+	id, err := InspectTargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	f, _, err := s.lookupReadOnly(ctx, id, filter)
+	if err != nil {
+		return nil, err
+	}
+	var a *model.Attempt
+	if r.Attempt > 0 {
+		for _, cand := range f.task.Attempts {
+			if cand.N == r.Attempt {
+				a = cand
+				break
+			}
+		}
+		if a == nil {
+			return nil, fmt.Errorf("%s has no attempt %d (it has %d attempts)", r.ID, r.Attempt, len(f.task.Attempts))
+		}
+	} else {
+		a = f.view.Run.Deciding(f.task)
+	}
+	switch view {
+	case ViewStatus:
+		ag := s.agentOf(ctx, f)
+		return &Inspection{Agent: &ag, Attempts: attempts(f.view.Run, f.task)}, nil
+	case ViewPrompt:
+		spec := f.task.Spec
+		if r.Attempt > 0 && a != nil {
+			spec = f.task.SpecAt(a.SpecRev)
+		}
+		if spec.Prompt == "" {
+			return &Inspection{Text: fmt.Sprintf("%s has no stored prompt", f.task.Spec.ID)}, nil
+		}
+		return s.artifactView(ctx, spec.Prompt, max)
+	case ViewDiff:
+		if a == nil || a.Result == nil || a.Result.Patch == nil || a.Result.Patch.Bytes == 0 {
+			return &Inspection{Text: noOutput(f.task, "changed nothing")}, nil
+		}
+		return s.artifactView(ctx, a.Result.Patch.Digest, max)
+	case ViewResult:
+		if a == nil || a.Result == nil || a.Result.Result == "" {
+			return &Inspection{Text: noOutput(f.task, "gave no answer")}, nil
+		}
+		return s.artifactView(ctx, a.Result.Result, max)
+	case ViewLog:
+		return s.logView(ctx, f.task, a, max)
+	case ViewChecks:
+		return s.checksView(ctx, f, max)
+	case ViewHistory:
+		return s.historyView(f.view, max), nil
+	}
+	return s.filesView(ctx, f.task, a, r.Path, max)
+}
+
+// InspectTargetID qualifies a bare agent id with an explicit run, or reports
+// the conflict when the id already names a different run. It is the shared
+// rule behind --run for inspect and follow.
+func InspectTargetID(id, run string) (string, error) {
+	if run == "" {
+		return id, nil
+	}
+	if runPart, _, ok := strings.Cut(id, "/"); ok {
+		if runPart != run {
+			return "", fmt.Errorf("agent %q belongs to run %q, not run %q given with --run", id, runPart, run)
+		}
+		return id, nil
+	}
+	return run + "/" + id, nil
+}
+
+// noOutput says why a view of an agent is empty.
+func noOutput(t *model.Task, done string) string {
+	if t.State.Terminal() {
+		return fmt.Sprintf("%s %s (%s)", t.Spec.ID, done, t.State)
+	}
+	return fmt.Sprintf("%s is %s; nothing yet", t.Spec.ID, t.State)
+}
+
+// artifactView reads an artifact, cut at its end.
+func (s *Session) artifactView(ctx context.Context, d model.Digest, max int) (*Inspection, error) {
+	text, _, err := s.artifact(ctx, d, 0)
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	return cutEnd(text, max), nil
+}
+
+// attempts lists every attempt's spec, execution metadata, and outcome.
+func attempts(run *model.Run, t *model.Task) []Attempt {
+	out := []Attempt{}
+	for _, a := range t.Attempts {
+		spec := t.SpecAt(a.SpecRev)
+		baseCommit := run.Base.Commit
+		if spec.Base != nil && spec.Base.Commit != "" {
+			baseCommit = spec.Base.Commit
+		}
+		var effBase string
+		if !run.Spec.Workspace.Scratch && baseCommit != "" {
+			effBase = shortCommit(baseCommit)
+		}
+		var demoted []string
+		for _, d := range a.Demoted {
+			demoted = append(demoted, string(d))
+		}
+		resolvedModel := a.ResolvedModel(spec)
+		requestedModel := ""
+		if a.Model != "" && a.Model != spec.Model {
+			requestedModel = spec.Model
+		}
+		at := Attempt{
+			N:              a.N,
+			ID:             string(a.ID),
+			SpecRev:        a.SpecRev,
+			Role:           spec.Role,
+			Harness:        spec.Harness,
+			Model:          resolvedModel,
+			RequestedModel: requestedModel,
+			Effort:         spec.Effort,
+			CPU:            spec.Resources.CPU,
+			MemoryMiB:      spec.Resources.MemoryMiB,
+			TimeoutSeconds: spec.Resources.TimeoutSeconds,
+			EffectiveBase:  effBase,
+			Demoted:        demoted,
+			Node:           string(a.Node),
+			Outcome:        string(a.Phase),
+		}
+		if r := a.Result; r != nil {
+			at.Outcome = string(r.Outcome)
+			at.Exit = r.Exit
+			if r.Outcome != model.OutcomeDone {
+				why := failure(outcomeState(r.Outcome), a, spec.Resources)
+				if why != string(r.Outcome) && (r.Exit == nil || why != fmt.Sprintf("exit %d", *r.Exit)) {
+					at.Reason = why // more than the outcome and exit say
+				}
+			}
+			if !a.Started.IsZero() {
+				at.Seconds = int(r.Metrics.DurationMS / 1000)
+			}
+		}
+		if a.Lost != nil && at.Reason == "" {
+			at.Reason = "its node lost it"
+		}
+		out = append(out, at)
+	}
+	return out
+}
+
+func outcomeState(o model.Outcome) model.TaskState { return model.TaskState(o) }
+
+// logView renders the attempt's stream log, and its stderr tail when the
+// attempt did not end done. It is cut at its start, so the end always shows.
+func (s *Session) logView(ctx context.Context, t *model.Task, a *model.Attempt, max int) (*Inspection, error) {
+	if a == nil {
+		return &Inspection{Text: noOutput(t, "never ran")}, nil
+	}
+	raw, err := s.log(ctx, a.ID, api.LogStream)
+	if err != nil {
+		return nil, err
+	}
+	text := renderLog(raw)
+	attemptDone := a.Result != nil && a.Result.Outcome == model.OutcomeDone
+	switch {
+	case text != "":
+	case a.Started.IsZero() && (a.Result != nil || t.State.Terminal()):
+		text = fmt.Sprintf("%s never started (%s)\n", t.Spec.ID, t.State)
+	case a.Result != nil || t.State.Terminal():
+		text = "(no activity recorded)\n"
+	default:
+		text = "(no activity recorded yet)\n"
+	}
+	if !attemptDone {
+		if errLog, err := s.log(ctx, a.ID, api.LogStderr); err == nil && len(bytes.TrimSpace(errLog)) > 0 {
+			if len(errLog) > stderrTail {
+				errLog = errLog[len(errLog)-stderrTail:]
+			}
+			text += "--- stderr ---\n" + string(errLog)
+		}
+	}
+	in := &Inspection{Text: text}
+	if len(text) > max {
+		in.Text, in.Truncated, in.Bytes = cutStart(text, max), true, int64(len(text))
+	}
+	return in, nil
+}
+
+// log reads a whole attempt log. A log the server has not received is empty.
+func (s *Session) log(ctx context.Context, a model.AttemptID, name string) ([]byte, error) {
+	var buf bytes.Buffer
+	_, _, err := s.api.GetLog(ctx, a, name, 0, 0, &buf)
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Code == api.CodeNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	return buf.Bytes(), nil
+}
+
+// checksView shows the output of the agent's checks, failed ones first.
+func (s *Session) checksView(ctx context.Context, f found, max int) (*Inspection, error) {
+	run := f.view.Run
+	var tasks []*model.Task
+	for _, id := range run.Order {
+		c := run.Tasks[id]
+		if c.Spec.Kind == model.KindCheck && slices.Contains(c.Spec.From, f.task.Spec.ID) {
+			tasks = append(tasks, c)
+		}
+	}
+	if len(tasks) == 0 {
+		if run.Spec.Workspace.Scratch {
+			return &Inspection{Text: "no checks run on scratch runs (workspace: \"none\")"}, nil
+		}
+		if f.task.State != model.StateDone {
+			return &Inspection{Text: fmt.Sprintf("%s is %s; checks run once it is done", f.task.Spec.ID, f.task.State)}, nil
+		}
+		return &Inspection{Text: "no checks ran on " + string(f.task.Spec.ID) + "; checks are set in swarm.toml [checks.<name>]"}, nil
+	}
+	failed := func(t *model.Task) bool { return t.State.Terminal() && t.State != model.StateDone }
+	slices.SortStableFunc(tasks, func(a, b *model.Task) int {
+		switch fa, fb := failed(a), failed(b); {
+		case fa && !fb:
+			return -1
+		case fb && !fa:
+			return 1
+		}
+		return 0
+	})
+	var b strings.Builder
+	for _, c := range tasks {
+		a := run.Deciding(c)
+		name := c.Spec.Check
+		if name == "" {
+			name = string(c.Spec.ID)
+		}
+		check := projectCheck(f.view, c)
+		status := check.State
+		if c.State == model.StateDone {
+			status = "passed"
+		}
+		if check.Exit != nil {
+			status += fmt.Sprintf(" (exit %d)", *check.Exit)
+		}
+		fmt.Fprintf(&b, "== %s: %s — %s\n", name, status, c.Spec.Command)
+		if check.Reason != "" {
+			fmt.Fprintln(&b, check.Reason)
+		}
+		if a == nil || a.Node == "" {
+			continue
+		}
+		var out []byte
+		if a.Result != nil && a.Result.Check != nil && a.Result.Check.Log != "" {
+			text, _, err := s.artifact(ctx, a.Result.Check.Log, max)
+			if err != nil {
+				return nil, s.serverErr(err)
+			}
+			out = []byte(text)
+		} else {
+			var err error
+			if out, err = s.log(ctx, a.ID, api.LogOutput); err != nil {
+				return nil, err
+			}
+		}
+		b.Write(out)
+		if len(out) > 0 && out[len(out)-1] != '\n' {
+			b.WriteByte('\n')
+		}
+	}
+	return cutEnd(b.String(), max), nil
+}
+
+// filesView lists what the agent published, or shows one file.
+func (s *Session) filesView(ctx context.Context, t *model.Task, a *model.Attempt, path string, max int) (*Inspection, error) {
+	var files []model.File
+	if a != nil && a.Result != nil {
+		files = a.Result.Published
+	}
+	if path == "" {
+		in := &Inspection{Files: []File{}}
+		for _, f := range files {
+			in.Files = append(in.Files, File{Path: f.Path, Size: f.Size})
+		}
+		if len(files) == 0 {
+			in.Text = noOutput(t, "published no files")
+		}
+		return in, nil
+	}
+	path = strings.TrimPrefix(path, "/publish/")
+	for _, f := range files {
+		if f.Path == path {
+			return s.artifactView(ctx, f.Digest, max)
+		}
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, f.Path)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%s published no files", t.Spec.ID)
+	}
+	return nil, fmt.Errorf("%s published no %q; it published %s", t.Spec.ID, path, strings.Join(names, ", "))
+}
+
+func cutEnd(text string, max int) *Inspection {
+	if len(text) <= max {
+		return &Inspection{Text: text}
+	}
+	return &Inspection{Text: text[:max], Truncated: true, Bytes: int64(len(text))}
+}
+
+// cutStart keeps the last max bytes, starting at a line boundary when one is
+// near.
+func cutStart(text string, max int) string {
+	tail := text[len(text)-max:]
+	if i := strings.IndexByte(tail, '\n'); i >= 0 && i < max/2 {
+		tail = tail[i+1:]
+	}
+	return tail
+}

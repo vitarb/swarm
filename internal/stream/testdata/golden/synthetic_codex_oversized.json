@@ -1,0 +1,80 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "thread.started",
+   "summary": "Codex thread started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "partial",
+   "text": "partial",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  }
+ ],
+ "fixture": "synthetic_codex_oversized.jsonl",
+ "harness": "codex",
+ "idle_lines": 0,
+ "max_line_bytes": 256,
+ "outcome": {
+  "final_text": "partial",
+  "first_event_ms": 500,
+  "last_action": "partial",
+  "last_error_msg": "",
+  "last_tool_name": "",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "partial",
+  "last_result_text": "",
+  "oversized_event_after_output": true,
+  "result_is_error": false,
+  "turn_completed": true
+ },
+ "validation": {
+  "error": "RuntimeError",
+  "message": "codex emitted an oversized stdout event exceeding 0 MiB after the last recorded message; refusing to publish incomplete output",
+  "ok": false
+ }
+}

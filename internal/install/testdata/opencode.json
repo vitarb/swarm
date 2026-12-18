@@ -1,0 +1,16 @@
+{
+  "mcp": {
+    "servers": {
+      "swarm": {
+        "type": "local",
+        "command": [
+          "/opt/sw/bin/swarm",
+          "mcp"
+        ],
+        "timeout": {
+          "execution": 3600000
+        }
+      }
+    }
+  }
+}

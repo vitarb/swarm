@@ -1,0 +1,60 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "system",
+   "summary": "Session initialized",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Completed (success)",
+   "text": "  ",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_claude_empty_output.jsonl",
+ "harness": "claude",
+ "idle_lines": 1,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "",
+  "first_event_ms": 500,
+  "last_action": "Session initialized",
+  "last_error_msg": "",
+  "last_tool_name": "",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "",
+  "last_result_text": "  ",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "error": "ValueError",
+  "message": "claude returned no final output; check events.jsonl",
+  "ok": false
+ }
+}

@@ -1,0 +1,784 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "thread.started",
+   "summary": "Codex thread started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: nl -ba src/swarm/trace.py | sed -n '594,625p'; rg -n 'def missing' src/ (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: echo setup; env LC_ALL=C grep missing input 2>/dev/null; (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: LC_ALL=C fgrep 'a; b; && c' input (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest && rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: pytest; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: cargo test | rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: swarm-check pytest; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n foo || grep foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n '[' src/ (exit 2) — rg: regex parse error",
+   "text": "exit 2: rg: regex parse error",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg foo (exit -1)",
+   "text": "exit -1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -e; python3 fail.py; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -o errexit; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -uxe; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: cat <<EOF; rg -n foo; EOF; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n foo (exit 1) — rg: missing: No such file",
+   "text": "exit 1: rg: missing: No such file",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: grep foo input (exit 1) — grep: input: Permission denied",
+   "text": "exit 1: grep: input: Permission denied",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n foo (exit 1) — AssertionError: stop",
+   "text": "exit 1: AssertionError: stop",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n foo (exit 1) — swarm-check: failed",
+   "text": "exit 1: swarm-check: failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n foo (exit 1) — bash: rg: command not found",
+   "text": "exit 1: bash: rg: command not found",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: command python3 -c 'raise SystemExit(1)'; grep never /dev/null (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: false; grep never /dev/null (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: sed -i 's/a/b/' file.py; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: echo hi > out.txt; rg -n foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: cat a 2>/dev/null; rg foo (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: grep foo file 2>/dev/null (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: /usr/bin/sed --in-place x f; rg foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: find . -name x -delete; rg foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: env A=1 B_2=x rg foo (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: env A=1 (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n 'unclosed (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg -n \"a\\\"b\" src (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg foo | (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: ls | rg foo (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg foo ; (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg foo (no matches)",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg foo (exit 1) — TypeError: bad",
+   "text": "exit 1: TypeError: bad",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: rg foo (exit 1) — error[E0425]: x",
+   "text": "exit 1: error[E0425]: x",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — AssertionError: wrong value",
+   "text": "exit 1: AssertionError: wrong value",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — could not open input.txt",
+   "text": "exit 1: could not open input.txt",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — ERROR: missing dependency",
+   "text": "exit 1: ERROR: missing dependency",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — Permission denied",
+   "text": "exit 1: Permission denied",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — RuntimeError: boom",
+   "text": "exit 1: RuntimeError: boom",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — fatal: bad revision",
+   "text": "exit 1: fatal: bad revision",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — swarm-check: failed",
+   "text": "exit 1: swarm-check: failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1)",
+   "text": "exit 1",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "text": "exit 1: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "text": "exit 1: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test... (exit 1) — only line",
+   "text": "exit 1: only line",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: set -o pipefail; python3 -m unittest",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: /bin/sh -lc xset -o pipefail; python3 -m unittestx",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: /bin/sh -lc xset -o pipefail; python3 -m unittestx",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: zsh -lc 'set -o pipefail; python3 -m unittest'",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: zsh -lc 'set -o pipefail; python3 -m unittest'",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: bash -lc 'a' 'b' (exit 2) — boom failed",
+   "text": "exit 2: boom failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: bash -lc 'unclosed (exit 2) — boom failed",
+   "text": "exit 2: boom failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: x \"y\" \\z (exit 2) — boom failed",
+   "text": "exit 2: boom failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: echo \"héllo wörld\" (exit 2) — boom failed",
+   "text": "exit 2: boom failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell (exit 2) — boom failed",
+   "text": "exit 2: boom failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "shell: x (exit 2) — boom failed",
+   "text": "exit 2: boom failed",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "file_change: a.py",
+   "text": "",
+   "tool_name": "file_change",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "item.completed",
+   "summary": "file_change: a.py",
+   "text": "",
+   "tool_name": "file_change",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "All commands ran.",
+   "text": "All commands ran.",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": 1,
+    "output_tokens": 1
+   },
+   "usage_cumulative": false
+  }
+ ],
+ "fixture": "synthetic_codex_tool_error.jsonl",
+ "harness": "codex",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "All commands ran.",
+  "first_event_ms": 500,
+  "last_action": "All commands ran.",
+  "last_error_msg": "",
+  "last_tool_name": "file_change",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 8,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": 1,
+   "output_tokens": 1
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "All commands ran.",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": true
+ },
+ "validation": {
+  "final_text": "All commands ran.",
+  "ok": true
+ }
+}

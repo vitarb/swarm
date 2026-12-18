@@ -1,0 +1,129 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "system",
+   "summary": "Session initialized",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "Bash: echo SWARM_CAPTURE_OK",
+   "text": "",
+   "tool_name": "Bash",
+   "usage": {
+    "cache_read_tokens": 5424,
+    "cache_write_tokens": 1102,
+    "input_tokens": 2,
+    "output_tokens": 16
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "user",
+   "summary": "Tool completed",
+   "text": "",
+   "tool_name": "Bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "assistant",
+   "summary": "Bash: ls /workspace/nonexistent_capture_target_42",
+   "text": "",
+   "tool_name": "Bash",
+   "usage": {
+    "cache_read_tokens": 5424,
+    "cache_write_tokens": 1102,
+    "input_tokens": 2,
+    "output_tokens": 16
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "user",
+   "summary": "Bash failed: ls: cannot access '/workspace/nonexistent_capture_target_42': No such file or directory",
+   "text": "Exit code 2\nls: cannot access '/workspace/nonexistent_capture_target_42': No such file or directory",
+   "tool_name": "Bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "assistant",
+   "summary": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_targ",
+   "text": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_target_42` doesn't exist, as expected. I edited no files.",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 6526,
+    "cache_write_tokens": 233,
+    "input_tokens": 2,
+    "output_tokens": 78
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "Completed (success)",
+   "text": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_target_42` doesn't exist, as expected. I edited no files.",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 11950,
+    "cache_write_tokens": 1335,
+    "input_tokens": 4,
+    "output_tokens": 216
+   },
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "claude.jsonl",
+ "harness": "claude",
+ "idle_lines": 2,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_target_42` doesn't exist, as expected. I edited no files.",
+  "first_event_ms": 500,
+  "last_action": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_targ",
+  "last_error_msg": "",
+  "last_tool_name": "Bash",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 2,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": 11950,
+   "cache_write_tokens": 1335,
+   "input_tokens": 4,
+   "output_tokens": 216
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_target_42` doesn't exist, as expected. I edited no files.",
+  "last_result_text": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_target_42` doesn't exist, as expected. I edited no files.",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "The `echo` printed `SWARM_CAPTURE_OK`, and the `ls` failed with exit code 2 because `/workspace/nonexistent_capture_target_42` doesn't exist, as expected. I edited no files.",
+  "ok": true
+ }
+}

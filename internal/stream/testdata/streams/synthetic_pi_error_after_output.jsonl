@@ -1,0 +1,5 @@
+{"type": "agent_start"}
+{"type": "turn_start"}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Early partial step"}]}}
+{"type": "message_end", "message": {"role": "assistant", "stopReason": "error", "errorMessage": "provider overloaded", "usage": {"input": 10, "output": 0}}}
+{"type": "agent_end", "messages": [{"role": "assistant", "content": [{"type": "text", "text": "Early partial step"}]}, {"role": "assistant", "stopReason": "error", "errorMessage": "provider overloaded", "content": []}]}

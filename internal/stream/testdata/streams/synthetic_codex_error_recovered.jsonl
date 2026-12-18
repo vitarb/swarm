@@ -1,0 +1,8 @@
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "Codex completed answer"}}
+{"type": "error", "message": "Reconnecting... 1/5"}
+{"type": "error", "error": "   ", "message": "blank error string"}
+{"type": "error", "error": {"code": 1}, "message": "from outer message"}
+{"type": "error", "error": {"message": ""}}
+{"type": "error", "error": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{"type": "turn.completed"}

@@ -1,0 +1,70 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "init",
+   "summary": "AgY session ready",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message",
+   "summary": "Partial answer",
+   "text": "Partial answer",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "error",
+   "summary": "model overloaded",
+   "text": "model overloaded",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_agy_error_after_output.jsonl",
+ "harness": "agy",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Partial answer",
+  "first_event_ms": 500,
+  "last_action": "Partial answer",
+  "last_error_msg": "model overloaded",
+  "last_tool_name": "",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": true,
+  "last_error_msg": "model overloaded",
+  "last_message_text": "Partial answer",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "error": "RuntimeError",
+  "message": "agy emitted an error event after the last recorded message: model overloaded; refusing to publish incomplete output (see events.jsonl)",
+  "ok": false
+ }
+}

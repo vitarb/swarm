@@ -1,0 +1,15 @@
+{"type": "thread.started"}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {}}
+{"type": "item.completed", "item": {"type": "reasoning", "text": "hm"}}
+{"type": "item.started", "item": {"type": "agent_message", "text": "not yet"}}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "\n"}}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "\n\nsecond line"}}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}}
+{"type": "item.completed", "item": {"type": "file_change", "changes": [{"path": ""}, {"path": "a.py"}, {"x": 1}, {"path": "b.py"}, {"path": "c.py"}]}}
+{"type": "item.completed", "item": {"type": "file_change"}}
+{"type": "item.completed", "item": {"type": "command_execution", "exit_code": 3}}
+{"type": "item.completed", "item": {"type": "mcp_tool_call"}}
+{"type": "turn.completed", "usage": null}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "Edge final"}}
+{"type": "turn.completed"}

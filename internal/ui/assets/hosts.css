@@ -1,0 +1,136 @@
+/* The run's hardware summary is a single control. Each metric keeps its
+   column as the selected agent or the sampled values change. */
+#runHosts { min-width: 0; container: run-hosts / inline-size; }
+.run-host-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+  padding: 9px 11px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+  background: var(--surface);
+  font: 11px/1.4 var(--mono);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.run-host-open:hover { border-color: var(--rule-strong); background: var(--hover); }
+.run-host-open .eyebrow { font-family: var(--sans); color: var(--ink); }
+.run-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
+.run-host + .run-host { border-top: 1px solid var(--rule); padding-top: 6px; }
+.host-facts, .host-model, .host-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.host-facts > :first-child { margin-right: auto; color: var(--ink); }
+.host-facts > span:not(.ell) { white-space: nowrap; }
+.host-facts .dot { vertical-align: middle; margin-right: 6px; }
+.host-more { font: 18px/1 var(--sans); color: var(--accent); }
+.host-facts strong, .run-host .host-facts > :first-child { font-weight: 600; }
+.host-model, .host-gpu {
+  color: var(--ink-2);
+  font: 11px/1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
+  justify-content: space-between;
+}
+.host-model > :first-child { color: var(--wait-ink); }
+.host-model.host-model-off > :first-child { color: var(--ink-3); }
+.host-model > :last-child { white-space: nowrap; }
+.host-alert { color: var(--warn-ink); }
+.host-gpu {
+  display: grid;
+  grid-template-columns: minmax(58px, 1fr) minmax(24px, 15%) 4ch auto;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+.host-gpu > :nth-child(3) { text-align: right; }
+.host-gpu .meter-bar i { background: var(--s-running); }
+@container run-hosts (width < 310px) {
+  .run-host-open { padding-inline: 6px; }
+  .run-host-open .host-facts { gap: 5px; }
+  .run-host .host-gpu { grid-template-columns: minmax(0, 1fr) 4ch auto; }
+  .run-host .host-gpu > :nth-child(2) { display: none; }
+}
+
+/* Fleet reuses the existing responsive nodes grid, with one focused host
+   below it for device readings, model inventory and scheduler details. */
+.host-nav { font-size: 12px; flex-wrap: wrap; }
+.main:has(#hostLive:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  padding-bottom: 10px;
+}
+.body[data-view="nodes"] { display: flex; flex: 1; flex-direction: column; gap: 14px; }
+#hostLive { position: relative; min-height: 250px; flex: 1; }
+#hostLive .eyebrow { overflow: hidden; text-overflow: ellipsis; }
+.host-nav button:disabled { opacity: .55; cursor: default; }
+.nodes-grid td:empty::after { content: "—"; }
+.nodes-grid .host-link {
+  display: block;
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 600;
+}
+.nodes-grid .sel .host-link { color: var(--accent); }
+.nodes-grid .host-card, .nodes-grid .host-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  font-size: 11px;
+}
+.nodes-grid .host-card + .host-card { margin-top: 4px; }
+.nodes-grid .host-model > :last-child { white-space: normal; }
+.host-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  min-width: 0;
+}
+.host-field {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.host-detail .host-gpu, .host-detail .host-model {
+  font-size: 12px;
+  line-height: 1.7;
+  max-width: 740px;
+}
+.host-detail .host-gpu { grid-template-columns: minmax(110px, 1fr) 15% 4ch 18ch 18ch; }
+.host-detail .host-gpu > :nth-child(4), .host-sensors { text-align: right; }
+.host-label { background: var(--soft); }
+@container (width < 920px) {
+  .nodes-grid tr.item { padding-inline: 8px; }
+  .nodes-grid .host-card, .nodes-grid .host-model {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .nodes-grid .host-model > :last-child { white-space: nowrap; }
+  .host-detail .host-gpu { grid-template-columns: minmax(60px, 1fr) 15% 4ch auto; }
+  .host-sensors { grid-column: 1 / -1; }
+}
+@container (width < 600px) {
+  .host-field { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .host-detail .host-gpu, .host-detail .host-model { font-size: 11px; }
+}

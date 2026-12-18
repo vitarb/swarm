@@ -1,0 +1,775 @@
+// Package client is the Lead's side of swarm: a session that makes agents on
+// swarm feel like local subagents. One call starts an agent (or an atomic
+// batch graph), one call says everything needed to decide about it, one call
+// applies its patch. Runs, snapshots, uploads and the server itself are
+// handled behind these calls.
+//
+// The CLI and the MCP server are two faces of the same Lead interface, and
+// the types here are what both show: their JSON field names are the names a
+// Lead sees, so keep them short and plain.
+package client
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+// Lead is everything a Lead does with its agents (14 clean single-verb actions).
+type Lead interface {
+	// Status returns compact run, repo-runs, cluster, members, agents, roles, flows, and fleet/budget state.
+	Status(ctx context.Context, r StatusRequest) (*StatusResult, error)
+	// JoinRun joins an active run, updates member status or focus/scope, or leaves.
+	JoinRun(ctx context.Context, r JoinRunRequest) (*JoinRunResult, error)
+	// Spawn starts one agent and returns at once.
+	Spawn(ctx context.Context, r SpawnRequest) (*Agent, error)
+	// SpawnBatch declares a graph of agents atomically in one run.
+	SpawnBatch(ctx context.Context, r SpawnBatchRequest) (*SpawnBatchResult, error)
+	// SpawnFlow expands a built-in flow or [flows.*] preset into an atomic DAG (or previews it).
+	SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlowResult, error)
+	// Wait blocks until agents settle, a held gate becomes ready, a peer updates, or a message arrives.
+	Wait(ctx context.Context, r WaitRequest) (*WaitResult, error)
+	// Message sends a note to an agent or peer lead(s), or answers a worker question.
+	Message(ctx context.Context, r MessageRequest) (*Message, error)
+	// Inspect shows one aspect of an agent in full.
+	Inspect(ctx context.Context, r InspectRequest) (*Inspection, error)
+	// Update modifies or releases an unstarted (blocked/held) agent in place.
+	Update(ctx context.Context, r UpdateRequest) (*Agent, error)
+	// Retry starts a new attempt of a terminal non-done agent, with optional overrides.
+	Retry(ctx context.Context, r RetryRequest) (*Agent, error)
+	// Accept permanently promotes a terminal non-done agent's partial output.
+	Accept(ctx context.Context, r AcceptRequest) (*Agent, error)
+	// Cancel stops an agent and everything it started.
+	Cancel(ctx context.Context, r CancelRequest) (*Agent, error)
+	// Apply merges an agent's patch into the Lead's checkout.
+	Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, error)
+	// CloseRun closes an open run once settled (or with Force on CLI).
+	CloseRun(ctx context.Context, r CloseRunRequest) (*RunInfo, error)
+}
+
+// StatusRequest selects optional scope for Status.
+type StatusRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
+}
+
+// RunInfo describes one run in compact form.
+type RunInfo struct {
+	ID              string    `json:"id"`
+	Goal            string    `json:"goal,omitempty"`
+	Repo            string    `json:"repo,omitempty"`
+	RepoKey         string    `json:"repo_key,omitempty"`
+	Primary         string    `json:"primary,omitempty"`
+	Status          string    `json:"status"`
+	Scratch         bool      `json:"scratch,omitempty"`
+	Created         time.Time `json:"created"`
+	BaseHead        string    `json:"base_head,omitempty"`
+	BaseDirty       bool      `json:"base_dirty,omitempty"`
+	MaxTasks        int       `json:"max_tasks"`
+	Agents          int       `json:"agents"`
+	BudgetRemaining int       `json:"budget_remaining"`
+	Stages          []string  `json:"stages,omitempty"`
+}
+
+// OpenRunSummary summarizes an open run on the same session/checkout so
+// concurrent sessions and peers can stay aware of parallel work.
+type OpenRunSummary struct {
+	ID         string         `json:"id"`
+	Goal       string         `json:"goal,omitempty"`
+	Repo       string         `json:"repo,omitempty"`
+	Active     bool           `json:"active,omitempty"`
+	Joined     bool           `json:"joined,omitempty"`
+	Primary    string         `json:"primary,omitempty"`
+	Scratch    bool           `json:"scratch,omitempty"`
+	Stages     []string       `json:"stages,omitempty"`
+	Agents     map[string]int `json:"agents,omitempty"`
+	ReadyGates []string       `json:"ready_gates,omitempty"`
+}
+
+// MemberInfo describes one active participant in a run.
+type MemberInfo struct {
+	ID       string    `json:"id"`
+	Status   string    `json:"status,omitempty"`
+	Primary  bool      `json:"primary,omitempty"`
+	You      bool      `json:"you,omitempty"`
+	Focus    string    `json:"focus,omitempty"`
+	Scope    []string  `json:"scope,omitempty"`
+	Checkout string    `json:"checkout,omitempty"`
+	Rev      uint64    `json:"rev,omitempty"`
+	LastSeen time.Time `json:"last_seen,omitzero"`
+	Stale    bool      `json:"stale,omitempty"`
+}
+
+// PeerUpdateInfo surfaces a peer member join, update, primary transfer,
+// or departure.
+type PeerUpdateInfo struct {
+	Run      string               `json:"run"`
+	Seq      uint64               `json:"seq"`
+	Member   string               `json:"member"`
+	Status   string               `json:"status,omitempty"`
+	Action   string               `json:"action"` // joined, updated, primary, left
+	Focus    string               `json:"focus,omitempty"`
+	Scope    []string             `json:"scope,omitempty"`
+	Overlaps []model.ScopeOverlap `json:"overlaps,omitempty"`
+	Time     time.Time            `json:"time"`
+}
+
+// RepoRunSummary summarizes an open run discovered on the same canonical RepoKey
+// (across sibling worktrees or hosts).
+type RepoRunSummary struct {
+	ID         string              `json:"id"`
+	Session    string              `json:"session,omitempty"`
+	Goal       string              `json:"goal,omitempty"`
+	Repo       string              `json:"repo,omitempty"`
+	Primary    string              `json:"primary,omitempty"`
+	Joined     bool                `json:"joined,omitempty"`
+	Members    []api.MemberSummary `json:"members,omitempty"`
+	Stages     []string            `json:"stages,omitempty"`
+	Agents     map[string]int      `json:"agents,omitempty"`
+	ReadyGates []string            `json:"ready_gates,omitempty"`
+}
+
+// ClusterRunSummary summarizes an open run on another repository so leads can
+// see why shared local models or nodes are busy.
+type ClusterRunSummary struct {
+	ID      string         `json:"id"`
+	Repo    string         `json:"repo,omitempty"`
+	Goal    string         `json:"goal,omitempty"`
+	Primary string         `json:"primary,omitempty"`
+	Agents  map[string]int `json:"agents,omitempty"`
+}
+
+// FlowInfo describes one available built-in flow or [flows.<name>] preset.
+type FlowInfo struct {
+	Name        string `json:"name"`
+	Flow        string `json:"flow,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// JoinRunRequest joins an active run, updates member status or focus and
+// scope, transfers primary, removes a stale member, or leaves.
+type JoinRunRequest struct {
+	Dir          string   `json:"dir,omitempty"`
+	Session      string   `json:"session,omitempty"`
+	Run          string   `json:"run,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Status       string   `json:"status,omitempty"` // active | planning
+	Focus        string   `json:"focus,omitempty"`
+	Scope        []string `json:"scope,omitempty"`
+	Primary      bool     `json:"primary,omitempty"`
+	Takeover     bool     `json:"takeover,omitempty"`
+	ExpectedRev  uint64   `json:"expected_rev,omitempty"`
+	Leave        bool     `json:"leave,omitempty"`
+	RemoveMember string   `json:"remove_member,omitempty"`
+}
+
+// JoinRunResult reports the resulting membership, active peers, and any scope
+// overlaps discovered on join or update.
+type JoinRunResult struct {
+	Run               string               `json:"run"`
+	Left              bool                 `json:"left,omitempty"`
+	Removed           string               `json:"removed,omitempty"`
+	Primary           string               `json:"primary,omitempty"`
+	Member            *MemberInfo          `json:"member,omitempty"`
+	Members           []MemberInfo         `json:"members,omitempty"`
+	Overlaps          []model.ScopeOverlap `json:"overlaps,omitempty"`
+	OverlapsTruncated bool                 `json:"overlaps_truncated,omitempty"`
+}
+
+// RoleInfo describes one configured [roles.<name>] preset.
+type RoleInfo struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Harness     string            `json:"harness,omitempty"`
+	Model       string            `json:"model,omitempty"`
+	Models      []string          `json:"models,omitempty"`
+	Effort      string            `json:"effort,omitempty"`
+	ReadOnly    *bool             `json:"read_only,omitempty"`
+	MaxChildren *int              `json:"max_children,omitempty"`
+	Node        string            `json:"node,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+}
+
+// FleetHarness describes one harness offered by a node.
+type FleetHarness struct {
+	Ready         bool              `json:"ready"`
+	Models        []string          `json:"models,omitempty"`
+	Aliases       map[string]string `json:"aliases,omitempty"`
+	MaxConcurrent int               `json:"max_concurrent,omitempty"`
+	Detail        string            `json:"detail,omitempty"`
+}
+
+// FleetModel summarizes live local inference residency for one model on a node.
+type FleetModel struct {
+	Model  string `json:"model"`
+	State  string `json:"state"`
+	Slots  int    `json:"slots,omitempty"`
+	Busy   int    `json:"busy,omitempty"`
+	Queued int    `json:"queued,omitempty"`
+}
+
+// FleetNode summarizes one registered node's capacity and model/harness limits.
+type FleetNode struct {
+	ID           string                  `json:"id"`
+	State        string                  `json:"state"`
+	Priority     int                     `json:"priority,omitempty"`
+	Labels       map[string]string       `json:"labels,omitempty"`
+	CPU          float64                 `json:"cpu"`
+	MemoryMiB    int                     `json:"memory_mib"`
+	MaxTasks     int                     `json:"max_tasks"`
+	FreeTasks    int                     `json:"free_tasks,omitempty"`
+	Attempts     int                     `json:"attempts"`
+	Waiting      int                     `json:"waiting,omitempty"`
+	Updating     bool                    `json:"updating,omitempty"`
+	Outdated     bool                    `json:"outdated,omitempty"`
+	Problems     []string                `json:"problems,omitempty"`
+	Harnesses    map[string]FleetHarness `json:"harnesses,omitempty"`
+	ModelLimits  map[string]int          `json:"model_limits,omitempty"`
+	ActiveModels map[string]int          `json:"active_models,omitempty"`
+	Inference    []FleetModel            `json:"inference,omitempty"`
+}
+
+// BudgetInfo summarizes an in-sandbox manager's remaining delegation budget.
+type BudgetInfo struct {
+	MaxChildren       int `json:"max_children"`
+	UsedChildren      int `json:"used_children"`
+	RemainingChildren int `json:"remaining_children"`
+	Depth             int `json:"depth"`
+	MaxDepth          int `json:"max_depth"`
+}
+
+// StatusResult is the unified structured status view shared by `swarm status --json`
+// and MCP `swarm_status`.
+type StatusResult struct {
+	Session           string               `json:"session"`
+	RepoKey           string               `json:"repo_key,omitempty"`
+	Run               *RunInfo             `json:"run,omitempty"`
+	OpenRuns          []OpenRunSummary     `json:"open_runs,omitempty"`
+	RepoRuns          []RepoRunSummary     `json:"repo_runs,omitempty"`
+	Cluster           []ClusterRunSummary  `json:"cluster,omitempty"`
+	Members           []MemberInfo         `json:"members,omitempty"`
+	PeerUpdates       []PeerUpdateInfo     `json:"peer_updates,omitempty"`
+	Overlaps          []model.ScopeOverlap `json:"overlaps,omitempty"`
+	OverlapsTruncated bool                 `json:"overlaps_truncated,omitempty"`
+	UnreadMessages    []Message            `json:"unread_messages,omitempty"`
+	Agents            []Agent              `json:"agents"`
+	Peers             []api.PeerRef        `json:"peers,omitempty"`
+	Roles             []RoleInfo           `json:"roles,omitempty"`
+	Flows             []FlowInfo           `json:"flows,omitempty"`
+	Fleet             []FleetNode          `json:"fleet,omitempty"`
+	FleetError        string               `json:"fleet_error,omitempty"`
+	Budget            *BudgetInfo          `json:"budget,omitempty"`
+}
+
+// SpawnRequest describes one agent. Only Task is required: everything else
+// defaults from the named role (if any) and swarm.toml.
+type SpawnRequest struct {
+	Dir       string `json:"dir,omitempty"`       // checkout path; defaults to the MCP/CLI directory
+	Session   string `json:"session,omitempty"`   // session name; defaults to the MCP/CLI session
+	Goal      string `json:"goal,omitempty"`      // run goal when creating a new run
+	NewRun    bool   `json:"new_run,omitempty"`   // explicitly start a fresh run
+	Run       string `json:"run,omitempty"`       // target a specific open run
+	MaxTasks  int    `json:"max_tasks,omitempty"` // run agent cap when creating a new run
+	Workspace string `json:"workspace,omitempty"` // "" (repo checkout) or "none" (scratch run outside git)
+
+	Task     string `json:"task"`               // the agent's whole assignment
+	ID       string `json:"id,omitempty"`       // its name in this session; generated when empty
+	Title    string `json:"title,omitempty"`    // a short label; the task's first line when empty
+	Role     string `json:"role,omitempty"`     // named [roles.<name>] preset
+	Stage    string `json:"stage,omitempty"`    // phase label (e.g. scout, plan, build, review)
+	Track    string `json:"track,omitempty"`    // logical workstream/wave grouping for peer isolation
+	Isolated bool   `json:"isolated,omitempty"` // opt out of sibling peers broadcast & discovery
+	Hold     bool   `json:"hold,omitempty"`     // wait at a gate until released via update
+	Key      string `json:"key,omitempty"`      // optional server idempotency key
+	Harness  string `json:"harness,omitempty"`  // claude, codex, agy or pi
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+
+	// From names agents whose results this one starts from.
+	From         []string `json:"from,omitempty"`
+	FromConflict string   `json:"from_conflict,omitempty"`
+	// Ref names agents whose published files this one may read.
+	Ref []string `json:"ref,omitempty"`
+	// DiffBase is a git ref or "run_base" whose immutable diff against the
+	// task's snapshot base is mounted under /inputs/_diff/ (tasks without from).
+	DiffBase string `json:"diff_base,omitempty"`
+
+	// ReadOnly mounts /workspace read-only, skips post-agent checks, and produces
+	// no patch. Pointer preserves explicit false over a role's read_only = true.
+	ReadOnly *bool `json:"read_only,omitempty"`
+	// SkipChecks skips post-agent run checks on this task (useful for
+	// intermediate fan-out slices whose combined tree is checked downstream).
+	SkipChecks bool `json:"skip_checks,omitempty"`
+	// MaxChildren lets the agent delegate to that many agents of its own.
+	// Pointer preserves explicit 0 over a role's max_children > 0.
+	MaxChildren    *int              `json:"max_children,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	CPU            float64           `json:"cpu,omitempty"`
+	MemoryMiB      int               `json:"memory_mib,omitempty"`
+	Node           string            `json:"node,omitempty"`   // run on this node
+	Labels         map[string]string `json:"labels,omitempty"` // run on a node with these labels
+}
+
+// BatchTaskSpec is one task inside SpawnBatchRequest.
+type BatchTaskSpec struct {
+	ID             string            `json:"id,omitempty"`
+	Title          string            `json:"title,omitempty"`
+	Task           string            `json:"task"`
+	Role           string            `json:"role,omitempty"`
+	Stage          string            `json:"stage,omitempty"`
+	Track          string            `json:"track,omitempty"`
+	Isolated       bool              `json:"isolated,omitempty"`
+	Hold           bool              `json:"hold,omitempty"`
+	DiffBase       string            `json:"diff_base,omitempty"`
+	Harness        string            `json:"harness,omitempty"`
+	Model          string            `json:"model,omitempty"`
+	Effort         string            `json:"effort,omitempty"`
+	From           []string          `json:"from,omitempty"`
+	FromConflict   string            `json:"from_conflict,omitempty"`
+	Ref            []string          `json:"ref,omitempty"`
+	ReadOnly       *bool             `json:"read_only,omitempty"`
+	SkipChecks     bool              `json:"skip_checks,omitempty"`
+	MaxChildren    *int              `json:"max_children,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	CPU            float64           `json:"cpu,omitempty"`
+	MemoryMiB      int               `json:"memory_mib,omitempty"`
+	Node           string            `json:"node,omitempty"`
+	Labels         map[string]string `json:"labels,omitempty"`
+}
+
+// SpawnBatchRequest declares a graph of agents atomically in one run.
+type SpawnBatchRequest struct {
+	Dir       string          `json:"dir,omitempty"`
+	Session   string          `json:"session,omitempty"`
+	Goal      string          `json:"goal,omitempty"`
+	NewRun    bool            `json:"new_run,omitempty"`
+	Run       string          `json:"run,omitempty"`
+	MaxTasks  int             `json:"max_tasks,omitempty"`
+	Workspace string          `json:"workspace,omitempty"`
+	Key       string          `json:"key,omitempty"`
+	Tasks     []BatchTaskSpec `json:"tasks"`
+}
+
+// SpawnBatchResult is the result of an atomic batch spawn.
+type SpawnBatchResult struct {
+	Run      string   `json:"run"`
+	Agents   []Agent  `json:"agents"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// FlowSlice is one parallel worker, reviewer, or comparison option slice in SpawnFlowRequest.
+type FlowSlice struct {
+	ID      string `json:"id,omitempty"`
+	Task    string `json:"task"`
+	Role    string `json:"role,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+}
+
+// SpawnFlowRequest expands a built-in DAG flow (plan-review, implement-review,
+// scout-build, compare-judge) or [flows.<name>] preset into an atomic batch.
+type SpawnFlowRequest struct {
+	Dir       string            `json:"dir,omitempty"`
+	Session   string            `json:"session,omitempty"`
+	Flow      string            `json:"flow"`
+	Task      string            `json:"task"`
+	Prefix    string            `json:"prefix,omitempty"`
+	Slices    []FlowSlice       `json:"slices,omitempty"`
+	Roles     map[string]string `json:"roles,omitempty"`
+	Gate      *bool             `json:"gate,omitempty"`
+	From      []string          `json:"from,omitempty"`
+	Ref       []string          `json:"ref,omitempty"`
+	Workspace string            `json:"workspace,omitempty"`
+	Preview   bool              `json:"preview,omitempty"`
+	Goal      string            `json:"goal,omitempty"`
+	MaxTasks  int               `json:"max_tasks,omitempty"`
+	NewRun    bool              `json:"new_run,omitempty"`
+	Run       string            `json:"run,omitempty"`
+	Key       string            `json:"key,omitempty"`
+}
+
+// FlowTaskPreview summarizes one expanded task returned by SpawnFlow(preview: true).
+type FlowTaskPreview struct {
+	ID         string   `json:"id"`
+	Title      string   `json:"title"`
+	Role       string   `json:"role,omitempty"`
+	Stage      string   `json:"stage,omitempty"`
+	Track      string   `json:"track,omitempty"`
+	ReadOnly   bool     `json:"read_only,omitempty"`
+	SkipChecks bool     `json:"skip_checks,omitempty"`
+	Hold       bool     `json:"hold,omitempty"`
+	Isolated   bool     `json:"isolated,omitempty"`
+	From       []string `json:"from,omitempty"`
+	Ref        []string `json:"ref,omitempty"`
+}
+
+// SpawnFlowResult is returned by SpawnFlow (both preview and real declarations).
+type SpawnFlowResult struct {
+	Run             string            `json:"run,omitempty"`
+	Flow            string            `json:"flow"`
+	Prefix          string            `json:"prefix"`
+	Preview         bool              `json:"preview,omitempty"`
+	TaskCount       int               `json:"task_count"`
+	RemainingBudget int               `json:"remaining_budget,omitempty"`
+	Tasks           []FlowTaskPreview `json:"tasks,omitempty"`
+	Agents          []Agent           `json:"agents,omitempty"`
+	Warnings        []string          `json:"warnings,omitempty"`
+}
+
+// UpdateRequest edits or releases an unstarted (blocked/held) agent in place.
+type UpdateRequest struct {
+	Dir            string             `json:"dir,omitempty"`
+	Session        string             `json:"session,omitempty"`
+	ID             string             `json:"id"`
+	ExpectedRev    uint64             `json:"expected_rev,omitempty"`
+	Title          *string            `json:"title,omitempty"`
+	Role           *string            `json:"role,omitempty"`
+	Stage          *string            `json:"stage,omitempty"`
+	Harness        *string            `json:"harness,omitempty"`
+	Model          *string            `json:"model,omitempty"`
+	Effort         *string            `json:"effort,omitempty"`
+	Task           *string            `json:"task,omitempty"`
+	PromptAppend   string             `json:"prompt_append,omitempty"`
+	From           *[]string          `json:"from,omitempty"`
+	FromConflict   *string            `json:"from_conflict,omitempty"`
+	Ref            *[]string          `json:"ref,omitempty"`
+	DiffBase       *string            `json:"diff_base,omitempty"`
+	MaxChildren    *int               `json:"max_children,omitempty"`
+	TimeoutSeconds *int               `json:"timeout_seconds,omitempty"`
+	CPU            *float64           `json:"cpu,omitempty"`
+	MemoryMiB      *int               `json:"memory_mib,omitempty"`
+	Node           *string            `json:"node,omitempty"`
+	Labels         *map[string]string `json:"labels,omitempty"`
+	Hold           *bool              `json:"hold,omitempty"`
+}
+
+// RetryRequest retries a terminal non-done agent with optional spec overrides.
+type RetryRequest struct {
+	Dir            string             `json:"dir,omitempty"`
+	Session        string             `json:"session,omitempty"`
+	ID             string             `json:"id"`
+	Role           *string            `json:"role,omitempty"`
+	Harness        *string            `json:"harness,omitempty"`
+	Model          *string            `json:"model,omitempty"`
+	Effort         *string            `json:"effort,omitempty"`
+	Task           *string            `json:"task,omitempty"`
+	PromptAppend   string             `json:"prompt_append,omitempty"`
+	FromConflict   *string            `json:"from_conflict,omitempty"`
+	TimeoutSeconds *int               `json:"timeout_seconds,omitempty"`
+	CPU            *float64           `json:"cpu,omitempty"`
+	MemoryMiB      *int               `json:"memory_mib,omitempty"`
+	Node           *string            `json:"node,omitempty"`
+	Labels         *map[string]string `json:"labels,omitempty"`
+}
+
+// AcceptRequest permanently promotes a terminal non-done agent's partial output.
+type AcceptRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	ID      string `json:"id"`
+	Attempt string `json:"attempt,omitempty"` // optional; defaults to deciding attempt
+	Reason  string `json:"reason,omitempty"`
+}
+
+// CloseRunRequest closes an open run.
+type CloseRunRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	Force   bool   `json:"force,omitempty"` // CLI only
+}
+
+// ApplyReceiptInfo records one checkout into which an agent's patch was applied.
+type ApplyReceiptInfo struct {
+	Checkout string    `json:"checkout,omitempty"`
+	By       string    `json:"by,omitempty"`
+	Attempt  string    `json:"attempt,omitempty"`
+	Time     time.Time `json:"time"`
+}
+
+// Agent is what a Lead needs to know about one agent to decide what to do
+// next. Fields that do not apply are left out.
+type Agent struct {
+	Warnings       []string `json:"warnings,omitempty"`
+	ID             string   `json:"id"`
+	Run            string   `json:"run"`
+	Title          string   `json:"title,omitempty"`
+	Role           string   `json:"role,omitempty"`
+	Stage          string   `json:"stage,omitempty"`
+	Track          string   `json:"track,omitempty"`
+	By             string   `json:"by,omitempty"`
+	ProposedBy     string   `json:"proposed_by,omitempty"`
+	LastAuthor     string   `json:"last_author,omitempty"`
+	Hold           bool     `json:"hold,omitempty"`
+	ReadyGate      bool     `json:"ready_gate,omitempty"`
+	Accepted       bool     `json:"accepted,omitempty"`
+	AcceptedReason string   `json:"accepted_reason,omitempty"`
+	SpecRev        uint64   `json:"spec_rev,omitempty"`
+	EffectiveBase  string   `json:"effective_base,omitempty"`
+	Harness        string   `json:"harness,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Models         []string `json:"models,omitempty"`
+	ResolvedModel  string   `json:"resolved_model,omitempty"` // concrete node-local model when Model resolved from an alias or models list
+	Effort         string   `json:"effort,omitempty"`
+	ReadOnly       bool     `json:"read_only,omitempty"`
+	Parent         string   `json:"parent,omitempty"` // the agent that started it; empty for the Lead's own
+	From           []string `json:"from,omitempty"`
+	Ref            []string `json:"ref,omitempty"`
+	Demoted        []string `json:"demoted,omitempty"`  // from inputs demoted by from_conflict=ref
+	Node           string   `json:"node,omitempty"`     // the deciding attempt's node
+	Includes       []string `json:"includes,omitempty"` // unapplied inputs that would land with this patch
+
+	// State is blocked, pending, placed, running, done, failed, timed_out,
+	// oom, stopped, input_conflict or cancelled.
+	State string `json:"state"`
+	// Settled: nothing more will happen on its own. The agent has finished
+	// and so have its checks, or it is blocked on a dead upstream task.
+	Settled bool `json:"settled"`
+	// Why says, in one line, why it is not running yet or why it did not
+	// end as done.
+	Why          string `json:"why,omitempty"`
+	RetryBlocked string `json:"retry_blocked,omitempty"` // reason a failed agent cannot be retried
+
+	Activity    *Activity          `json:"activity,omitempty"` // while it runs
+	Summary     string             `json:"summary,omitempty"`  // the start of its final answer; view "result" has all of it
+	Patch       *Patch             `json:"patch,omitempty"`
+	Published   []string           `json:"published,omitempty"` // paths written to /publish/; view "files" reads them
+	Checks      []Check            `json:"checks,omitempty"`    // the checks run on its result
+	Applied     bool               `json:"applied,omitempty"`   // its patch was applied to at least one checkout
+	AppliedHere bool               `json:"applied_here,omitempty"`
+	AppliedIn   []ApplyReceiptInfo `json:"applied_in,omitempty"`
+
+	Children  map[string]int `json:"children,omitempty"`  // agents it started, counted by state
+	Questions []Message      `json:"questions,omitempty"` // questions it asked the Lead that have no answer yet
+
+	Attempts      int             `json:"attempts,omitempty"`       // more than 1 after a retry
+	Seconds       int             `json:"seconds,omitempty"`        // how long it ran
+	TokenReported bool            `json:"token_reported,omitempty"` // distinguishes a reported zero from no data
+	TokenPartial  bool            `json:"token_partial,omitempty"`  // incomplete or recovered usage
+	Tokens        int64           `json:"tokens,omitempty"`         // total processed tokens, normalized per harness
+	Turns         int             `json:"turns,omitempty"`
+	ToolCalls     int             `json:"tool_calls,omitempty"`
+	ToolErrors    int             `json:"tool_errors,omitempty"`
+	Usage         *api.TokenUsage `json:"usage,omitempty"` // normalized token breakdown (uncached input, output, cache read/write)
+}
+
+// Activity is what a running agent is doing right now.
+type Activity struct {
+	Node    string `json:"node,omitempty"`
+	Phase   string `json:"phase,omitempty"` // preparing, thinking, tool, writing, waiting, ...
+	Doing   string `json:"doing,omitempty"` // its last action, one line
+	Quiet   int    `json:"quiet_seconds,omitempty"`
+	Waiting bool   `json:"waiting,omitempty"` // blocked on its own agents or on an answer
+}
+
+// Patch is an agent's deliverable in brief. SHA is what apply expects.
+type Patch struct {
+	SHA        string   `json:"sha"`
+	Files      int      `json:"files"`
+	Insertions int      `json:"insertions"`
+	Deletions  int      `json:"deletions"`
+	Paths      []string `json:"paths,omitempty"`
+}
+
+// Check is the result of one check on an agent's result.
+type Check struct {
+	Name   string `json:"name"`
+	State  string `json:"state"`            // pending, running, done (passed), failed, ...
+	Exit   *int   `json:"exit,omitempty"`   // the command's exit code once it ran
+	Reason string `json:"reason,omitempty"` // why the check is waiting or could not run to completion
+	// Advisory: not required, so its failure is shown but does not block
+	// applying the patch.
+	Advisory bool `json:"advisory,omitempty"`
+}
+
+// Message is a note, question or answer between leads and agents.
+type Message struct {
+	ID      string    `json:"id"`
+	Run     string    `json:"run,omitempty"`
+	From    string    `json:"from"` // an agent id, "lead", or "lead:<member>"
+	To      string    `json:"to,omitempty"`
+	Kind    string    `json:"kind"` // note, question or answer
+	ReplyTo string    `json:"reply_to,omitempty"`
+	Body    string    `json:"body"`
+	Time    time.Time `json:"time"`
+}
+
+// WaitRequest says what to wait for. With no IDs it is every agent of the
+// session not yet reported as settled, which is what a Lead wants in a loop.
+type WaitRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	// Run waits on one run explicitly (read-only for a Lead: any run the
+	// operator token can read, without joining it). Attempts stay pinned to
+	// their own run.
+	Run string   `json:"run,omitempty"`
+	IDs []string `json:"ids,omitempty"`
+	// All waits until every one of them has settled. The default returns as
+	// soon as one settles. Either way a new message, peer update, stall, or
+	// ready gate wakes the wait immediately.
+	All bool `json:"all,omitempty"`
+	// WaitMessages blocks for incoming peer notes, questions, peer updates, or
+	// proposed gates even when the caller has zero active tasks (e.g. a joined
+	// planning member coordinating with a lead).
+	WaitMessages bool `json:"wait_messages,omitempty"`
+	// TimeoutSeconds bounds the call; 0 means 10 minutes.
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+	// StallSeconds wakes the wait early when any running, non-waiting agent
+	// has produced no output for at least this many seconds. 0 disables it.
+	StallSeconds int `json:"stall_seconds,omitempty"`
+}
+
+// WaitResult is what happened. An agent appears in Settled once per session
+// unless it is asked for by id.
+type WaitResult struct {
+	Settled     []Agent          `json:"settled,omitempty"`
+	Running     []Agent          `json:"running,omitempty"`      // not settled yet, in brief
+	Gates       []Agent          `json:"gates,omitempty"`        // held agents whose upstream inputs are ready for release
+	Stalled     []Agent          `json:"stalled,omitempty"`      // running agents quiet >= StallSeconds
+	Messages    []Message        `json:"messages,omitempty"`     // new for the Lead; answer a question with its id as reply_to
+	PeerUpdates []PeerUpdateInfo `json:"peer_updates,omitempty"` // peer member joins, focus/scope updates, promotions, or departures
+	TimedOut    bool             `json:"timed_out,omitempty"`
+	// Note says, when there was nothing to wait for, so an empty result
+	// is not mistaken for one to poll again.
+	Note string `json:"note,omitempty"`
+}
+
+// MessageRequest sends Text to an agent or peer lead(s). ReplyTo makes it the
+// answer to a question, which is what unblocks an agent that asked one.
+type MessageRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
+	To      string `json:"to"`
+	Text    string `json:"text"`
+	ReplyTo string `json:"reply_to,omitempty"`
+}
+
+// Views of an agent.
+const (
+	ViewStatus  = "status"  // the Agent, and every attempt's outcome
+	ViewPrompt  = "prompt"  // its current stored task prompt (including unstarted held gates)
+	ViewDiff    = "diff"    // its patch
+	ViewResult  = "result"  // its final answer in full
+	ViewLog     = "log"     // what it did, step by step, and its stderr if it failed
+	ViewChecks  = "checks"  // the output of its checks, failed ones first
+	ViewFiles   = "files"   // what it published; with Path, one file's content
+	ViewHistory = "history" // current waits, actions and milestones in its run
+)
+
+// Views lists the views in the order help shows them.
+var Views = []string{ViewStatus, ViewPrompt, ViewDiff, ViewResult, ViewLog, ViewChecks, ViewFiles, ViewHistory}
+
+type InspectRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	// Run scopes the lookup to a run (read-only): a bare ID resolves within
+	// it, and a qualified "<other-run>/<task>" ID conflicts with it.
+	Run     string `json:"run,omitempty"`
+	ID      string `json:"id"`
+	View    string `json:"view,omitempty"`    // status when empty
+	Path    string `json:"path,omitempty"`    // with view files
+	Attempt int    `json:"attempt,omitempty"` // optional 1-based attempt number; 0 = deciding attempt
+	// MaxBytes bounds Text; 0 means 60000. A log is cut at its start, so
+	// its end is always shown; everything else is cut at its end.
+	MaxBytes int `json:"max_bytes,omitempty"`
+}
+
+// Inspection is one view. Text is ready to read.
+type Inspection struct {
+	Agent     *Agent    `json:"agent,omitempty"`    // view status
+	Attempts  []Attempt `json:"attempts,omitempty"` // view status: every attempt, oldest first
+	Text      string    `json:"text,omitempty"`
+	Files     []File    `json:"files,omitempty"` // view files without a path
+	Truncated bool      `json:"truncated,omitempty"`
+	Bytes     int64     `json:"bytes,omitempty"` // the full size when truncated
+}
+
+// Attempt is one run of an agent. An agent has several after retries, or
+// when a node was lost under it.
+type Attempt struct {
+	N              int      `json:"n"`
+	ID             string   `json:"id,omitempty"`
+	SpecRev        uint64   `json:"spec_rev,omitempty"`
+	Role           string   `json:"role,omitempty"`
+	Harness        string   `json:"harness,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	RequestedModel string   `json:"requested_model,omitempty"` // logical alias requested when Model resolved to a concrete selector
+	Effort         string   `json:"effort,omitempty"`
+	CPU            float64  `json:"cpu,omitempty"`
+	MemoryMiB      int      `json:"memory_mib,omitempty"`
+	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	EffectiveBase  string   `json:"effective_base,omitempty"`
+	Demoted        []string `json:"demoted,omitempty"`
+	Node           string   `json:"node,omitempty"`
+	Outcome        string   `json:"outcome"` // done, failed, timed_out, ...; its phase while it runs
+	Exit           *int     `json:"exit,omitempty"`
+	Seconds        int      `json:"seconds,omitempty"` // how long it ran; absent when it never started
+	Reason         string   `json:"reason,omitempty"`  // why it did not end done, when there is more to say
+}
+
+// File is something an agent published.
+type File struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+type CancelRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	ID      string `json:"id"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// ApplyRequest applies one agent's patch. ExpectedSHA is the patch sha the
+// Lead reviewed; anything else is refused, so what is applied is what was
+// read.
+type ApplyRequest struct {
+	Dir         string `json:"dir,omitempty"`
+	Session     string `json:"session,omitempty"`
+	ID          string `json:"id"`
+	ExpectedSHA string `json:"expected_sha"`
+	DryRun      bool   `json:"dry_run,omitempty"` // say what would change and whether it conflicts; write nothing
+	Force       bool   `json:"force,omitempty"`   // bypass failing/pending required checks or apply a reviewed partial patch from a terminal non-done agent
+}
+
+// ApplyResult lists what changed in the checkout.
+type ApplyResult struct {
+	SHA   string   `json:"sha"`
+	Paths []string `json:"paths"`
+	// Exact: the checkout now equals the tree the agent (and its checks)
+	// ended with. False when the checkout had other changes that the merge
+	// kept, so the checks did not see exactly this tree.
+	Exact bool `json:"exact"`
+	// Includes are the agents this one was started from whose work landed
+	// with it: its tree contains theirs. They are recorded as applied too.
+	Includes []string `json:"includes,omitempty"`
+	// BypassedChecks lists required checks that were not done when Force was used.
+	BypassedChecks []string `json:"bypassed_checks,omitempty"`
+	DryRun         bool     `json:"dry_run,omitempty"`
+	Note           string   `json:"note,omitempty"` // when nothing changed: why
+}
+
+// ConflictError refuses an apply that does not merge cleanly. Nothing was
+// written.
+type ConflictError struct {
+	ID     string
+	Paths  []string
+	byHand string // how to apply it by hand, in the surface's syntax
+}
+
+func (e *ConflictError) Error() string {
+	msg := fmt.Sprintf("the patch of %s conflicts with the checkout in %s; nothing was changed. "+
+		"Start an agent from the current tree to redo it, or resolve by hand", e.ID, strings.Join(e.Paths, ", "))
+	if e.byHand != "" {
+		msg += ": " + e.byHand
+	}
+	return msg
+}

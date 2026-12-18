@@ -1,0 +1,129 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "message_end",
+   "summary": "Turn usage",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 2,
+    "input_tokens": 7,
+    "output_tokens": 1
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_execution_start",
+   "summary": "bash: ls -la",
+   "text": "",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "tool_execution_end",
+   "summary": "bash completed",
+   "text": "",
+   "tool_name": "bash",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "Pi finished.",
+   "text": "Pi finished.\nDetails.",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 3,
+    "cache_write_tokens": null,
+    "input_tokens": 10,
+    "output_tokens": 5
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi completed",
+   "text": "Pi finished.\nDetails.",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_pi_success.jsonl",
+ "harness": "pi",
+ "idle_lines": 4,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Pi finished.\nDetails.",
+  "first_event_ms": 500,
+  "last_action": "Pi finished.",
+  "last_error_msg": "",
+  "last_tool_name": "bash",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 1,
+  "turn_count": 2,
+  "usage": {
+   "cache_read_tokens": 3,
+   "cache_write_tokens": 2,
+   "input_tokens": 17,
+   "output_tokens": 6
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "Pi finished.\nDetails.",
+  "last_result_text": "Pi finished.\nDetails.",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Pi finished.\nDetails.",
+  "ok": true
+ }
+}

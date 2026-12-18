@@ -1,0 +1,932 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+)
+
+// Idempotency keys are namespaced by operation so that one client key cannot
+// collide with another kind of write.
+const runKeyPrefix = "run/"
+
+func declareKey(key string, i int) string {
+	if key == "" {
+		return ""
+	}
+	return fmt.Sprintf("declare/%s/%d", key, i)
+}
+
+func messageKey(key string) string {
+	if key == "" {
+		return ""
+	}
+	return "message/" + key
+}
+
+type resolvedCaller struct {
+	task   model.TaskID
+	member *model.Member
+}
+
+func (rc resolvedCaller) actor() string {
+	switch {
+	case rc.task != "":
+		return model.ActorTask(rc.task)
+	case rc.member != nil:
+		return model.ActorMember(rc.member.ID)
+	default:
+		return model.ActorLead
+	}
+}
+
+func (rc resolvedCaller) sender() string {
+	switch {
+	case rc.task != "":
+		return string(rc.task)
+	case rc.member != nil:
+		return model.ActorMember(rc.member.ID)
+	default:
+		return model.AddrLead
+	}
+}
+
+func (rc resolvedCaller) authorize(run *model.Run, act Action, target model.TaskID) error {
+	return Authorize(run, rc.task, act, target)
+}
+
+// CreateRun starts a run. A key already used by an open run returns that run.
+func (e *Engine) CreateRun(req api.CreateRunRequest) (model.RunID, error) {
+	if e.cfg.HasCommit != nil && req.Base.Commit.Valid() && !e.cfg.HasCommit(req.Base.Commit) {
+		return "", conflict("base commit %s is not in the object store; upload it first", req.Base.Commit)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if id, ok := e.runKeys[req.Key]; ok && req.Key != "" {
+		return id, nil
+	}
+	id := newRunID(e.now())
+	for e.runs[id] != nil || e.skipped[id] {
+		id = newRunID(e.now())
+	}
+	rs := newRunState(id, new(model.Run))
+	evActor := model.ActorLead
+	if req.Primary != nil {
+		evActor = model.ActorMember(req.Primary.ID)
+	}
+	ev := model.Event{Actor: evActor, Body: &model.RunCreated{Run: id, Spec: req.Spec, Base: req.Base, Primary: req.Primary}}
+	if req.Key != "" {
+		ev.Key = runKeyPrefix + req.Key
+	}
+	if _, err := e.append(rs, ev); err != nil {
+		return "", apiError(err)
+	}
+	if req.Primary != nil {
+		rs.touchMember(req.Primary.ID, e.now())
+	}
+	e.add(rs)
+	e.commit()
+	return id, nil
+}
+
+// CloseRun closes an open run. Without Force, any
+// non-terminal task, active attempt, or other non-stale active member causes a
+// 409 Conflict.
+func (e *Engine) CloseRun(run model.RunID, c Caller, req api.CloseRunRequest) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := rc.authorize(rs.run, ActCloseRun, ""); err != nil {
+		return 0, err
+	}
+	if rs.run.Status == model.StatusClosed {
+		return 0, apiError(model.ErrClosed)
+	}
+	if !req.Force {
+		now := e.now()
+		for _, m := range rs.run.ActiveMembers() {
+			if rc.member != nil && m.ID == rc.member.ID {
+				continue
+			}
+			if !rs.memberStale(m, now) {
+				return 0, conflict("run %s still has active member %q (%s); coordinate with them, remove them, or close with force", run, m.ID, m.Status)
+			}
+		}
+		for _, id := range rs.run.Order {
+			t := rs.run.Tasks[id]
+			if !t.State.Terminal() {
+				return 0, conflict("run %s has non-terminal task %s (%s); wait for it, cancel it, or close with force", run, id, t.State)
+			}
+			for _, a := range t.ActiveAttempts() {
+				if a.Lost == nil {
+					return 0, conflict("run %s has active attempt %s on task %s; wait for it or close with force", run, a.ID, id)
+				}
+			}
+		}
+	}
+	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.RunClosed{Reason: req.Reason}})
+}
+
+// writer resolves a run mutation. A replaced attempt may still submit records,
+// but no longer directs tasks or sends messages. Runs with registered members
+// require valid active (Swarm-Member, Swarm-Client) credentials on external
+// mutations.
+func (e *Engine) writer(id model.RunID, c Caller) (*runState, resolvedCaller, error) {
+	if c.Attempt != "" && (c.Member != "" || c.ClientID != "") {
+		return nil, resolvedCaller{}, forbidden("contradictory attempt and member caller headers")
+	}
+	rs := e.runs[id]
+	if rs == nil {
+		return nil, resolvedCaller{}, notFound("no run %s", id)
+	}
+	if c.Attempt != "" {
+		a := rs.run.Attempt(c.Attempt)
+		if a == nil {
+			return nil, resolvedCaller{}, forbidden("attempt %s is not part of run %s", c.Attempt, id)
+		}
+		if !a.Active() {
+			return nil, resolvedCaller{}, forbidden("attempt %s has finished", c.Attempt)
+		}
+		if a.Lost != nil || rs.run.Tasks[a.Task].Current() != a || MustStop(rs.run, a) {
+			return nil, resolvedCaller{}, conflict("attempt %s no longer controls task %s", c.Attempt, a.Task)
+		}
+		return rs, resolvedCaller{task: a.Task}, nil
+	}
+	if c.Member != "" {
+		m := rs.run.Members[c.Member]
+		if m == nil || !m.Active() {
+			return nil, resolvedCaller{}, forbidden("member %q is not active in run %s; call join_run first", c.Member, id)
+		}
+		if c.ClientID == "" || m.ClientID != c.ClientID {
+			return nil, resolvedCaller{}, forbidden("member %q belongs to another session; rejoin or verify Swarm-Client", c.Member)
+		}
+		rs.touchMember(m.ID, e.now())
+		return rs, resolvedCaller{member: m}, nil
+	}
+	if len(rs.run.Members) > 0 {
+		return nil, resolvedCaller{}, forbidden("run %s requires a joined member; call join_run first", id)
+	}
+	return rs, resolvedCaller{}, nil
+}
+
+// Authorize checks a call the engine does not otherwise judge: reads, and
+// routes outside a run (creating runs, node routes, bundle uploads). run may
+// be empty for those.
+func (e *Engine) Authorize(run model.RunID, c Caller, act Action) error {
+	if c.Attempt != "" && (c.Member != "" || c.ClientID != "") {
+		return forbidden("contradictory attempt and member caller headers")
+	}
+	if c.Attempt == "" {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, a := e.attempt(c.Attempt)
+	if a == nil {
+		return forbidden("unknown attempt %s", c.Attempt)
+	}
+	if run != "" && run != rs.id {
+		return forbidden("attempt %s belongs to run %s", c.Attempt, rs.id)
+	}
+	return Authorize(rs.run, a.Task, act, "")
+}
+
+// write appends one event for a caller and commits.
+func (e *Engine) write(rs *runState, ev model.Event) (uint64, error) {
+	seq, err := e.append(rs, ev)
+	e.commit()
+	return seq, apiError(err)
+}
+
+// Declare declares tasks, all or none. The parent is the caller's task.
+func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api.DeclareResponse, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return api.DeclareResponse{}, err
+	}
+	if err := rc.authorize(rs.run, ActDeclare, ""); err != nil {
+		return api.DeclareResponse{}, err
+	}
+	if len(req.Tasks) == 0 {
+		return api.DeclareResponse{}, invalidf("no tasks to declare")
+	}
+
+	// Track effective bases for tasks declared earlier in the same batch so
+	// downstream batch entries inherit checkpoint bases atomically.
+	batchBases := make(map[model.TaskID]model.Base, len(req.Tasks))
+	effectiveBase := func(id model.TaskID) (model.Base, bool) {
+		if t := rs.run.Tasks[id]; t != nil {
+			return rs.run.EffectiveBase(t), true
+		}
+		b, ok := batchBases[id]
+		return b, ok
+	}
+
+	var evs []model.Event
+	resp := api.DeclareResponse{Tasks: make([]model.TaskID, len(req.Tasks))}
+	for i, tr := range req.Tasks {
+		key := declareKey(req.Key, i)
+		if seq, ok := rs.keys[key]; ok && key != "" {
+			prev := rs.events[seq-1].Body.(*model.TaskDeclared).Spec
+			resp.Tasks[i] = prev.ID
+			resp.Seq = max(resp.Seq, seq)
+			if prev.Base != nil {
+				batchBases[prev.ID] = *prev.Base
+			} else {
+				batchBases[prev.ID] = rs.run.Base
+			}
+			continue
+		}
+		if err := e.validateTaskBase(tr); err != nil {
+			return api.DeclareResponse{}, err
+		}
+		if tr.Role != "" {
+			if _, ok := rs.run.Spec.Roles[tr.Role]; !ok {
+				return api.DeclareResponse{}, invalidf("task %s: unknown role %q", tr.ID, tr.Role)
+			}
+		}
+		raw := taskSpec(tr, rc.task)
+		if err := checkNewInputs(rs.run, nil, &raw); err != nil {
+			return api.DeclareResponse{}, err
+		}
+		if len(raw.From) > 0 {
+			inherited, err := sharedFromBase(rs.run.Base, raw.ID, raw.From, effectiveBase)
+			if err != nil {
+				return api.DeclareResponse{}, err
+			}
+			raw.Base = inherited
+		} else if raw.Base != nil && sameBase(*raw.Base, rs.run.Base) {
+			raw.Base = nil
+		}
+		spec := model.ResolveTaskWith(&rs.run.Spec, raw, model.ResolveOptions{
+			ReadOnly:    tr.ReadOnly,
+			MaxChildren: tr.MaxChildren,
+		})
+		if why := e.unrunnable(rs.run, &spec); why != "" {
+			return api.DeclareResponse{}, invalidf("%s", why)
+		}
+		if spec.Base != nil {
+			batchBases[spec.ID] = *spec.Base
+		} else {
+			batchBases[spec.ID] = rs.run.Base
+		}
+		evs = append(evs, model.Event{Actor: rc.actor(), Key: key, Body: &model.TaskDeclared{Spec: spec}})
+		resp.Tasks[i] = spec.ID
+	}
+	if len(evs) == 0 {
+		return resp, nil
+	}
+	seq, err := e.appendBatch(rs, evs)
+	if err != nil {
+		return api.DeclareResponse{}, apiError(err)
+	}
+	resp.Seq = max(resp.Seq, seq)
+	e.commit()
+	return resp, nil
+}
+
+func sameBase(a, b model.Base) bool {
+	return a.Commit == b.Commit && a.Tree == b.Tree
+}
+
+// Recheck the client's preflight under the writer lock. Inputs declared
+// earlier in this batch are still unstarted. The fold validates their IDs.
+func checkNewInputs(run *model.Run, consumer *model.Task, spec *model.TaskSpec) error {
+	for i, ids := range [][]model.TaskID{spec.From, spec.Ref} {
+		for _, id := range ids {
+			if src := run.Task(id); src != nil {
+				if err := run.CheckNewInput(consumer, src, i == 0); err != nil {
+					return apiError(err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func sharedFromBase(runBase model.Base, id model.TaskID, from []model.TaskID, lookup func(model.TaskID) (model.Base, bool)) (*model.Base, error) {
+	first, ok := lookup(from[0])
+	if !ok {
+		return nil, nil // unknown dep will be caught by model.checkDeclare/checkUpdate
+	}
+	for _, d := range from[1:] {
+		b, ok := lookup(d)
+		if !ok {
+			return nil, nil
+		}
+		if !sameBase(first, b) {
+			return nil, invalidf("task %s: from inputs %s and %s have different base snapshots (%s vs %s); cross-worktree or post-apply inputs with divergent bases cannot be merged via from (use ref, or spawn from one input instead)",
+				id, from[0], d, first.Commit, b.Commit)
+		}
+	}
+	if sameBase(first, runBase) {
+		return nil, nil
+	}
+	b := first
+	return &b, nil
+}
+
+// TaskPrompt returns a task's current prompt digest after verifying caller
+// authorization and expectedRev, so httpapi can construct PromptAppend safely.
+func (e *Engine) TaskPrompt(run model.RunID, c Caller, task model.TaskID, act Action, expectedRev uint64) (model.Digest, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return "", err
+	}
+	if err := rc.authorize(rs.run, act, task); err != nil {
+		return "", err
+	}
+	t := rs.run.Task(task)
+	if t == nil {
+		return "", notFound("no task %s in run %s", task, run)
+	}
+	if t.Spec.Kind != model.KindAgent {
+		return "", invalidf("task %s is not an agent task", task)
+	}
+	if expectedRev != t.SpecRev {
+		return "", conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, expectedRev)
+	}
+	return t.Spec.Prompt, nil
+}
+
+// UpdateTask updates an unstarted agent task in place (prompt, role, model,
+// resources, placement, dependencies, or hold gate).
+func (e *Engine) UpdateTask(run model.RunID, c Caller, task model.TaskID, req api.UpdateTaskRequest) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := rc.authorize(rs.run, ActUpdate, task); err != nil {
+		return 0, err
+	}
+	t := rs.run.Task(task)
+	if t == nil {
+		return 0, notFound("no task %s in run %s", task, run)
+	}
+	if t.Spec.Kind != model.KindAgent {
+		return 0, conflict("task %s is not an agent task", task)
+	}
+	if len(t.Attempts) > 0 {
+		return 0, conflict("task %s already has attempts; use retry to override and re-run", task)
+	}
+	if t.State.Terminal() || t.Accepted != nil {
+		return 0, conflict("task %s is %s", task, t.State)
+	}
+	for p := t.Spec.Parent; p != ""; {
+		pt := rs.run.Tasks[p]
+		if pt == nil {
+			break
+		}
+		if pt.State.Terminal() {
+			return 0, conflict("task %s: ancestor %s is %s", task, p, pt.State)
+		}
+		p = pt.Spec.Parent
+	}
+	if req.ExpectedRev != t.SpecRev {
+		return 0, conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, req.ExpectedRev)
+	}
+	spec, err := e.applyUpdateSpec(rs.run, rc.task, t, req)
+	if err != nil {
+		return 0, err
+	}
+	if err := checkNewInputs(rs.run, t, &spec); err != nil {
+		return 0, err
+	}
+	if why := e.unrunnable(rs.run, &spec); why != "" {
+		return 0, invalidf("%s", why)
+	}
+	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}})
+}
+
+func (e *Engine) applyUpdateSpec(run *model.Run, caller model.TaskID, t *model.Task, req api.UpdateTaskRequest) (model.TaskSpec, error) {
+	cur := t.Spec.Clone()
+	next, err := applyRoleHarnessOverrides(run, cur, specOverrides{
+		Role:         req.Role,
+		Harness:      req.Harness,
+		Model:        req.Model,
+		Effort:       req.Effort,
+		Prompt:       req.Prompt,
+		PromptSHA:    req.PromptSHA,
+		FromConflict: req.FromConflict,
+		MaxChildren:  req.MaxChildren,
+		Resources:    req.Resources,
+		Placement:    req.Placement,
+	}, true)
+	if err != nil {
+		return model.TaskSpec{}, err
+	}
+	if req.Title != nil {
+		next.Title = *req.Title
+	}
+	if req.Stage != nil {
+		next.Stage = *req.Stage
+	}
+	if req.Hold != nil {
+		next.Hold = *req.Hold
+	}
+	if req.Ref != nil {
+		next.Ref = slices.Clone(*req.Ref)
+	}
+	if req.DiffBase != nil {
+		next.DiffBase = *req.DiffBase
+	}
+	if req.DiffInputs != nil {
+		next.DiffInputs = slices.Clone(*req.DiffInputs)
+	}
+	if req.From != nil {
+		newFrom := slices.Clone(*req.From)
+		if len(cur.From) > 0 && len(newFrom) == 0 {
+			if caller != "" || req.Base == nil {
+				return model.TaskSpec{}, invalidf("task %s: clearing from requires an explicit replacement base snapshot from the Lead", cur.ID)
+			}
+			if err := e.validateBaseSnapshot(req.Base); err != nil {
+				return model.TaskSpec{}, err
+			}
+			next.From = nil
+			if sameBase(*req.Base, run.Base) {
+				next.Base = nil
+			} else {
+				b := *req.Base
+				next.Base = &b
+			}
+		} else if len(newFrom) > 0 {
+			if req.Base != nil {
+				return model.TaskSpec{}, invalidf("task %s: base and from cannot both be set", cur.ID)
+			}
+			inherited, err := sharedFromBase(run.Base, cur.ID, newFrom, func(id model.TaskID) (model.Base, bool) {
+				dt := run.Tasks[id]
+				if dt == nil {
+					return model.Base{}, false
+				}
+				return run.EffectiveBase(dt), true
+			})
+			if err != nil {
+				return model.TaskSpec{}, err
+			}
+			next.From = newFrom
+			next.Base = inherited
+		} else {
+			next.From = nil
+			if req.Base != nil {
+				if caller != "" {
+					return model.TaskSpec{}, invalidf("task %s: only the Lead may replace base directly", cur.ID)
+				}
+				if err := e.validateBaseSnapshot(req.Base); err != nil {
+					return model.TaskSpec{}, err
+				}
+				if sameBase(*req.Base, run.Base) {
+					next.Base = nil
+				} else {
+					b := *req.Base
+					next.Base = &b
+				}
+			}
+		}
+	} else if req.Base != nil {
+		if caller != "" {
+			return model.TaskSpec{}, invalidf("task %s: only the Lead may replace base directly", cur.ID)
+		}
+		if len(next.From) > 0 {
+			return model.TaskSpec{}, invalidf("task %s: base and from cannot both be set", cur.ID)
+		}
+		if err := e.validateBaseSnapshot(req.Base); err != nil {
+			return model.TaskSpec{}, err
+		}
+		if sameBase(*req.Base, run.Base) {
+			next.Base = nil
+		} else {
+			b := *req.Base
+			next.Base = &b
+		}
+	}
+	return next, nil
+}
+
+type specOverrides struct {
+	Role         *string
+	Harness      *string
+	Model        *string
+	Effort       *string
+	Prompt       *string
+	PromptSHA    model.Digest
+	FromConflict *string
+	MaxChildren  *int
+	Resources    *api.ResourcePatch
+	Placement    *api.PlacementPatch
+}
+
+func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverrides, allowMaxChildren bool) (model.TaskSpec, error) {
+	next := cur.Clone()
+	roleChanged := ov.Role != nil && *ov.Role != cur.Role
+	if roleChanged {
+		newRoleName := *ov.Role
+		if newRoleName != "" {
+			role, ok := run.Spec.Roles[newRoleName]
+			if !ok {
+				return model.TaskSpec{}, invalidf("task %s: unknown role %q", cur.ID, newRoleName)
+			}
+			if role.ReadOnly != nil && *role.ReadOnly != cur.ReadOnly {
+				return model.TaskSpec{}, invalidf("task %s: role %q sets read_only=%v, conflicting with immutable read_only=%v",
+					cur.ID, newRoleName, *role.ReadOnly, cur.ReadOnly)
+			}
+		}
+		next.Role = newRoleName
+		// Reset role-derived fields so the new role + run defaults take over cleanly.
+		next.Harness = ""
+		next.Model = ""
+		next.Models = nil
+		next.Effort = ""
+		next.Resources = model.Resources{}
+		next.Placement = model.Placement{}
+		if allowMaxChildren {
+			next.MaxChildren = 0
+		}
+	}
+	harnessChanged := ov.Harness != nil && *ov.Harness != cur.Harness
+	if ov.Harness != nil {
+		next.Harness = *ov.Harness
+		if !roleChanged && harnessChanged {
+			next.Model = ""
+			next.Models = nil
+			next.Effort = ""
+		}
+	}
+	if ov.Model != nil {
+		next.Model = *ov.Model
+		next.Models = nil
+	}
+	if ov.Effort != nil {
+		next.Effort = *ov.Effort
+	}
+	if ov.PromptSHA != "" {
+		next.Prompt = ov.PromptSHA
+	} else if ov.Prompt != nil {
+		sum := sha256.Sum256([]byte(*ov.Prompt))
+		next.Prompt = model.Digest(hex.EncodeToString(sum[:]))
+	}
+	if ov.FromConflict != nil {
+		next.FromConflict = *ov.FromConflict
+	}
+	if ov.Resources != nil {
+		if ov.Resources.CPU != nil {
+			next.Resources.CPU = *ov.Resources.CPU
+		}
+		if ov.Resources.MemoryMiB != nil {
+			next.Resources.MemoryMiB = *ov.Resources.MemoryMiB
+		}
+		if ov.Resources.PIDs != nil {
+			next.Resources.PIDs = *ov.Resources.PIDs
+		}
+		if ov.Resources.TimeoutSeconds != nil {
+			next.Resources.TimeoutSeconds = *ov.Resources.TimeoutSeconds
+		}
+	}
+	if ov.Placement != nil {
+		if ov.Placement.Node != nil {
+			next.Placement.Node = *ov.Placement.Node
+		}
+		if ov.Placement.Labels != nil {
+			if len(*ov.Placement.Labels) == 0 {
+				next.Placement.Labels = nil
+			} else {
+				next.Placement.Labels = maps.Clone(*ov.Placement.Labels)
+			}
+		}
+	}
+	ro := cur.ReadOnly
+	opts := model.ResolveOptions{ReadOnly: &ro}
+	if allowMaxChildren {
+		if ov.MaxChildren != nil {
+			v := *ov.MaxChildren
+			opts.MaxChildren = &v
+		} else if !roleChanged {
+			v := cur.MaxChildren
+			opts.MaxChildren = &v
+		}
+	} else {
+		v := cur.MaxChildren
+		opts.MaxChildren = &v
+	}
+	resolved := model.ResolveTaskWith(&run.Spec, next, opts)
+	return resolved, nil
+}
+
+// unrunnable refuses at declaration a task that no registered node could
+// ever take, so that it does not wait out the pending timeout for nothing.
+// What changes later (a node leaving, a login expiring) is left to the
+// unschedulable rule. Tasks the reconciler declares do not come this way.
+func (e *Engine) unrunnable(run *model.Run, spec *model.TaskSpec) string {
+	w := Want{Harness: harnessOf(spec), Model: spec.Model, Res: spec.Resources, Placement: spec.Placement, Pin: originPin(run)}
+	now, lease := e.now(), e.cfg.timing().Lease
+	return unrunnable(w, e.nodes, func(n *NodeState) bool { return n.Live(now, lease) })
+}
+
+func (e *Engine) validateTaskBase(tr api.TaskRequest) error {
+	if tr.Base == nil {
+		return nil
+	}
+	if tr.Kind != "" && tr.Kind != model.KindAgent {
+		return invalidf("base is only valid on agent tasks")
+	}
+	if len(tr.From) > 0 {
+		return invalidf("base and from cannot both be set")
+	}
+	return e.validateBaseSnapshot(tr.Base)
+}
+
+func (e *Engine) validateBaseSnapshot(b *model.Base) error {
+	if !b.Commit.Valid() || !b.Tree.Valid() {
+		return invalidf("base commit and tree must be valid git hashes")
+	}
+	if b.Head != "" && !b.Head.Valid() {
+		return invalidf("base head must be a valid git hash")
+	}
+	if e.cfg.HasCommit != nil && !e.cfg.HasCommit(b.Commit) {
+		return conflict("base commit %s is not in the object store; upload it first", b.Commit)
+	}
+	return nil
+}
+
+func taskSpec(tr api.TaskRequest, parent model.TaskID) model.TaskSpec {
+	prompt := tr.PromptSHA
+	if prompt == "" && tr.Prompt != "" {
+		sum := sha256.Sum256([]byte(tr.Prompt))
+		prompt = model.Digest(hex.EncodeToString(sum[:]))
+	}
+	var base *model.Base
+	if tr.Base != nil && tr.Base.Commit != "" && tr.Base.Tree != "" {
+		b := *tr.Base
+		base = &b
+	}
+	return model.TaskSpec{
+		ID: tr.ID, Kind: tr.Kind, Title: tr.Title, Role: tr.Role, Track: tr.Track, Stage: tr.Stage,
+		Isolated: tr.Isolated, Hold: tr.Hold,
+		Parent: parent, Base: base, From: slices.Clone(tr.From), FromConflict: tr.FromConflict,
+		Ref: slices.Clone(tr.Ref), DiffBase: tr.DiffBase, DiffInputs: slices.Clone(tr.DiffInputs),
+		Harness: tr.Harness, Model: tr.Model, Effort: tr.Effort, Prompt: prompt, SkipChecks: tr.SkipChecks,
+		Check: tr.Check, Command: tr.Command, Offline: tr.Offline != nil && *tr.Offline,
+		Resources: tr.Resources, Placement: tr.Placement,
+	}
+}
+
+// Cancel cancels a task; the reconciler cascades to its descendants and
+// dependents.
+func (e *Engine) Cancel(run model.RunID, c Caller, task model.TaskID, reason string) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := rc.authorize(rs.run, ActCancel, task); err != nil {
+		return 0, err
+	}
+	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskCancelled{Task: task, Reason: reason}})
+}
+
+// AcceptTask permanently promotes a terminal non-done agent task's partial
+// output so downstream tasks can consume it while keeping its true state.
+func (e *Engine) AcceptTask(run model.RunID, c Caller, task model.TaskID, req api.AcceptTaskRequest) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := rc.authorize(rs.run, ActAccept, task); err != nil {
+		return 0, err
+	}
+	t := rs.run.Task(task)
+	if t == nil {
+		return 0, notFound("no task %s in run %s", task, run)
+	}
+	if req.Attempt == "" {
+		return 0, invalidf("attempt is required")
+	}
+	dec := rs.run.Deciding(t)
+	if dec == nil || dec.ID != req.Attempt {
+		return 0, conflict("attempt %s is not the deciding attempt of task %s", req.Attempt, task)
+	}
+	if err := rs.run.CheckAcceptance(t); err != nil {
+		return 0, apiError(err)
+	}
+	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskAccepted{
+		Task: task, Attempt: req.Attempt, Reason: req.Reason,
+	}})
+}
+
+// Retry creates a new attempt of a task that is not done, not cancelled, not
+// accepted, not applied and has no live attempt. When req carries spec
+// overrides, task.updated and attempt.created are appended atomically.
+func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.RetryRequest) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := rc.authorize(rs.run, ActRetry, task); err != nil {
+		return 0, err
+	}
+	t := rs.run.Task(task)
+	if t == nil {
+		return 0, notFound("no task %s in run %s", task, run)
+	}
+	if anc, st := rs.run.SettledAncestor(task); anc != "" {
+		return 0, conflict("cannot retry %s: ancestor %s is %s", task, anc, st)
+	}
+	from, ref, ok := rs.run.WinningInputs(task)
+	if !ok {
+		return 0, conflict("task %s is blocked on %v", task, t.BlockedOn)
+	}
+	if req.HasOverrides() {
+		if t.Spec.Kind != model.KindAgent {
+			return 0, invalidf("spec overrides are only valid on agent tasks")
+		}
+		if req.ExpectedRev != t.SpecRev {
+			return 0, conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, req.ExpectedRev)
+		}
+		spec, err := applyRoleHarnessOverrides(rs.run, t.Spec, specOverrides{
+			Role:         req.Role,
+			Harness:      req.Harness,
+			Model:        req.Model,
+			Effort:       req.Effort,
+			Prompt:       req.Prompt,
+			PromptSHA:    req.PromptSHA,
+			FromConflict: req.FromConflict,
+			Resources:    req.Resources,
+			Placement:    req.Placement,
+		}, false)
+		if err != nil {
+			return 0, err
+		}
+		if why := e.unrunnable(rs.run, &spec); why != "" {
+			return 0, invalidf("%s", why)
+		}
+		newRev := rs.run.Seq + 1
+		evs := []model.Event{
+			{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}},
+			{Actor: rc.actor(), Body: &model.AttemptCreated{
+				Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
+				Cause: model.CauseManual, SpecRev: newRev, From: from, Ref: ref,
+			}},
+		}
+		seq, err := e.appendBatch(rs, evs)
+		if err != nil {
+			return 0, apiError(err)
+		}
+		e.commit()
+		return seq, nil
+	}
+	if req.ExpectedRev != 0 && req.ExpectedRev != t.SpecRev {
+		return 0, conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, req.ExpectedRev)
+	}
+	body := &model.AttemptCreated{
+		Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
+		Cause: model.CauseManual, SpecRev: t.SpecRev, From: from, Ref: ref,
+	}
+	return e.write(rs, model.Event{Actor: rc.actor(), Body: body})
+}
+
+// Post posts a message, resolving its address into recipients.
+func (e *Engine) Post(run model.RunID, c Caller, req api.MessageRequest) (api.MessageResponse, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return api.MessageResponse{}, err
+	}
+	if err := rc.authorize(rs.run, ActPost, ""); err != nil {
+		return api.MessageResponse{}, err
+	}
+	key := messageKey(req.Key)
+	if seq, ok := rs.keys[key]; ok && key != "" {
+		return api.MessageResponse{ID: rs.events[seq-1].Body.(*model.MessagePosted).ID, Seq: seq}, nil
+	}
+	sender := rc.sender()
+	if req.Kind == model.MsgAnswer {
+		if req.ReplyTo == "" {
+			return api.MessageResponse{}, invalidf("answer requires reply_to")
+		}
+		var q *model.Message
+		for i := range rs.run.Messages {
+			if rs.run.Messages[i].ID == req.ReplyTo {
+				q = &rs.run.Messages[i]
+				break
+			}
+		}
+		if q == nil {
+			return api.MessageResponse{}, notFound("no message %q in run %s", req.ReplyTo, run)
+		}
+		if err := canAnswerQuestion(rs.run, *q, sender); err != nil {
+			return api.MessageResponse{}, err
+		}
+	}
+	to, err := recipients(rs.run, sender, req.To, req.Kind)
+	if err != nil {
+		return api.MessageResponse{}, err
+	}
+	body := &model.MessagePosted{
+		ID: messageID(rs.run.Seq + 1), From: sender, To: req.To, Recipients: to,
+		Kind: req.Kind, ReplyTo: req.ReplyTo, Body: req.Body, Artifacts: req.Artifacts,
+	}
+	seq, err := e.write(rs, model.Event{Actor: rc.actor(), Key: key, Body: body})
+	if err != nil {
+		return api.MessageResponse{}, err
+	}
+	return api.MessageResponse{ID: body.ID, Seq: seq}, nil
+}
+
+// Applied records that a member applied a patch to a specific checkout.
+func (e *Engine) Applied(run model.RunID, c Caller, req api.AppliedRequest) (uint64, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return 0, err
+	}
+	if err := rc.authorize(rs.run, ActApplied, ""); err != nil {
+		return 0, err
+	}
+	if len(req.Tasks) == 0 {
+		return 0, invalidf("integration names no tasks")
+	}
+	target := req.Tasks[len(req.Tasks)-1]
+	t := rs.run.Tasks[target]
+	if t == nil {
+		return 0, notFound("no task %s in run %s", target, run)
+	}
+	attemptID := req.Attempt
+	if attemptID != "" {
+		a := rs.run.Attempt(attemptID)
+		if a == nil || a.Task != target {
+			return 0, conflict("attempt %s does not belong to task %s", attemptID, target)
+		}
+		if dec := rs.run.Deciding(t); dec != nil && dec.ID != attemptID && t.Winner != attemptID {
+			return 0, conflict("attempt %s is no longer the deciding attempt of %s (now %s); refresh and retry", attemptID, target, dec.ID)
+		}
+	}
+	tasks := slices.Clone(req.Tasks)
+	if attemptID != "" {
+		if a := rs.run.Attempt(attemptID); a != nil {
+			tasks = append(mergedPredecessors(rs.run, t, a), target)
+		}
+	}
+	body := &model.IntegrationApplied{
+		Tasks: tasks, Attempt: attemptID, Patch: req.Patch, Checkout: req.Checkout, Head: req.Head,
+	}
+	// Checkout-scoped idempotency key: two worktrees applying the same patch
+	// each record an independent receipt, while a retry in the same checkout is
+	// idempotent.
+	key := fmt.Sprintf("applied/%s/%s/%s/%s", target, attemptID, req.Patch, req.Checkout)
+	return e.write(rs, model.Event{Actor: rc.actor(), Key: key, Body: body})
+}
+
+func mergedPredecessors(run *model.Run, t *model.Task, a *model.Attempt) []model.TaskID {
+	var out []model.TaskID
+	seen := map[model.TaskID]bool{t.Spec.ID: true}
+	var walk func(*model.Attempt)
+	walk = func(cur *model.Attempt) {
+		if cur == nil {
+			return
+		}
+		demoted := make(map[model.TaskID]bool, len(cur.Demoted))
+		for _, d := range cur.Demoted {
+			demoted[d] = true
+		}
+		for _, in := range cur.From {
+			if demoted[in.Task] || seen[in.Task] {
+				continue
+			}
+			p := run.Tasks[in.Task]
+			if p == nil {
+				continue
+			}
+			seen[in.Task] = true
+			pa := run.Attempt(in.Attempt)
+			if pa == nil {
+				pa = run.Deciding(p)
+			}
+			walk(pa)
+			if p.State == model.StateDone || (p.Accepted != nil && pa != nil && pa.Result != nil && pa.Result.Patch != nil) {
+				out = append(out, in.Task)
+			}
+		}
+	}
+	walk(a)
+	return out
+}

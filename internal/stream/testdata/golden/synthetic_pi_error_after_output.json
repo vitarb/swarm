@@ -1,0 +1,95 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "agent_start",
+   "summary": "Pi agent started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn_start",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "Early partial step",
+   "text": "Early partial step",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "provider overloaded",
+   "text": "provider overloaded",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": 10,
+    "output_tokens": 0
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi failed",
+   "text": "provider overloaded",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_pi_error_after_output.jsonl",
+ "harness": "pi",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Early partial step",
+  "first_event_ms": 500,
+  "last_action": "Early partial step",
+  "last_error_msg": "provider overloaded",
+  "last_tool_name": "",
+  "phase": "finishing",
+  "result_is_error": true,
+  "tool_calls": 0,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": 10,
+   "output_tokens": 0
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": true,
+  "last_error_msg": "provider overloaded",
+  "last_message_text": "Early partial step",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": true,
+  "turn_completed": null
+ },
+ "validation": {
+  "error": "RuntimeError",
+  "message": "pi emitted an error event after the last recorded message: provider overloaded; refusing to publish incomplete output (see events.jsonl)",
+  "ok": false
+ }
+}

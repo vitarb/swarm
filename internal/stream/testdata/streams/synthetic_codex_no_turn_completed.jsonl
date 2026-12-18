@@ -1,0 +1,4 @@
+{"type": "thread.started"}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "Working on it..."}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "bash -lc 'sleep 100'"}}

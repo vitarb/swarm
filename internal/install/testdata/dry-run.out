@@ -1,0 +1,16 @@
+claude   mcp     would register swarm -> /opt/sw/bin/swarm mcp
+claude   skill   would write ~/.claude/skills/swarm/SKILL.md
+claude   hook    would register UserPromptSubmit in ~/.claude/settings.json
+codex    mcp     would register swarm in ~/.codex/config.toml
+codex    skill   would write ~/.codex/skills/swarm/SKILL.md
+codex    hook    would register UserPromptSubmit in ~/.codex/hooks.json (approve in Codex with /hooks)
+agy      mcp     would register swarm in ~/.gemini/config/mcp_config.json
+agy      skill   would write ~/.gemini/config/skills/swarm/SKILL.md
+agy      hook    would register swarm in ~/.gemini/config/hooks.json
+pi       mcp     would register swarm in ~/.pi/agent/mcp.json
+pi       skill   would write ~/.pi/agent/skills/swarm/SKILL.md
+pi       hook    would write ~/.pi/agent/extensions/swarm-context.js
+opencode mcp     would register swarm in ~/.config/opencode/opencode.json
+opencode skill   would write ~/.config/opencode/skills/swarm/SKILL.md
+bin      link    would link ~/.local/bin/swarm -> /opt/sw/bin/swarm
+systemd  service would enable ~/.config/systemd/user/swarm.service

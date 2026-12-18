@@ -1,0 +1,284 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "init",
+   "summary": "AgY session ready",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "run_command: python3 -m unittest",
+   "text": "",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:error",
+   "summary": "tool failed: access denied",
+   "text": "access denied",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "read_file: /share/missing1",
+   "text": "",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "step_update:tool:active",
+   "summary": "read_file: /share/missing2",
+   "text": "",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "read_file failed: ENOENT: file does not exist: /share/missing2",
+   "text": "ENOENT: file does not exist: /share/missing2",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "read_file failed: ENOENT: no such file: /share/missing1",
+   "text": "ENOENT: no such file: /share/missing1",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:cancelled",
+   "summary": "run_command failed: cancelled",
+   "text": "cancelled",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:failed",
+   "summary": "run_command failed: build broke",
+   "text": "build broke",
+   "tool_name": "run_command",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "write_file failed: ENOENT: gone: /b",
+   "text": "ENOENT: gone: /b",
+   "tool_name": "write_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:done",
+   "summary": "t failed: line one",
+   "text": "line one\nline two",
+   "tool_name": "t",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:error",
+   "summary": "t failed: ENOENT: file does not exist: /x",
+   "text": "ENOENT: file does not exist: /x",
+   "tool_name": "t",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "step_update:tool:error",
+   "summary": "t failed: ENOENT: Not Found: /y",
+   "text": "ENOENT: Not Found: /y",
+   "tool_name": "t",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_call",
+   "summary": "read_file: /share/call-path",
+   "text": "",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_result",
+   "summary": "read_file failed: ENOENT: not found: /share/call-path",
+   "text": "ENOENT: not found: /share/call-path",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_result",
+   "summary": "read_file failed: ENOENT: /share/payload-path",
+   "text": "ENOENT: /share/payload-path",
+   "tool_name": "read_file",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_call",
+   "summary": "edit: /e",
+   "text": "",
+   "tool_name": "edit",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_result",
+   "summary": "edit failed: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "tool_name": "edit",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_call",
+   "summary": "grep: /g",
+   "text": "",
+   "tool_name": "grep",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_result",
+   "summary": "tool failed: boom",
+   "text": "boom\nsecond: /g",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "function_call",
+   "summary": "fn",
+   "text": "",
+   "tool_name": "fn",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_end",
+   "raw_type": "function_response",
+   "summary": "tool completed",
+   "text": "",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "tool_end",
+   "raw_type": "tool_end",
+   "summary": "tool failed: oops: /args-path",
+   "text": "oops: /args-path",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "result",
+   "summary": "AgY result: SUCCESS",
+   "text": "AgY done.",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": 0,
+    "output_tokens": 0
+   },
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_agy_tool_error.jsonl",
+ "harness": "agy",
+ "idle_lines": 1,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "AgY done.",
+  "first_event_ms": 500,
+  "last_action": "tool failed: oops: /args-path",
+  "last_error_msg": "",
+  "last_tool_name": "fn",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 7,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": 0,
+   "output_tokens": 0
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "",
+  "last_result_text": "AgY done.",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "AgY done.",
+  "ok": true
+ }
+}

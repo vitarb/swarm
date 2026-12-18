@@ -1,0 +1,125 @@
+package repo
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/vitarb/swarm/internal/model"
+)
+
+const maxPatchPaths = 64
+
+// SnapshotWorkspace captures a running workspace into a kept commit anchored at
+// ws.Start without computing a diff patch.
+func (s *Store) SnapshotWorkspace(ctx context.Context, ws Workspace) (Snapshot, error) {
+	snap, _, err := s.snapshotWorkspace(ctx, ws, "child-base", true)
+	return snap, err
+}
+
+// Result snapshots ws with its start commit as parent. The patch covers the
+// full change from the run base, including any results ws started from.
+// The second value lists unsafe symlinks and special files left out.
+func (s *Store) Result(ctx context.Context, ws Workspace, base model.GitHash, patch io.Writer) (model.Patch, []string, error) {
+	baseTree, err := s.TreeOf(ctx, base)
+	if err != nil {
+		return model.Patch{}, nil, err
+	}
+	snap, _, err := s.snapshotWorkspace(ctx, ws, "result", true)
+	if err != nil {
+		return model.Patch{}, nil, err
+	}
+	p := model.Patch{Commit: snap.Commit, Tree: snap.Tree}
+	if p.Digest, p.Bytes, err = s.writePatch(ctx, baseTree, snap.Tree, patch); err != nil {
+		return model.Patch{}, nil, err
+	}
+	if snap.Tree != baseTree {
+		if err := s.diffStat(ctx, baseTree, snap.Tree, &p); err != nil {
+			return model.Patch{}, nil, err
+		}
+	}
+	return p, snap.Skipped, nil
+}
+
+// VerifyPatch checks the approved SHA-256 against the same base and result
+// commits that Apply will merge into the checkout.
+func (s *Store) VerifyPatch(ctx context.Context, base, result model.GitHash, digest model.Digest) error {
+	trees, err := s.trees(ctx, base, result)
+	if err != nil {
+		return err
+	}
+	got, _, err := s.writePatch(ctx, trees[0], trees[1], io.Discard)
+	if err != nil {
+		return err
+	}
+	if got != digest {
+		return fmt.Errorf("repo: result %s has patch %s, not the approved %s", result, got, digest)
+	}
+	return nil
+}
+
+// writePatch streams `git diff --binary --full-index` from one tree to
+// another and returns its SHA-256 and size. --full-index makes the bytes
+// independent of how many objects the store holds:
+// abbreviated hashes grow with the object count.
+func (s *Store) writePatch(ctx context.Context, from, to model.GitHash, w io.Writer) (model.Digest, int64, error) {
+	h := sha256.New()
+	count := &countWriter{}
+	if from != to {
+		g := s.git("diff", "--no-ext-diff", "--binary", "--full-index", string(from), string(to))
+		if w == nil {
+			w = io.Discard
+		}
+		g.stdout = io.MultiWriter(w, h, count)
+		if err := g.run(ctx); err != nil {
+			return "", 0, err
+		}
+	}
+	return model.Digest(hex.EncodeToString(h.Sum(nil))), count.n, nil
+}
+
+// diffStat fills the file count, line counts, and changed paths (sorted,
+// capped at maxPatchPaths). Renames count as a delete and an add, so both
+// paths appear in the changed-file list; binary files count as changed files
+// without lines.
+func (s *Store) diffStat(ctx context.Context, from, to model.GitHash, p *model.Patch) error {
+	out, err := s.git("diff", "--no-ext-diff", "--no-renames", "--numstat", "-z", string(from), string(to)).output(ctx)
+	if err != nil {
+		return err
+	}
+	var paths []string
+	for _, rec := range splitZ(out) {
+		f := strings.SplitN(rec, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		p.Files++
+		ins, _ := strconv.Atoi(f[0]) // "-" for binary files
+		del, _ := strconv.Atoi(f[1])
+		p.Insertions += ins
+		p.Deletions += del
+		if f[2] != "" {
+			paths = append(paths, f[2])
+		}
+	}
+	if len(paths) > 0 {
+		slices.Sort(paths)
+		if len(paths) > maxPatchPaths {
+			paths = paths[:maxPatchPaths]
+		}
+		p.Paths = paths
+	}
+	return nil
+}
+
+type countWriter struct{ n int64 }
+
+func (c *countWriter) Write(b []byte) (int, error) {
+	c.n += int64(len(b))
+	return len(b), nil
+}

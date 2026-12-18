@@ -1,0 +1,16 @@
+claude   mcp     removed swarm
+claude   skill   removed ~/.claude/skills/swarm/SKILL.md
+claude   hook    removed UserPromptSubmit from ~/.claude/settings.json
+codex    mcp     removed swarm from ~/.codex/config.toml
+codex    skill   removed ~/.codex/skills/swarm/SKILL.md
+codex    hook    removed UserPromptSubmit from ~/.codex/hooks.json
+agy      mcp     removed swarm from ~/.gemini/config/mcp_config.json
+agy      skill   removed ~/.gemini/config/skills/swarm/SKILL.md
+agy      hook    removed swarm from ~/.gemini/config/hooks.json
+pi       mcp     removed swarm from ~/.pi/agent/mcp.json
+pi       skill   removed ~/.pi/agent/skills/swarm/SKILL.md
+pi       hook    removed ~/.pi/agent/extensions/swarm-context.js
+opencode mcp     removed swarm from ~/.config/opencode/opencode.json
+opencode skill   removed ~/.config/opencode/skills/swarm/SKILL.md
+bin      link    removed ~/.local/bin/swarm
+Restart running harness sessions to drop the tools.

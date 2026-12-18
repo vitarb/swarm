@@ -1,0 +1,70 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "Partial",
+   "text": "Partial",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "turn.failed",
+   "summary": "quota exhausted",
+   "text": "quota exhausted",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_codex_turn_failed.jsonl",
+ "harness": "codex",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Partial",
+  "first_event_ms": 500,
+  "last_action": "Partial",
+  "last_error_msg": "quota exhausted",
+  "last_tool_name": "",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": true,
+  "last_error_msg": "quota exhausted",
+  "last_message_text": "Partial",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": false
+ },
+ "validation": {
+  "error": "RuntimeError",
+  "message": "codex exited before turn.completed: quota exhausted; refusing to publish incomplete progress output (see events.jsonl)",
+  "ok": false
+ }
+}

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "other": {
+      "command": "x",
+      "args": ["<&>"]
+    },
+    "swarm": {
+      "command": "/opt/sw/bin/swarm",
+      "args": [
+        "mcp"
+      ],
+      "exposure": "direct"
+    }
+  },
+  "theme": "dark"
+}

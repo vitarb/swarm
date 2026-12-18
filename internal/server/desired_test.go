@@ -1,0 +1,134 @@
+package server
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/vitarb/swarm/internal/model"
+)
+
+func TestMustStop(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(b *rb) model.AttemptID
+		stop  bool
+	}{
+		{"running, nothing happened", func(b *rb) model.AttemptID { b.agent("a").running("a", "n1"); return "r1-1" }, false},
+		{"task cancelled", func(b *rb) model.AttemptID { b.agent("a").running("a", "n1").cancel("a"); return "r1-1" }, true},
+		{"run closed", func(b *rb) model.AttemptID { b.agent("a").running("a", "n1").close(); return "r1-1" }, true},
+		{"another attempt won", func(b *rb) model.AttemptID {
+			b.agent("a").running("a", "n1").lose("r1-1").attempt("a", model.CauseLost).place("r1-2", "n2").
+				start("r1-2").finish("r1-1", model.OutcomeDone)
+			return "r1-2"
+		}, true},
+		{"lost, still running, nobody won", func(b *rb) model.AttemptID {
+			b.agent("a").running("a", "n1").lose("r1-1").attempt("a", model.CauseLost)
+			return "r1-1"
+		}, false},
+		{"another task done", func(b *rb) model.AttemptID {
+			b.agent("a").done("a").agent("b").running("b", "n1")
+			return "r1-2"
+		}, false},
+	}
+	for _, tt := range tests {
+		b := newRB(t, testSpec())
+		a := tt.build(b)
+		if got := MustStop(b.run, b.run.Attempt(a)); got != tt.stop {
+			t.Errorf("%s: MustStop = %v, want %v", tt.name, got, tt.stop)
+		}
+	}
+}
+
+func TestOwed(t *testing.T) {
+	b := newRB(t, testSpec())
+	b.agent("a").agent("b")
+	post := func(id, to string, recips ...string) {
+		b.do(&model.MessagePosted{ID: id, From: "lead", To: to, Recipients: recips, Kind: model.MsgNote})
+	}
+	post("m1", "a", "a")             // seq 4
+	post("m2", "children", "a", "b") // seq 5
+	post("m3", "b", "b")             // seq 6
+	ids := func(ms []model.Message) []string {
+		var out []string
+		for _, m := range ms {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	tests := []struct {
+		task      model.TaskID
+		confirmed uint64
+		want      []string
+	}{
+		{"a", 0, []string{"m1", "m2"}},
+		{"a", 4, []string{"m2"}},
+		{"a", 5, nil},
+		{"b", 0, []string{"m2", "m3"}},
+		{"b", 6, nil},
+	}
+	for _, tt := range tests {
+		if got := ids(Owed(b.run, tt.task, tt.confirmed)); !slices.Equal(got, tt.want) {
+			t.Errorf("Owed(%s, %d) = %v, want %v", tt.task, tt.confirmed, got, tt.want)
+		}
+	}
+}
+
+func TestAssignmentPinsInputs(t *testing.T) {
+	b := newRB(t, testSpec())
+	b.agent("a").done("a").agent("r").running("r", "n1")
+	b.do(&model.AttemptFinished{Attempt: "r1-2", Outcome: model.OutcomeDone, Patch: donePatch("r"),
+		Published: []model.File{{Path: "notes.md", Digest: dg("notes"), Size: 5}}})
+	s := agentSpec("b", "a")
+	s.Ref = []model.TaskID{"r"}
+	b.declare(s).attempt("b", model.CauseInitial).place("r1-3", "n1")
+	asg := assignment(b.run, b.run.Attempt("r1-3"))
+	if asg.Run != "r1" || asg.Attempt != "r1-3" || asg.N != 1 || asg.Epoch != 1 || asg.Task.ID != "b" {
+		t.Errorf("assignment header %+v", asg)
+	}
+	if len(asg.From) != 1 || asg.From[0].Attempt != "r1-1" || asg.From[0].Tree != donePatch("r1-1").Tree {
+		t.Errorf("from = %+v", asg.From)
+	}
+	if len(asg.Inputs) != 1 || asg.Inputs[0].Task != "r" || asg.Inputs[0].Files[0].Path != "notes.md" {
+		t.Errorf("inputs = %+v", asg.Inputs)
+	}
+}
+
+func TestInputFiles(t *testing.T) {
+	answer, patch, notes, other := dg("answer"), dg("patch"), dg("notes"), dg("other")
+	paths := func(fs []model.File) (out []string) {
+		for _, f := range fs {
+			out = append(out, f.Path+"="+string(f.Digest))
+		}
+		return out
+	}
+	tests := []struct {
+		name string
+		r    *model.AttemptFinished
+		want []string
+	}{
+		{"not finished", nil, nil},
+		{"nothing to hand over", &model.AttemptFinished{}, nil},
+		{"answer only", &model.AttemptFinished{Result: answer}, []string{"result.md=" + string(answer)}},
+		{"answer and patch first", &model.AttemptFinished{
+			Result:    answer,
+			Patch:     &model.Patch{Digest: patch, Bytes: 42},
+			Published: []model.File{{Path: "notes.md", Digest: notes}},
+		}, []string{"result.md=" + string(answer), "diff.patch=" + string(patch), "notes.md=" + string(notes)}},
+		{"empty patch omitted", &model.AttemptFinished{
+			Result: answer,
+			Patch:  &model.Patch{Digest: patch, Bytes: 0},
+		}, []string{"result.md=" + string(answer)}},
+		{"a published result.md gives way to the answer", &model.AttemptFinished{Result: answer,
+			Published: []model.File{{Path: "result.md", Digest: other}}}, []string{"result.md=" + string(answer)}},
+		{"a published diff.patch gives way to the patch", &model.AttemptFinished{
+			Patch:     &model.Patch{Digest: patch, Bytes: 12},
+			Published: []model.File{{Path: "diff.patch", Digest: other}}}, []string{"diff.patch=" + string(patch)}},
+		{"a published result.md stands without an answer", &model.AttemptFinished{
+			Published: []model.File{{Path: "result.md", Digest: other}}}, []string{"result.md=" + string(other)}},
+	}
+	for _, tt := range tests {
+		if got := paths(inputFiles(tt.r)); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

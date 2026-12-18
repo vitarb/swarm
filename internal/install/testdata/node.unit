@@ -1,0 +1,11 @@
+# written by `swarm node join`; `swarm node leave` removes it
+[Unit]
+Description=swarm node
+
+[Service]
+ExecStart=/opt/sw/bin/swarm node
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

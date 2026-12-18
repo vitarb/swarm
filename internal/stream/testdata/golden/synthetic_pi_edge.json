@@ -1,0 +1,144 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "kept",
+   "text": "kept",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "message_end",
+   "summary": "plain string content",
+   "text": "plain string content",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "message_end",
+   "summary": "Pi model error",
+   "text": "Pi model error",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "message_end",
+   "summary": "Turn usage",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 1,
+    "cache_write_tokens": 0,
+    "input_tokens": 4,
+    "output_tokens": 2
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_execution_start",
+   "summary": "fallback: /x",
+   "text": "",
+   "tool_name": "fallback",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "tool_execution_start",
+   "summary": "tool",
+   "text": "",
+   "tool_name": "tool",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi completed",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi completed",
+   "text": "real",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": true,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi failed",
+   "text": "Pi model error",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "result",
+   "raw_type": "agent_end",
+   "summary": "Pi completed",
+   "text": "Edge final",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_pi_edge.jsonl",
+ "harness": "pi",
+ "idle_lines": 2,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Edge final",
+  "first_event_ms": 500,
+  "last_action": "tool",
+  "last_error_msg": "Pi model error",
+  "last_tool_name": "tool",
+  "phase": "finishing",
+  "result_is_error": false,
+  "tool_calls": 2,
+  "turn_count": 0,
+  "usage": {
+   "cache_read_tokens": 1,
+   "cache_write_tokens": 0,
+   "input_tokens": 4,
+   "output_tokens": 2
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "Pi model error",
+  "last_message_text": "plain string content",
+  "last_result_text": "Edge final",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": null
+ },
+ "validation": {
+  "final_text": "Edge final",
+  "ok": true
+ }
+}

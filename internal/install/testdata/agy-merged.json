@@ -1,0 +1,18 @@
+{
+  "zeta": 1,
+  "alpha": {"nested": [1,2]},
+  "mcpServers": {
+    "swarm": {
+      "command": "/opt/sw/bin/swarm",
+      "args": [
+        "mcp"
+      ],
+      "timeoutSeconds": 3600,
+      "tools": {
+        "wait_agents": {
+          "background": "off"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{"type": "thread.started"}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "nl -ba src/swarm/trace.py | sed -n '594,625p'; rg -n 'def missing' src/", "exit_code": 1, "aggregated_output": "531 except BrokenPipeError:"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "sh -c 'echo setup\nenv LC_ALL=C grep missing input 2>/dev/null; '", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "LC_ALL=C fgrep 'a; b\n&& c' input", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "python3 -m unittest && rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "pytest; rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "cargo test | rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "swarm-check pytest; rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n foo || grep foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n '[' src/", "exit_code": 2, "stderr": "rg: regex parse error"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg foo", "exit_code": -1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "set -e; python3 fail.py; rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "set -o errexit\nrg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "set -uxe; rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "cat <<EOF\nrg -n foo\nEOF\nrg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n foo", "exit_code": 1, "stderr": "rg: missing: No such file"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "grep foo input", "exit_code": 1, "output": "grep: input: Permission denied"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n foo", "exit_code": 1, "aggregated_output": "AssertionError: stop"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n foo", "exit_code": 1, "output": "swarm-check: failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n foo", "exit_code": 1, "stderr": "bash: rg: command not found"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "command python3 -c 'raise SystemExit(1)'; grep never /dev/null", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "false; grep never /dev/null", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "sed -i 's/a/b/' file.py; rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "echo hi > out.txt; rg -n foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "cat a 2>/dev/null; rg foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "grep foo file 2>/dev/null", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/sed --in-place x f; rg foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "find . -name x -delete; rg foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "env A=1 B_2=x rg foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "env A=1", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n 'unclosed", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg -n \"a\\\"b\" src", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg foo |", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "ls | rg foo", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg foo ; ", "exit_code": 1}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg foo", "exit_code": 1, "aggregated_output": "  raise ValueError('x')"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg foo", "exit_code": 1, "aggregated_output": "  TypeError: bad"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "rg foo", "exit_code": 1, "aggregated_output": "error[E0425]: x"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "Traceback:\nAssertionError: wrong value\n\nswarm-check: failed\n"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "stderr": "could not open input.txt\nswarm-check: failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "output": "ERROR: missing dependency\ncleanup completed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "148 except OSError:\nPermission denied"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "0 failures in setup\nRuntimeError: boom\n0 errors"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "stderr": "fatal: bad revision", "aggregated_output": "AssertionError: other"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "148 except OSError:\n  raise RuntimeError(\"fail\")\n\"error\": \"failure\",\nitem.get(\"error\")\nswarm-check: failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "148 except OSError:"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "SWARM-CHECK: FAILED loudly\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "aggregated_output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "/usr/bin/bash -lc 'python3 -m unittest long_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_modulelong_test_module'", "exit_code": 1, "output": "   \n\t\nonly line"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  /usr/bin/bash -lc 'set -o pipefail\n\npython3 -m unittest'  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  /usr/bin/bash -lc 'set -o pipefail\n\npython3 -m unittest'  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  /bin/bash -lc \"set -o pipefail\n\npython3 -m unittest\"  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  /bin/bash -lc \"set -o pipefail\n\npython3 -m unittest\"  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  bash -lc 'set -o pipefail\n\npython3 -m unittest'  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  bash -lc 'set -o pipefail\n\npython3 -m unittest'  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  sh -c \"set -o pipefail\n\npython3 -m unittest\"  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  sh -c \"set -o pipefail\n\npython3 -m unittest\"  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  bash  -c 'set -o pipefail\n\npython3 -m unittest'  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  bash  -c 'set -o pipefail\n\npython3 -m unittest'  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  /bin/sh -lc xset -o pipefail\n\npython3 -m unittestx  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  /bin/sh -lc xset -o pipefail\n\npython3 -m unittestx  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.started", "item": {"type": "command_execution", "command": "  zsh -lc 'set -o pipefail\n\npython3 -m unittest'  "}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "  zsh -lc 'set -o pipefail\n\npython3 -m unittest'  ", "exit_code": 0, "aggregated_output": "ERROR: expected"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "bash -lc 'a' 'b'", "exit_code": 2, "stderr": "boom failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "bash -lc 'unclosed", "exit_code": 2, "stderr": "boom failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "bash -lc \"x \\\"y\\\" \\z\"", "exit_code": 2, "stderr": "boom failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "bash -lc 'echo \"héllo wörld\"'", "exit_code": 2, "stderr": "boom failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": "bash -lc ''", "exit_code": 2, "stderr": "boom failed"}}
+{"type": "item.completed", "item": {"type": "command_execution", "command": " bash -lc 'x' ", "exit_code": 2, "stderr": "boom failed"}}
+{"type": "item.started", "item": {"type": "file_change", "changes": [{"path": "a.py", "kind": "update"}]}}
+{"type": "item.completed", "item": {"type": "file_change", "status": "completed", "changes": [{"path": "a.py"}]}}
+{"type": "item.completed", "item": {"type": "agent_message", "text": "All commands ran."}}
+{"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}

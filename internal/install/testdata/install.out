@@ -1,0 +1,16 @@
+claude   mcp     registered swarm -> /opt/sw/bin/swarm mcp
+claude   skill   wrote ~/.claude/skills/swarm/SKILL.md
+claude   hook    registered UserPromptSubmit in ~/.claude/settings.json
+codex    mcp     registered swarm in ~/.codex/config.toml
+codex    skill   wrote ~/.codex/skills/swarm/SKILL.md
+codex    hook    registered UserPromptSubmit in ~/.codex/hooks.json (approve in Codex with /hooks)
+agy      mcp     registered swarm in ~/.gemini/config/mcp_config.json
+agy      skill   wrote ~/.gemini/config/skills/swarm/SKILL.md
+agy      hook    registered swarm in ~/.gemini/config/hooks.json
+pi       mcp     registered swarm in ~/.pi/agent/mcp.json
+pi       skill   wrote ~/.pi/agent/skills/swarm/SKILL.md
+pi       hook    wrote ~/.pi/agent/extensions/swarm-context.js
+opencode mcp     registered swarm in ~/.config/opencode/opencode.json
+opencode skill   wrote ~/.config/opencode/skills/swarm/SKILL.md
+bin      path    /opt/sw/bin is not on PATH; add it so the skill's `swarm` commands work
+Restart running harness sessions to load the tools; `swarm doctor` checks this machine.

@@ -1,0 +1,47 @@
+# BEGIN swarm install (`swarm uninstall` removes this block)
+[mcp_servers.swarm]
+command = "/opt/sw/bin/swarm"
+args = ["mcp"]
+env_vars = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_THREAD_ID", "HOME", "PI_CODING_AGENT_DIR", "PI_RUNTIME_ROOT", "SWARM_CONFIG", "SWARM_INSTANCE", "SWARM_SESSION", "SWARM_STATE_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]
+startup_timeout_sec = 30
+tool_timeout_sec = 3600
+
+[mcp_servers.swarm.tools.swarm_status]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.join_run]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.spawn_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.spawn_agents]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.spawn_flow]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.wait_agents]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.message_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.inspect_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.update_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.retry_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.accept_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.cancel_agent]
+approval_mode = "approve"
+
+[mcp_servers.swarm.tools.close_run]
+approval_mode = "approve"
+# END swarm install

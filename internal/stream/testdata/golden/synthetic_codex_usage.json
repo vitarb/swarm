@@ -1,0 +1,134 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "turn one",
+   "text": "turn one",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 40,
+    "cache_write_tokens": null,
+    "input_tokens": 100,
+    "output_tokens": 10
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "turn two",
+   "text": "turn two",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": null,
+    "cache_write_tokens": null,
+    "input_tokens": 0,
+    "output_tokens": 5
+   },
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": false
+  },
+  {
+   "is_error": false,
+   "kind": "usage",
+   "raw_type": "turn.completed",
+   "summary": "Turn completed",
+   "text": "",
+   "tool_name": "",
+   "usage": {
+    "cache_read_tokens": 1,
+    "cache_write_tokens": null,
+    "input_tokens": null,
+    "output_tokens": null
+   },
+   "usage_cumulative": false
+  }
+ ],
+ "fixture": "synthetic_codex_usage.jsonl",
+ "harness": "codex",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "turn two",
+  "first_event_ms": 500,
+  "last_action": "turn two",
+  "last_error_msg": "",
+  "last_tool_name": "",
+  "phase": "writing",
+  "result_is_error": false,
+  "tool_calls": 0,
+  "turn_count": 2,
+  "usage": {
+   "cache_read_tokens": 41,
+   "cache_write_tokens": null,
+   "input_tokens": 100,
+   "output_tokens": 15
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "turn two",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": true
+ },
+ "validation": {
+  "final_text": "turn two",
+  "ok": true
+ }
+}

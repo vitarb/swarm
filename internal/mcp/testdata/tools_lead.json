@@ -1,0 +1,1000 @@
+{
+  "tools": [
+    {
+      "name": "swarm_status",
+      "description": "Return compact status for the focused/joined run (or a named run), repo_runs across worktrees, cluster runs on other repos, joined members, unacknowledged peer_updates, scope overlaps, unread messages, agents, configured roles, built-in/preset flows, and live fleet capacity/models. Call first before planning or editing repo code to coordinate with active local runs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "Optional run id to inspect. Default: joined or active open run."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "join_run",
+      "description": "Join a run on this repository as a peer co-lead: every joined member can direct the run — no planner permission wall, no promotion ceremony. Status marks you active (default, working now) or planning (preparing; held gates a planning member proposes can wake active members). Joining immediately bubbles up your focus/scope and overlaps to peers and pins subsequent operations to that run. Also use it to update your focus, scope, or status, transfer primary, remove a stale member, or leave (leave: true).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "Target open run id (default: sole open run on this repo, or currently joined run)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Short readable member name (e.g. metrics, auth). Generated when omitted."
+          },
+          "status": {
+            "type": "string",
+            "description": "Member status: active (default, working now) or planning (preparing; your ready held gates can wake active members). Omit to keep the current status when updating focus/scope/primary.",
+            "enum": [
+              "active",
+              "planning"
+            ]
+          },
+          "focus": {
+            "type": "string",
+            "description": "Short description of the feature/track you are planning or implementing."
+          },
+          "scope": {
+            "type": "array",
+            "description": "Repo-relative file or directory prefixes you plan to touch (used for overlap detection).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "primary": {
+            "type": "boolean",
+            "description": "Transfer the run's Primary lead routing responsibility to this member."
+          },
+          "takeover": {
+            "type": "boolean",
+            "description": "Reclaim a stale (>15m idle) member name using expected_rev."
+          },
+          "expected_rev": {
+            "type": "integer",
+            "description": "Expected member revision when using takeover or removing a non-stale member with remove_member."
+          },
+          "leave": {
+            "type": "boolean",
+            "description": "Leave the joined run and clear local pinning."
+          },
+          "remove_member": {
+            "type": "string",
+            "description": "Remove another member by id."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_agent",
+      "description": "Start an agent on swarm and return at once with its id and state. Attaches naturally to the joined run, or the sole open run on this repository (uploading a checkpoint base when the tree moved), unless new_run is true for a separate run; pass workspace: \"none\" for a repo-less scratch run outside git. It sees only task, the workspace, and its declared inputs — not this conversation. Then call wait_agents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "type": "string",
+            "description": "The agent's whole assignment, self-contained."
+          },
+          "id": {
+            "type": "string",
+            "description": "Name for the agent, unique within the run. Generated when omitted."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short label. Default: the task's first line."
+          },
+          "role": {
+            "type": "string",
+            "description": "Named [roles.<name>] preset from swarm.toml (discover with swarm_status)."
+          },
+          "stage": {
+            "type": "string",
+            "description": "Optional phase label (e.g. scout, plan, build, review)."
+          },
+          "track": {
+            "type": "string",
+            "description": "Optional workstream/wave grouping for symmetric peers coordination."
+          },
+          "isolated": {
+            "type": "boolean",
+            "description": "Opt this agent out of sibling peers discovery and broadcast notes."
+          },
+          "hold": {
+            "type": "boolean",
+            "description": "Hold at a gate until released via update_agent(id, hold: false)."
+          },
+          "key": {
+            "type": "string",
+            "description": "Optional idempotency key for safe declaration retries."
+          },
+          "harness": {
+            "type": "string",
+            "description": "Agent CLI to run: claude, codex, agy or pi."
+          },
+          "model": {
+            "type": "string",
+            "description": "Model name for that harness."
+          },
+          "effort": {
+            "type": "string",
+            "description": "Reasoning effort for that harness."
+          },
+          "from": {
+            "type": "array",
+            "description": "Agent ids to build on: one to continue or fix its work, several to start from their merge.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_conflict": {
+            "type": "string",
+            "description": "If merging multiple from agents conflicts: fail (default) or ref (keep non-conflicting inputs in /workspace and mount conflicting diffs under /inputs/<id>/).",
+            "enum": [
+              "fail",
+              "ref"
+            ]
+          },
+          "ref": {
+            "type": "array",
+            "description": "Agent ids whose reports and published files this agent may read, under /inputs/<id>/.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "diff_base": {
+            "type": "string",
+            "description": "Git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without from)."
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Mount the repository read-only, skip checks, and produce no patch. Good for audits and reviews; reports still go to /publish/."
+          },
+          "skip_checks": {
+            "type": "boolean",
+            "description": "Skip post-agent run checks on this task (useful for intermediate fan-out slices whose combined tree is checked downstream)."
+          },
+          "max_children": {
+            "type": "integer",
+            "description": "Lets it start up to this many agents of its own."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Time limit for the agent."
+          },
+          "cpu": {
+            "type": "number",
+            "description": "CPU cores to reserve."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "description": "Memory to reserve, in MiB."
+          },
+          "node": {
+            "type": "string",
+            "description": "Run on this node."
+          },
+          "labels": {
+            "type": "object",
+            "description": "Run on a node with these labels.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "goal": {
+            "type": "string",
+            "description": "Run goal when starting a new run."
+          },
+          "new_run": {
+            "type": "boolean",
+            "description": "Start a fresh run instead of reusing the active open run."
+          },
+          "run": {
+            "type": "string",
+            "description": "Target a specific open run id."
+          },
+          "max_tasks": {
+            "type": "integer",
+            "description": "Maximum agents allowed in a newly created run."
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Pass \"none\" for a repo-less scratch run outside git.",
+            "enum": [
+              "none"
+            ]
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_agents",
+      "description": "Declare a multi-agent DAG atomically in one run (all tasks succeed or none are created). Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Tasks may depend on earlier or sibling tasks in the same batch via from/ref and use hold: true for review gates.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "description": "Ordered list of agents to declare atomically.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "description": "The agent's whole assignment, self-contained."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "Name for the agent, unique among open runs in this session. Generated when omitted."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Short label. Default: the task's first line."
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Named [roles.<name>] preset from swarm.toml (discover with swarm_status)."
+                },
+                "stage": {
+                  "type": "string",
+                  "description": "Optional phase label (e.g. scout, plan, build, review)."
+                },
+                "track": {
+                  "type": "string",
+                  "description": "Optional workstream/wave grouping for symmetric peers coordination."
+                },
+                "isolated": {
+                  "type": "boolean",
+                  "description": "Opt this agent out of sibling peers discovery and broadcast notes."
+                },
+                "hold": {
+                  "type": "boolean",
+                  "description": "Hold at a gate until released via update_agent(id, hold: false)."
+                },
+                "diff_base": {
+                  "type": "string",
+                  "description": "Git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without from)."
+                },
+                "harness": {
+                  "type": "string",
+                  "description": "Agent CLI to run: claude, codex, agy or pi."
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Model name for that harness."
+                },
+                "effort": {
+                  "type": "string",
+                  "description": "Reasoning effort for that harness."
+                },
+                "from": {
+                  "type": "array",
+                  "description": "Agent ids (in this batch or run) to build on: one to continue/fix its work, several to merge.",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "from_conflict": {
+                  "type": "string",
+                  "description": "If merging multiple from agents conflicts: fail (default) or ref (keep non-conflicting inputs in /workspace and mount conflicting diffs under /inputs/<id>/).",
+                  "enum": [
+                    "fail",
+                    "ref"
+                  ]
+                },
+                "ref": {
+                  "type": "array",
+                  "description": "Agent ids whose reports and published files this agent may read, under /inputs/<id>/.",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "read_only": {
+                  "type": "boolean",
+                  "description": "Mount the repository read-only, skip checks, and produce no patch. Good for audits and reviews; reports still go to /publish/."
+                },
+                "skip_checks": {
+                  "type": "boolean",
+                  "description": "Skip post-agent run checks on this task (useful for intermediate fan-out slices whose combined tree is checked downstream)."
+                },
+                "max_children": {
+                  "type": "integer",
+                  "description": "Lets it start up to this many agents of its own."
+                },
+                "timeout_seconds": {
+                  "type": "integer",
+                  "description": "Time limit for the agent."
+                },
+                "cpu": {
+                  "type": "number",
+                  "description": "CPU cores to reserve."
+                },
+                "memory_mib": {
+                  "type": "integer",
+                  "description": "Memory to reserve, in MiB."
+                },
+                "node": {
+                  "type": "string",
+                  "description": "Run on this node."
+                },
+                "labels": {
+                  "type": "object",
+                  "description": "Run on a node with these labels.",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "task"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "goal": {
+            "type": "string",
+            "description": "Run goal when starting a new run."
+          },
+          "new_run": {
+            "type": "boolean",
+            "description": "Start a fresh run instead of reusing the active open run."
+          },
+          "run": {
+            "type": "string",
+            "description": "Target a specific open run id."
+          },
+          "max_tasks": {
+            "type": "integer",
+            "description": "Maximum agents allowed in a newly created run."
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Pass \"none\" for a repo-less scratch run outside git.",
+            "enum": [
+              "none"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "Optional idempotency key for safe batch declaration retries."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_flow",
+      "description": "Expand a built-in DAG flow (plan-review, implement-review, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow": {
+            "type": "string",
+            "description": "Built-in flow (plan-review, implement-review, scout-build, compare-judge) or [flows.<name>] preset."
+          },
+          "task": {
+            "type": "string",
+            "description": "Overall task description for the flow."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Optional task id prefix (auto-generated without collisions when omitted)."
+          },
+          "slices": {
+            "type": "array",
+            "description": "Optional parallel slices (builders in implement-review/scout-build, reviewers in plan-review, options in compare-judge).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "description": "The slice's specific assignment, review angle, or proposal angle."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "Optional short slice suffix (e.g. api, cli, opt1)."
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Optional [roles.<name>] override for this slice."
+                },
+                "harness": {
+                  "type": "string",
+                  "description": "Optional harness override: claude, codex, agy or pi."
+                },
+                "model": {
+                  "type": "string",
+                  "description": "Optional model override for this slice."
+                },
+                "effort": {
+                  "type": "string",
+                  "description": "Optional reasoning effort override for this slice."
+                }
+              },
+              "required": [
+                "task"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "roles": {
+            "type": "object",
+            "description": "Optional per-step [roles.<name>] overrides (e.g. {\"review\": \"reviewer\", \"impl\": \"worker\"}).",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "gate": {
+            "type": "boolean",
+            "description": "Override default held review/build gates (default true)."
+          },
+          "from": {
+            "type": "array",
+            "description": "Upstream agent ids whose code changes this flow builds on.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ref": {
+            "type": "array",
+            "description": "Upstream agent ids whose published files this flow references.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Pass \"none\" for scratch flows (plan-review, compare-judge) outside git.",
+            "enum": [
+              "none"
+            ]
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "Side-effect-free dry-run: return expanded tasks and budget check without creating a run or declaring tasks."
+          },
+          "goal": {
+            "type": "string",
+            "description": "Run goal when starting a new run."
+          },
+          "max_tasks": {
+            "type": "integer",
+            "description": "Maximum agents allowed in a newly created run."
+          },
+          "new_run": {
+            "type": "boolean",
+            "description": "Start a fresh run instead of reusing the active open run."
+          },
+          "run": {
+            "type": "string",
+            "description": "Target a specific open run id."
+          },
+          "key": {
+            "type": "string",
+            "description": "Optional idempotency key for safe retries."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "flow",
+          "task"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wait_agents",
+      "description": "Block until an agent settles (finished, and its checks too), a held gate becomes ready (including peer-proposed gates), a peer member joins/updates scope (peer_updates), a running agent stalls, or a message arrives. Pass wait_messages: true to wait for peer notes or updates even with zero tasks. Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means nothing happened yet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "description": "Agents to wait for. Default: every agent this member/conversation started not yet reported settled.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, or messages). Default: return when the first one settles."
+          },
+          "wait_messages": {
+            "type": "boolean",
+            "description": "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Longest to block. Default 600."
+          },
+          "stall_seconds": {
+            "type": "integer",
+            "description": "Wake early if any running agent produces no output for this many seconds. 0 disables."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "message_agent",
+      "description": "Send a note to an agent or peer lead(s) (\"leads\", \"lead\", or \"lead:<member>\"), or answer a worker question by setting reply_to to the question's id. Returns the message sent.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Agent id, or peer-lead target: \"leads\", \"lead\", or \"lead:<id>\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "The message."
+          },
+          "reply_to": {
+            "type": "string",
+            "description": "Id of the worker question this answers."
+          },
+          "run": {
+            "type": "string",
+            "description": "Optional run id (useful for peer-lead messages or disambiguating task ids)."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "inspect_agent",
+      "description": "Show an agent's status (JSON with attempts, checkout receipts, and demotions), stored prompt (view: \"prompt\"), diff, result, log, checks (failures first) or published files (use path to read one). Use history for current waits, items needing attention and recent milestones.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "view": {
+            "type": "string",
+            "description": "Default: status.",
+            "enum": [
+              "status",
+              "prompt",
+              "diff",
+              "result",
+              "log",
+              "checks",
+              "files",
+              "history"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "With view files: the file to show."
+          },
+          "attempt": {
+            "type": "integer",
+            "description": "Optional 1-based attempt number to inspect instead of the deciding attempt."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "description": "Cut the text at this size. Default 60000; a log keeps its end."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "update_agent",
+      "description": "Modify or release an unstarted (blocked or held) agent in place: set hold: false to release a ready gate, refine its prompt/role/model/resources, or rewire its from/ref dependencies before it starts. Any joined member can do this. When releasing a gate peer-proposed or peer-edited, inspect its prompt first and pass expected_rev.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "expected_rev": {
+            "type": "integer",
+            "description": "Expected spec_rev (required when releasing another member's held gate)."
+          },
+          "hold": {
+            "type": "boolean",
+            "description": "Set false to release a held gate, or true to hold."
+          },
+          "title": {
+            "type": "string",
+            "description": "New short label."
+          },
+          "role": {
+            "type": "string",
+            "description": "New [roles.<name>] preset (resets role-derived fields)."
+          },
+          "stage": {
+            "type": "string",
+            "description": "New phase label."
+          },
+          "harness": {
+            "type": "string",
+            "description": "New harness: claude, codex, agy or pi."
+          },
+          "model": {
+            "type": "string",
+            "description": "New model name."
+          },
+          "effort": {
+            "type": "string",
+            "description": "New reasoning effort."
+          },
+          "task": {
+            "type": "string",
+            "description": "Replace the agent's prompt completely (mutually exclusive with prompt_append)."
+          },
+          "prompt_append": {
+            "type": "string",
+            "description": "Append instructions to the existing prompt."
+          },
+          "from": {
+            "type": "array",
+            "description": "Replace from dependencies (empty array clears from and snapshots the checkout).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_conflict": {
+            "type": "string",
+            "description": "New conflict policy for merging multiple from inputs.",
+            "enum": [
+              "fail",
+              "ref"
+            ]
+          },
+          "ref": {
+            "type": "array",
+            "description": "Replace ref dependencies.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "diff_base": {
+            "type": "string",
+            "description": "Update diff_base (or empty string to clear; tasks without from)."
+          },
+          "max_children": {
+            "type": "integer",
+            "description": "New child delegation cap."
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "New time limit."
+          },
+          "cpu": {
+            "type": "number",
+            "description": "New CPU reservation."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "description": "New memory limit in MiB."
+          },
+          "node": {
+            "type": "string",
+            "description": "New target node (or empty string to clear)."
+          },
+          "labels": {
+            "type": "object",
+            "description": "New node label selector (or empty object to clear).",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "retry_agent",
+      "description": "Retry a terminal non-done agent (failed, timed_out, oom, stopped, input_conflict), optionally overriding role, harness/model/effort, prompt, from_conflict, resources, or placement atomically.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "role": {
+            "type": "string",
+            "description": "Override [roles.<name>] preset."
+          },
+          "harness": {
+            "type": "string",
+            "description": "Override harness: claude, codex, agy or pi."
+          },
+          "model": {
+            "type": "string",
+            "description": "Override model name."
+          },
+          "effort": {
+            "type": "string",
+            "description": "Override reasoning effort."
+          },
+          "task": {
+            "type": "string",
+            "description": "Replace the prompt completely (mutually exclusive with prompt_append)."
+          },
+          "prompt_append": {
+            "type": "string",
+            "description": "Append recovery guidance to the existing prompt."
+          },
+          "from_conflict": {
+            "type": "string",
+            "description": "Override conflict policy for merging multiple from inputs.",
+            "enum": [
+              "fail",
+              "ref"
+            ]
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "description": "Override time limit."
+          },
+          "cpu": {
+            "type": "number",
+            "description": "Override CPU reservation."
+          },
+          "memory_mib": {
+            "type": "integer",
+            "description": "Override memory limit in MiB."
+          },
+          "node": {
+            "type": "string",
+            "description": "Override target node (or empty string to clear)."
+          },
+          "labels": {
+            "type": "object",
+            "description": "Override node label selector (or empty object to clear).",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "accept_agent",
+      "description": "Permanently promote a terminal non-done agent's usable partial output (patch, published files, or answer) so downstream from/ref tasks can consume it while preserving the agent's true terminal state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "attempt": {
+            "type": "string",
+            "description": "Optional attempt id to accept (defaults to deciding attempt)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why this partial output is accepted."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cancel_agent",
+      "description": "Stop an agent and every agent it started. Returns its state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, for the record."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "apply_patch",
+      "description": "Apply an agent's patch to your checkout. This is the only tool that changes your repository, and applying accepts the work. A patch whose sha is not expected_sha is refused, and one that conflicts changes nothing. An agent started from others carries their merged work: applying it records them applied too (includes, excluding any demoted inputs). Returns changed paths, exactness, includes, and any bypassed_checks when force is used.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "expected_sha": {
+            "type": "string",
+            "description": "The patch sha you reviewed, from wait_agents or inspect_agent."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only report what would change and whether it conflicts."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Bypass pending/failing required checks or apply a reviewed partial patch from a terminal non-done (or accepted) agent; bypassed checks are listed in bypassed_checks."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id",
+          "expected_sha"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "close_run",
+      "description": "Close a settled open run once all tasks, gates, and checks are terminal. Refuses if anything is still active or held; the next spawn will then start a fresh run.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "Run id to close. Default: active open run (or sole open run)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional closing note."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ]
+}

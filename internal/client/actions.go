@@ -1,0 +1,989 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
+	"github.com/vitarb/swarm/internal/repo"
+)
+
+// Status returns the unified compact status view: focused run, open runs on the
+// session/checkout, cross-worktree repo runs, cluster occupancy, joined members,
+// unacknowledged peer updates, scope overlaps, unread messages, agents, roles,
+// flows, and fleet capacity (or peers & delegation budget in attempt mode).
+func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, error) {
+	views, err := s.refreshAllowEmpty(ctx)
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	cfg, err := s.effectiveConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	cur := s.loadSessionCursors()
+
+	// Determine active run id and focused run. An explicitly joined run takes
+	// precedence over any local ActiveRun.
+	var activeID model.RunID
+	if s.attempt == nil {
+		if cur.JoinedRun != "" {
+			for _, v := range views {
+				if v.Run.ID == cur.JoinedRun {
+					activeID = cur.JoinedRun
+					break
+				}
+			}
+		}
+		if activeID == "" && cur.ActiveRun != "" {
+			for _, v := range views {
+				if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
+					activeID = cur.ActiveRun
+					break
+				}
+			}
+		}
+		if activeID == "" {
+			for _, v := range slices.Backward(views) {
+				if v.Run.Status == model.StatusOpen {
+					activeID = v.Run.ID
+					break
+				}
+			}
+		}
+	}
+
+	var focused *api.RunView
+	switch {
+	case r.Run != "":
+		// An explicitly named run is read-only: it resolves across sessions
+		// (like top --run) without joining, cursors or membership untouched.
+		focused, err = s.findRunReadOnly(ctx, views, model.RunID(r.Run))
+		if err != nil {
+			return nil, err
+		}
+	case s.attempt != nil && len(views) > 0:
+		focused = views[0]
+	case activeID != "":
+		for _, v := range views {
+			if v.Run.ID == activeID {
+				focused = v
+				break
+			}
+		}
+	case len(views) > 0:
+		focused = views[len(views)-1]
+	}
+
+	res := &StatusResult{
+		Session: s.id,
+		RepoKey: s.repoKey,
+		Agents:  []Agent{},
+	}
+
+	// OpenRuns summarizes all open runs on this session (plus joined run).
+	for _, v := range views {
+		if v.Run.Status != model.StatusOpen {
+			continue
+		}
+		summary := openRunSummaryOf(v, v.Run.ID == activeID, v.Run.ID == cur.JoinedRun)
+		res.OpenRuns = append(res.OpenRuns, summary)
+	}
+
+	now := s.now()
+	if focused != nil {
+		op := s.readOpContext(focused, cfg)
+		info := runInfoOf(focused)
+		res.Run = &info
+		res.Members = memberInfos(focused, op.memberID, now)
+		for _, ag := range project(focused, nil, op.actor, s.checkoutID, now, s.hints) {
+			if s.visible(focused, model.TaskID(ag.ID)) {
+				res.Agents = append(res.Agents, ag)
+			}
+		}
+		if s.attempt == nil && op.memberID != "" {
+			res.PeerUpdates, _ = peerUpdatesFor(focused.Run, op.memberID, cur.seenPeerSeq(focused.Run.ID, op.memberID))
+			if sm := focused.Run.Members[op.memberID]; sm != nil && sm.Left == nil && len(sm.Scope) > 0 {
+				res.Overlaps, res.OverlapsTruncated = focused.Run.ScopeOverlaps(op.memberID, sm.Scope)
+			}
+			seenMsg := cur.seenMsg(focused.Run.ID, op.memberID)
+			for _, m := range focused.Run.Messages {
+				if _, ok := unreadMessage(focused.Run, &m, op.actor, seenMsg); ok {
+					res.UnreadMessages = append(res.UnreadMessages, toMessage(focused.Run, m))
+				}
+			}
+		}
+	}
+
+	// Roles, flows, peers, fleet, and cross-worktree/cluster discovery.
+	if s.attempt != nil && focused != nil {
+		res.Roles = roleInfos(focused.Run.Spec.Roles)
+		res.Budget = s.budgetInfo(focused.Run)
+		peers := focused.Run.EligiblePeers(s.attempt.task, true)
+		if len(peers) > 16 {
+			peers = peers[:16]
+		}
+		for _, p := range peers {
+			res.Peers = append(res.Peers, api.PeerRef{
+				ID:       p.Spec.ID,
+				Title:    p.Spec.Title,
+				Role:     p.Spec.Role,
+				Stage:    p.Spec.Stage,
+				ReadOnly: p.Spec.ReadOnly,
+			})
+		}
+	} else {
+		if focused != nil && focused.Run.Status == model.StatusOpen && cur.JoinedRun == focused.Run.ID && len(focused.Run.Spec.Roles) > 0 {
+			res.Roles = roleInfos(focused.Run.Spec.Roles)
+		} else if cfg != nil {
+			res.Roles = roleInfos(cfg.RunSpec().Roles)
+		}
+		res.Flows = flowInfos(cfg)
+
+		// Lightweight server-cached discovery for same-repo runs and cluster occupancy.
+		if allOpen, err := s.api.RunsFiltered(ctx, api.RunsFilter{Status: model.StatusOpen}); err == nil {
+			for _, rs := range allOpen {
+				states := stringStateCounts(rs.AgentStates)
+				if s.repoKey != "" && rs.RepoKey == s.repoKey {
+					res.RepoRuns = append(res.RepoRuns, RepoRunSummary{
+						ID:         string(rs.ID),
+						Session:    rs.Session,
+						Goal:       rs.Goal,
+						Repo:       rs.Repo,
+						Primary:    rs.Primary,
+						Joined:     rs.ID == cur.JoinedRun,
+						Members:    rs.Members,
+						Stages:     rs.Stages,
+						Agents:     states,
+						ReadyGates: rs.ReadyGates,
+					})
+				} else if rs.Session != s.id {
+					res.Cluster = append(res.Cluster, ClusterRunSummary{
+						ID:      string(rs.ID),
+						Repo:    rs.Repo,
+						Goal:    rs.Goal,
+						Primary: rs.Primary,
+						Agents:  states,
+					})
+				}
+			}
+		}
+
+		nodes, err := s.api.Nodes(ctx)
+		if err != nil {
+			res.FleetError = s.serverErr(err).Error()
+		} else {
+			res.Fleet = fleetInfos(nodes)
+		}
+	}
+	return res, nil
+}
+
+func runInfoOf(v *api.RunView) RunInfo {
+	run := v.Run
+	agents := run.AgentTasks()
+	info := RunInfo{
+		ID:              string(run.ID),
+		Goal:            run.Spec.Goal,
+		Repo:            run.Spec.Repo,
+		RepoKey:         run.Spec.RepoKey,
+		Primary:         run.Primary,
+		Status:          string(run.Status),
+		Scratch:         run.Spec.Workspace.Scratch,
+		Created:         run.Created,
+		BaseHead:        shortCommit(run.Base.Head),
+		BaseDirty:       run.Base.Dirty,
+		MaxTasks:        run.Spec.Policy.MaxTasks,
+		Agents:          agents,
+		BudgetRemaining: max(0, run.Spec.Policy.MaxTasks-agents),
+		Stages:          runStages(run),
+	}
+	return info
+}
+
+func openRunSummaryOf(v *api.RunView, active, joined bool) OpenRunSummary {
+	run := v.Run
+	counts := map[string]int{}
+	var readyGates []string
+	for _, id := range run.Order {
+		t := run.Tasks[id]
+		if t.Spec.Kind != model.KindAgent {
+			continue
+		}
+		counts[string(t.State)]++
+		if run.ReadyGate(t) {
+			readyGates = append(readyGates, string(id))
+		}
+	}
+	if len(counts) == 0 {
+		counts = nil
+	}
+	return OpenRunSummary{
+		ID:         string(run.ID),
+		Goal:       run.Spec.Goal,
+		Repo:       run.Spec.Repo,
+		Active:     active,
+		Joined:     joined,
+		Primary:    run.Primary,
+		Scratch:    run.Spec.Workspace.Scratch,
+		Stages:     runStages(run),
+		Agents:     counts,
+		ReadyGates: readyGates,
+	}
+}
+
+func runStages(run *model.Run) []string {
+	var stages []string
+	seen := map[string]bool{}
+	for _, id := range run.Order {
+		t := run.Tasks[id]
+		if t.Spec.Kind != model.KindAgent || t.Spec.Stage == "" || seen[t.Spec.Stage] {
+			continue
+		}
+		seen[t.Spec.Stage] = true
+		stages = append(stages, t.Spec.Stage)
+	}
+	return stages
+}
+
+func roleInfos(roles map[string]model.RoleSpec) []RoleInfo {
+	if len(roles) == 0 {
+		return nil
+	}
+	out := make([]RoleInfo, 0, len(roles))
+	for _, name := range slices.Sorted(maps.Keys(roles)) {
+		r := roles[name]
+		var ro *bool
+		if r.ReadOnly != nil {
+			v := *r.ReadOnly
+			ro = &v
+		}
+		var mc *int
+		if r.MaxChildren != nil {
+			v := *r.MaxChildren
+			mc = &v
+		}
+		out = append(out, RoleInfo{
+			Name:        name,
+			Description: r.Description,
+			Harness:     r.Harness,
+			Model:       r.Model,
+			Models:      slices.Clone(r.Models),
+			Effort:      r.Effort,
+			ReadOnly:    ro,
+			MaxChildren: mc,
+			Node:        string(r.Placement.Node),
+			Labels:      maps.Clone(r.Placement.Labels),
+		})
+	}
+	return out
+}
+
+func fleetInfos(nodes []api.NodeView) []FleetNode {
+	if len(nodes) == 0 {
+		return nil
+	}
+	sorted := slices.Clone(nodes)
+	slices.SortFunc(sorted, func(a, b api.NodeView) int {
+		return strings.Compare(string(a.ID), string(b.ID))
+	})
+	out := make([]FleetNode, 0, len(sorted))
+	for _, n := range sorted {
+		freeTasks := 0
+		if n.State == api.NodeReady && len(n.Info.Problems) == 0 && !n.Updating && n.Info.MaxTasks > 0 {
+			busy := max(0, n.Attempts-n.Waiting)
+			freeTasks = max(0, n.Info.MaxTasks-busy)
+		}
+		fn := FleetNode{
+			ID:           string(n.ID),
+			State:        n.State,
+			Priority:     n.Info.Priority,
+			Labels:       maps.Clone(n.Info.Labels),
+			CPU:          n.Info.CPU,
+			MemoryMiB:    n.Info.MemoryMiB,
+			MaxTasks:     n.Info.MaxTasks,
+			FreeTasks:    freeTasks,
+			Attempts:     n.Attempts,
+			Waiting:      n.Waiting,
+			Updating:     n.Updating,
+			Outdated:     n.Outdated,
+			Problems:     slices.Clone(n.Info.Problems),
+			ModelLimits:  maps.Clone(n.Info.ModelLimits),
+			ActiveModels: maps.Clone(n.ActiveModels),
+		}
+		for _, inf := range n.Inference {
+			if inf.Model == "" {
+				continue
+			}
+			fm := FleetModel{
+				Model:  inf.Model,
+				State:  inf.State,
+				Slots:  inf.Slots,
+				Queued: inf.Queued,
+			}
+			if inf.Busy > 0 {
+				fm.Busy = inf.Busy
+			}
+			fn.Inference = append(fn.Inference, fm)
+		}
+		if len(n.Info.Harnesses) > 0 {
+			fn.Harnesses = make(map[string]FleetHarness, len(n.Info.Harnesses))
+			for name, hs := range n.Info.Harnesses {
+				if !hs.Installed && !hs.Ready && hs.Detail == "" {
+					continue
+				}
+				fn.Harnesses[name] = FleetHarness{
+					Ready:         hs.Ready,
+					Models:        slices.Clone(hs.Models),
+					Aliases:       maps.Clone(hs.Aliases),
+					MaxConcurrent: hs.MaxConcurrent,
+					Detail:        hs.Detail,
+				}
+			}
+		}
+		out = append(out, fn)
+	}
+	return out
+}
+
+func (s *Session) budgetInfo(run *model.Run) *BudgetInfo {
+	if s.attempt == nil {
+		return nil
+	}
+	self := run.Tasks[s.attempt.task]
+	if self == nil {
+		return nil
+	}
+	used := 0
+	for _, id := range run.Order {
+		t := run.Tasks[id]
+		if t.Spec.Kind == model.KindAgent && t.Spec.Parent == self.Spec.ID {
+			used++
+		}
+	}
+	depth := 0
+	for p := self.Spec.Parent; p != ""; {
+		depth++
+		pt := run.Tasks[p]
+		if pt == nil {
+			break
+		}
+		p = pt.Spec.Parent
+	}
+	return &BudgetInfo{
+		MaxChildren:       self.Spec.MaxChildren,
+		UsedChildren:      used,
+		RemainingChildren: max(0, self.Spec.MaxChildren-used),
+		Depth:             depth,
+		MaxDepth:          run.Spec.Policy.MaxDepth,
+	}
+}
+
+// Message sends a note to an agent or peer lead(s) ("leads", "lead",
+// "lead:<id>"), or with ReplyTo answers a worker question. An agent may also
+// address "parent", "lead", "lead:<id>", "peers", or "children".
+func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, error) {
+	if strings.TrimSpace(r.Text) == "" {
+		return nil, errors.New("the message is empty")
+	}
+	kind := model.MsgNote
+	if r.ReplyTo != "" {
+		kind = model.MsgAnswer
+	}
+	var (
+		run model.RunID
+		to  = r.To
+		op  = opContext{actor: s.me, api: s.api}
+	)
+	switch {
+	case s.attempt != nil:
+		run = s.attempt.run
+	case r.To == "":
+		return nil, errors.New("say which agent or peer lead the message is for")
+	case r.To == model.AddrLeads || r.To == model.AddrLead || isMemberAddress(r.To):
+		if r.ReplyTo != "" {
+			return nil, errors.New("lead-to-lead messages are async notes; omit reply_to")
+		}
+		views, err := s.refreshAllowEmpty(ctx)
+		if err != nil {
+			return nil, s.serverErr(err)
+		}
+		target, err := s.resolveLeadMessageRun(ctx, views, r.Run)
+		if err != nil {
+			return nil, err
+		}
+		op, err = s.memberOpContext(ctx, target, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		run = target.Run.ID
+	default:
+		// Reject a qualified id that names a different run than --run BEFORE
+		// any lookup, so a mutation can never land on the wrong run; the
+		// mutation lookup itself keeps the session restrictions.
+		targetID, err := InspectTargetID(r.To, r.Run)
+		if err != nil {
+			return nil, err
+		}
+		f, _, err := s.lookup(ctx, targetID)
+		if err != nil {
+			return nil, err
+		}
+		op, err = s.memberOpContext(ctx, f.view, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		run = f.view.Run.ID
+		to = string(f.task.Spec.ID)
+		if r.ReplyTo != "" && !hasMessage(f.view, r.ReplyTo) {
+			return nil, s.badReply(f, r, op.actor)
+		}
+		if st := f.task.State; st == model.StateDone {
+			return nil, fmt.Errorf("%s has finished (done) and will not read it; to continue its work, spawn an agent from it: %s",
+				r.To, s.hints.spawnFrom(r.To))
+		} else if st.Terminal() {
+			return nil, fmt.Errorf("%s has finished (%s) and will not read it; %s", r.To, st, s.redo(f.view.Run, f.task, false))
+		}
+		if r.ReplyTo != "" && f.view.Run.Answered(r.ReplyTo) {
+			return nil, fmt.Errorf("%s was already answered; to tell %s more, send a note without %s", r.ReplyTo, r.To, s.hints.replyTo())
+		}
+	}
+	resp, err := op.api.PostMessage(ctx, run, api.MessageRequest{To: to, Kind: kind, ReplyTo: r.ReplyTo, Body: r.Text})
+	if err != nil {
+		return nil, explain(err, r.To)
+	}
+	from := op.actor
+	if s.attempt != nil {
+		from = string(s.attempt.task)
+	}
+	return &Message{
+		ID:      resp.ID,
+		Run:     string(run),
+		From:    from,
+		To:      to,
+		Kind:    string(kind),
+		ReplyTo: r.ReplyTo,
+		Body:    r.Text,
+		Time:    s.now(),
+	}, nil
+}
+
+func (s *Session) resolveLeadMessageRun(ctx context.Context, views []*api.RunView, explicitRun string) (*api.RunView, error) {
+	if explicitRun != "" {
+		return s.findRun(ctx, views, model.RunID(explicitRun))
+	}
+	cur := s.loadSessionCursors()
+	if cur.JoinedRun != "" {
+		for _, v := range views {
+			if v.Run.ID == cur.JoinedRun {
+				return v, nil
+			}
+		}
+		return s.findRun(ctx, views, cur.JoinedRun)
+	}
+	if cur.ActiveRun != "" {
+		for _, v := range views {
+			if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
+				return v, nil
+			}
+		}
+	}
+	var open []*api.RunView
+	for _, v := range views {
+		if v.Run.Status == model.StatusOpen {
+			open = append(open, v)
+		}
+	}
+	switch len(open) {
+	case 0:
+		return nil, errors.New("no open run to message leads on; join or start a run first")
+	case 1:
+		return open[0], nil
+	default:
+		ids := make([]string, len(open))
+		for i, v := range open {
+			ids[i] = string(v.Run.ID)
+		}
+		return nil, fmt.Errorf("multiple open runs (%s); pass run to choose which run to message", strings.Join(ids, ", "))
+	}
+}
+
+func hasMessage(v *api.RunView, id string) bool {
+	for _, m := range v.Run.Messages {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// badReply explains a reply_to that is not a message of the agent's run,
+// naming the questions the agent is waiting on.
+func (s *Session) badReply(f found, r MessageRequest, actor string) error {
+	var open []string
+	for _, q := range openQuestions(f.view.Run, f.task.Spec.ID, actor) {
+		open = append(open, q.ID)
+	}
+	if len(open) == 0 {
+		return fmt.Errorf("%s has no message %s to reply to, and no open question; send it without %s", r.To, r.ReplyTo, s.hints.replyTo())
+	}
+	return fmt.Errorf("%s has no message %s to reply to; its open questions are %s", r.To, r.ReplyTo, strings.Join(open, ", "))
+}
+
+// explain turns the server's refusal of a message into advice.
+func explain(err error, to string) error {
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Code == api.CodeNotFound {
+		return unknownf("no agent %q to message: %s", to, ae.Message)
+	}
+	return err
+}
+
+// Update edits or releases an unstarted (blocked/held) agent in place.
+func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
+	if r.ID == "" {
+		return nil, errors.New("id is required")
+	}
+	if r.Harness != nil && *r.Harness != "" && !knownHarness(*r.Harness) {
+		return nil, fmt.Errorf("harness %q is not one of claude, codex, agy, pi", *r.Harness)
+	}
+	if r.Task != nil && strings.TrimSpace(*r.Task) == "" {
+		return nil, errors.New("task cannot be empty")
+	}
+	if r.Task != nil && r.PromptAppend != "" {
+		return nil, errors.New("cannot set both task and prompt_append")
+	}
+
+	f, _, err := s.lookup(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(f.task.Attempts) > 0 {
+		next := s.hints.wait(r.ID)
+		if f.task.State.Terminal() {
+			next = s.redo(f.view.Run, f.task, false)
+		}
+		return nil, fmt.Errorf("%s has already started (attempt count %d); %s", r.ID, len(f.task.Attempts), next)
+	}
+	if f.task.State.Terminal() {
+		return nil, fmt.Errorf("%s is %s and cannot be updated", r.ID, f.task.State)
+	}
+	op, err := s.memberOpContext(ctx, f.view, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	// Cross-member gate release requires explicit expected_rev so a peer
+	// never releases a held gate whose prompt was created or edited by another
+	// member since they last inspected it.
+	if lastAuthor := f.task.LastAuthor(); s.attempt == nil && r.Hold != nil && !*r.Hold && lastAuthor != "" && lastAuthor != op.actor && r.ExpectedRev == 0 {
+		id := string(f.view.Run.ID) + "/" + string(f.task.Spec.ID)
+		return nil, fmt.Errorf("gate %s was created or last modified by %s (spec_rev %d). %s",
+			r.ID, lastAuthor, f.task.SpecRev, s.hints.release(id, f.task.SpecRev))
+	}
+
+	expRev := f.task.SpecRev
+	if r.ExpectedRev > 0 {
+		expRev = r.ExpectedRev
+	}
+	req := api.UpdateTaskRequest{
+		ExpectedRev:  expRev,
+		Title:        r.Title,
+		Role:         r.Role,
+		Stage:        r.Stage,
+		Harness:      r.Harness,
+		Model:        r.Model,
+		Effort:       r.Effort,
+		Prompt:       r.Task,
+		PromptAppend: r.PromptAppend,
+		FromConflict: r.FromConflict,
+		MaxChildren:  r.MaxChildren,
+		Hold:         r.Hold,
+	}
+	if r.CPU != nil || r.MemoryMiB != nil || r.TimeoutSeconds != nil {
+		req.Resources = &api.ResourcePatch{
+			CPU:            r.CPU,
+			MemoryMiB:      r.MemoryMiB,
+			TimeoutSeconds: r.TimeoutSeconds,
+		}
+	}
+	if r.Node != nil || r.Labels != nil {
+		pp := &api.PlacementPatch{Labels: r.Labels}
+		if r.Node != nil {
+			nid := model.NodeID(*r.Node)
+			pp.Node = &nid
+		}
+		req.Placement = pp
+	}
+
+	run := f.view.Run
+	resolveRunDep := func(raw string, isFrom bool) (model.TaskID, error) {
+		id := raw
+		if runPart, taskPart, ok := strings.Cut(raw, "/"); ok {
+			if model.RunID(runPart) != run.ID {
+				return "", fmt.Errorf("dependency %s is in run %s, not %s", raw, runPart, run.ID)
+			}
+			id = taskPart
+		}
+		tid := model.TaskID(id)
+		dt := run.Tasks[tid]
+		if dt == nil || dt.Spec.Kind != model.KindAgent || !s.visible(f.view, tid) {
+			return "", unknownf("no agent %q in run %s", raw, run.ID)
+		}
+		if err := s.checkDependency(run, f.task, dt, isFrom); err != nil {
+			return "", err
+		}
+		return tid, nil
+	}
+
+	var st *repo.Store
+	if r.From != nil {
+		fromIDs := make([]model.TaskID, 0, len(*r.From))
+		for _, raw := range *r.From {
+			tid, err := resolveRunDep(raw, true)
+			if err != nil {
+				return nil, err
+			}
+			fromIDs = append(fromIDs, tid)
+		}
+		req.From = &fromIDs
+		if len(f.task.Spec.From) > 0 && len(fromIDs) == 0 {
+			if s.attempt != nil {
+				return nil, errors.New("an agent cannot clear the last from dependency")
+			}
+			if run.Spec.Workspace.Scratch {
+				b := run.Base
+				req.Base = &b
+			} else {
+				var snapBase model.Base
+				st, snapBase, err = s.snapshot(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if snapBase.Commit != run.Base.Commit {
+					if err := st.Push(ctx, s.api, snapBase.Commit); err != nil {
+						return nil, fmt.Errorf("uploading the snapshot: %w", s.serverErr(err))
+					}
+				}
+				req.Base = &snapBase
+			}
+		}
+	}
+	if r.Ref != nil {
+		refIDs := make([]model.TaskID, 0, len(*r.Ref))
+		for _, raw := range *r.Ref {
+			tid, err := resolveRunDep(raw, false)
+			if err != nil {
+				return nil, err
+			}
+			refIDs = append(refIDs, tid)
+		}
+		req.Ref = &refIDs
+	}
+
+	if r.DiffBase != nil {
+		hasFrom := len(f.task.Spec.From) > 0
+		if req.From != nil {
+			hasFrom = len(*req.From) > 0
+		}
+		if *r.DiffBase == "" {
+			empty := ""
+			emptyFiles := []model.File{}
+			req.DiffBase = &empty
+			req.DiffInputs = &emptyFiles
+		} else {
+			if hasFrom {
+				return nil, errors.New("diff_base cannot be combined with from")
+			}
+			effBase := run.EffectiveBase(f.task)
+			if req.Base != nil {
+				effBase = *req.Base
+			}
+			diffInputs, err := s.prepareDiffInputs(ctx, st, f.view, effBase, *r.DiffBase)
+			if err != nil {
+				return nil, err
+			}
+			req.DiffBase = r.DiffBase
+			req.DiffInputs = &diffInputs
+		}
+	}
+
+	if _, err := op.api.UpdateTask(ctx, run.ID, f.task.Spec.ID, req); err != nil {
+		return nil, s.serverErr(err)
+	}
+	ag, _, err := s.reload(ctx, run.ID, f.task.Spec.ID)
+	return ag, err
+}
+
+// Cancel stops an agent and everything it started; the server cascades to
+// its descendants and to agents that build on it.
+func (s *Session) Cancel(ctx context.Context, r CancelRequest) (*Agent, error) {
+	f, _, err := s.lookup(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	if f.task.State.Terminal() {
+		return nil, fmt.Errorf("%s has already ended (%s); there is nothing to cancel", r.ID, f.task.State)
+	}
+	op, err := s.memberOpContext(ctx, f.view, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	reason := r.Reason
+	if reason == "" {
+		reason = "cancelled by " + op.actor
+	}
+	if _, err := op.api.CancelTask(ctx, f.view.Run.ID, f.task.Spec.ID, api.CancelRequest{Reason: reason}); err != nil {
+		return nil, s.serverErr(err)
+	}
+	ag, v, err := s.reload(ctx, f.view.Run.ID, f.task.Spec.ID)
+	if err != nil {
+		return nil, err
+	}
+	if t := v.Run.Tasks[f.task.Spec.ID]; t.State.Terminal() {
+		_ = s.updateSessionCursors(func(c *cursors) {
+			c.markReported(v.Run.ID, t)
+		})
+	}
+	return ag, nil
+}
+
+// Retry starts a new attempt of an agent that ended without being done, with
+// optional atomic spec overrides. Wait reports it again once the new attempt
+// settles.
+func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
+	if r.ID == "" {
+		return nil, errors.New("id is required")
+	}
+	if r.Harness != nil && *r.Harness != "" && !knownHarness(*r.Harness) {
+		return nil, fmt.Errorf("harness %q is not one of claude, codex, agy, pi", *r.Harness)
+	}
+	if r.Task != nil && strings.TrimSpace(*r.Task) == "" {
+		return nil, errors.New("task cannot be empty")
+	}
+	if r.Task != nil && r.PromptAppend != "" {
+		return nil, errors.New("cannot set both task and prompt_append")
+	}
+	f, _, err := s.lookup(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.memberOpContext(ctx, f.view, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case f.task.State == model.StateDone:
+		return nil, fmt.Errorf("%s is done; to change its work, spawn an agent from it: %s", r.ID, s.hints.spawnFrom(r.ID))
+	case f.task.State == model.StateCancelled:
+		return nil, fmt.Errorf("%s was cancelled and cannot be retried; spawn a new agent with the same task", r.ID)
+	case f.task.Accepted != nil:
+		return nil, fmt.Errorf("%s was accepted and cannot be retried; spawn a follow-up agent instead", r.ID)
+	case f.task.Applied || len(f.task.AppliedIn) > 0:
+		return nil, fmt.Errorf("%s is already applied and cannot be retried", r.ID)
+	case !f.task.State.Terminal():
+		return nil, fmt.Errorf("%s is still %s; if it is stuck, %s first", r.ID, f.task.State, s.hints.cancel(r.ID))
+	}
+
+	req := api.RetryRequest{
+		ExpectedRev:  f.task.SpecRev,
+		Role:         r.Role,
+		Harness:      r.Harness,
+		Model:        r.Model,
+		Effort:       r.Effort,
+		Prompt:       r.Task,
+		PromptAppend: r.PromptAppend,
+		FromConflict: r.FromConflict,
+	}
+	if r.CPU != nil || r.MemoryMiB != nil || r.TimeoutSeconds != nil {
+		req.Resources = &api.ResourcePatch{
+			CPU:            r.CPU,
+			MemoryMiB:      r.MemoryMiB,
+			TimeoutSeconds: r.TimeoutSeconds,
+		}
+	}
+	if r.Node != nil || r.Labels != nil {
+		pp := &api.PlacementPatch{Labels: r.Labels}
+		if r.Node != nil {
+			nid := model.NodeID(*r.Node)
+			pp.Node = &nid
+		}
+		req.Placement = pp
+	}
+
+	if _, err := op.api.RetryTask(ctx, f.view.Run.ID, f.task.Spec.ID, req); err != nil {
+		return nil, s.serverErr(err)
+	}
+	ag, _, err := s.reload(ctx, f.view.Run.ID, f.task.Spec.ID)
+	return ag, err
+}
+
+// Accept permanently promotes a terminal non-done agent's partial output so
+// downstream from/ref agents can consume it while preserving the true state.
+func (s *Session) Accept(ctx context.Context, r AcceptRequest) (*Agent, error) {
+	if r.ID == "" {
+		return nil, errors.New("id is required")
+	}
+	f, _, err := s.lookup(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.memberOpContext(ctx, f.view, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case f.task.State == model.StateDone:
+		return nil, fmt.Errorf("%s already ended done; no need to accept", r.ID)
+	case f.task.State == model.StateCancelled:
+		return nil, fmt.Errorf("%s was cancelled and cannot be accepted", r.ID)
+	case !f.task.State.Terminal():
+		return nil, fmt.Errorf("%s is still %s; wait for it to finish before accepting", r.ID, f.task.State)
+	case f.task.Accepted != nil:
+		return nil, fmt.Errorf("%s is already accepted", r.ID)
+	}
+	attemptID := model.AttemptID(r.Attempt)
+	if attemptID == "" {
+		dec := f.view.Run.Deciding(f.task)
+		if dec == nil {
+			return nil, fmt.Errorf("%s has no finished attempt to accept", r.ID)
+		}
+		attemptID = dec.ID
+	}
+	if _, err := op.api.AcceptTask(ctx, f.view.Run.ID, f.task.Spec.ID, api.AcceptTaskRequest{
+		Attempt: attemptID,
+		Reason:  r.Reason,
+	}); err != nil {
+		return nil, s.serverErr(err)
+	}
+	ag, _, err := s.reload(ctx, f.view.Run.ID, f.task.Spec.ID)
+	return ag, err
+}
+
+// CloseRun closes an open run once settled (or forcefully on CLI). While
+// explicitly joined to a run, omitting r.Run strictly targets that joined run
+// and never falls back to closing another local run.
+func (s *Session) CloseRun(ctx context.Context, r CloseRunRequest) (*RunInfo, error) {
+	if s.attempt != nil {
+		return nil, errors.New("an agent cannot close a run")
+	}
+	views, err := s.refreshAllowEmpty(ctx)
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	var target *api.RunView
+	if r.Run != "" {
+		target, err = s.findRun(ctx, views, model.RunID(r.Run))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		cur := s.loadSessionCursors()
+		if cur.JoinedRun != "" {
+			for _, v := range views {
+				if v.Run.ID == cur.JoinedRun {
+					target = v
+					break
+				}
+			}
+			if target == nil {
+				v, err := s.api.Run(ctx, cur.JoinedRun, 0, 0)
+				if err != nil {
+					var ae *api.Error
+					if errors.As(err, &ae) && ae.Code == api.CodeNotFound {
+						return nil, fmt.Errorf("joined run %s no longer exists; call %s to leave it", cur.JoinedRun, s.hints.leave())
+					}
+					return nil, s.serverErr(err)
+				}
+				target = v
+			}
+			if target.Run.Status == model.StatusClosed {
+				return nil, fmt.Errorf("joined run %s is already closed; call %s to leave it", cur.JoinedRun, s.hints.leave())
+			}
+		} else {
+			if cur.ActiveRun != "" {
+				for _, v := range views {
+					if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
+						target = v
+						break
+					}
+				}
+			}
+			if target == nil {
+				var open []*api.RunView
+				for _, v := range views {
+					if v.Run.Status == model.StatusOpen {
+						open = append(open, v)
+					}
+				}
+				switch len(open) {
+				case 0:
+					return nil, errors.New("no open run in this session")
+				case 1:
+					target = open[0]
+				default:
+					ids := make([]string, len(open))
+					for i, v := range open {
+						ids[i] = string(v.Run.ID)
+					}
+					return nil, fmt.Errorf("multiple open runs in this session (%s); specify which run to close", strings.Join(ids, ", "))
+				}
+			}
+		}
+	}
+	if target.Run.Status == model.StatusClosed {
+		return nil, fmt.Errorf("run %s is already closed", target.Run.ID)
+	}
+	op, err := s.memberOpContext(ctx, target, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := op.api.CloseRun(ctx, target.Run.ID, api.CloseRunRequest{
+		Reason: r.Reason,
+		Force:  r.Force,
+	}); err != nil {
+		return nil, s.serverErr(err)
+	}
+	_ = s.updateSessionCursors(func(c *cursors) {
+		c.clearMember(target.Run.ID)
+	})
+	nv, err := s.api.Run(ctx, target.Run.ID, 0, 0)
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	s.setView(nv)
+	info := runInfoOf(nv)
+	return &info, nil
+}
+
+// reload fetches the run again and projects one agent.
+func (s *Session) reload(ctx context.Context, run model.RunID, id model.TaskID) (*Agent, *api.RunView, error) {
+	v, err := s.api.Run(ctx, run, 0, 0)
+	if err != nil {
+		return nil, nil, s.serverErr(err)
+	}
+	s.setView(v)
+	ag := s.agentOf(ctx, found{view: v, task: v.Run.Tasks[id]})
+	return &ag, v, nil
+}
+
+func isMemberAddress(addr string) bool {
+	_, ok := model.MemberFromAddr(addr)
+	return ok
+}
+
+func stringStateCounts(in map[model.TaskState]int) map[string]int {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(in))
+	for k, v := range in {
+		out[string(k)] = v
+	}
+	return out
+}

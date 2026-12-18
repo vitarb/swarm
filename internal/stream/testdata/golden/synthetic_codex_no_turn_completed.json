@@ -1,0 +1,80 @@
+{
+ "events": [
+  {
+   "is_error": false,
+   "kind": "init",
+   "raw_type": "thread.started",
+   "summary": "Codex thread started",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "thinking",
+   "raw_type": "turn.started",
+   "summary": "Reasoning...",
+   "text": "",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "message",
+   "raw_type": "item.completed",
+   "summary": "Working on it...",
+   "text": "Working on it...",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
+   "is_error": false,
+   "kind": "tool_start",
+   "raw_type": "item.started",
+   "summary": "shell: sleep 100",
+   "text": "",
+   "tool_name": "shell",
+   "usage": null,
+   "usage_cumulative": true
+  }
+ ],
+ "fixture": "synthetic_codex_no_turn_completed.jsonl",
+ "harness": "codex",
+ "idle_lines": 0,
+ "max_line_bytes": 4194304,
+ "outcome": {
+  "final_text": "Working on it...",
+  "first_event_ms": 500,
+  "last_action": "shell: sleep 100",
+  "last_error_msg": "",
+  "last_tool_name": "shell",
+  "phase": "tool",
+  "result_is_error": false,
+  "tool_calls": 1,
+  "turn_count": 1,
+  "usage": {
+   "cache_read_tokens": null,
+   "cache_write_tokens": null,
+   "input_tokens": null,
+   "output_tokens": null
+  }
+ },
+ "parse_errors": 0,
+ "tracker": {
+  "error_after_output": false,
+  "last_error_msg": "",
+  "last_message_text": "Working on it...",
+  "last_result_text": "",
+  "oversized_event_after_output": false,
+  "result_is_error": false,
+  "turn_completed": false
+ },
+ "validation": {
+  "error": "RuntimeError",
+  "message": "codex exited before turn.completed; refusing to publish incomplete progress output (see events.jsonl)",
+  "ok": false
+ }
+}

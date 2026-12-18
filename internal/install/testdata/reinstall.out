@@ -1,0 +1,15 @@
+claude   mcp     unchanged swarm -> /opt/sw/bin/swarm mcp
+claude   skill   unchanged ~/.claude/skills/swarm/SKILL.md
+claude   hook    unchanged ~/.claude/settings.json
+codex    mcp     unchanged ~/.codex/config.toml
+codex    skill   unchanged ~/.codex/skills/swarm/SKILL.md
+codex    hook    unchanged ~/.codex/hooks.json
+agy      mcp     unchanged ~/.gemini/config/mcp_config.json
+agy      skill   unchanged ~/.gemini/config/skills/swarm/SKILL.md
+agy      hook    unchanged ~/.gemini/config/hooks.json
+pi       mcp     unchanged ~/.pi/agent/mcp.json
+pi       skill   unchanged ~/.pi/agent/skills/swarm/SKILL.md
+pi       hook    unchanged ~/.pi/agent/extensions/swarm-context.js
+opencode mcp     unchanged ~/.config/opencode/opencode.json
+opencode skill   unchanged ~/.config/opencode/skills/swarm/SKILL.md
+bin      link    unchanged ~/.local/bin/swarm -> /opt/sw/bin/swarm

@@ -1,0 +1,8 @@
+[workspace]
+deps = "none"
+
+[checks.test]
+command = "go vet ./... && go test -short ./..."
+required = true
+cpu = 8.0
+timeout_seconds = 300
