@@ -1,0 +1,419 @@
+# Operating swarm
+
+> [!NOTE]
+> **WIP / Pre-Release (`< v1.0`):** Swarm is actively evolving prior to `v1.0`. Wire protocols (currently protocol v5), event logs, CLI JSON shapes, MCP tool schemas, and config keys may change freely. Older runs in `events.db` that predate protocol v5 fold rules are skipped on startup (or remove `server/events.db` when starting clean).
+
+Everything in swarm ships in **one static binary** (`bin/swarm`, linked on `PATH` at `~/.local/bin/swarm`). This guide is the operator's map of every running process, config layer, installed harness file, state directory, and day-to-day maintenance command.
+
+For the internal design (event log, scheduler, wire protocol), see [architecture.md](architecture.md). For multi-agent playbooks and role/model tuning, see [patterns.md](patterns.md).
+
+---
+
+## 1. Runtime processes & systemd units
+
+| Component | How it runs | Lifecycle & notes |
+|---|---|---|
+| **Server + UI + local Node** (`swarm server`) | One process listening on `http://127.0.0.1:8743` by default. | Auto-started on demand by the first CLI/MCP call (or kept up from login with `swarm install --service`, which installs `~/.config/systemd/user/swarm.service`). Serves the HTTP API, the embedded web dashboard (`swarm ui`), and this machine's embedded node (`--no-node` gives a server-only hub). `swarm server stop` stops it gracefully while running workers keep executing and reconnect when the server restarts. |
+| **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. |
+| **MCP bridge** (`swarm mcp`) | Spawned over stdio by each Lead harness session. | Exposes the 14 single-verb Lead tools (`swarm_status`, `join_run`, `spawn_flow`, `spawn_agent`, `spawn_agents`, `wait_agents`, `message_agent`, `inspect_agent`, `update_agent`, `retry_agent`, `accept_agent`, `cancel_agent`, `apply_patch`, `close_run`) and proxies to `[client] server`. Reloads project and machine `swarm.toml` automatically when starting runs or serving `swarm_status`. **Note:** open Lead sessions keep the `swarm mcp` process they started with; restart those sessions after upgrading the binary or MCP schema. |
+| **AgY auth sidecar** (`swarm-agy-auth.service`) | Transient `systemd --user` unit running `swarm _agy-serve`. | Hosts a private `dbus-daemon` + `gnome-keyring-daemon` under `$XDG_RUNTIME_DIR/swarm-agy/` so AgY workers get isolated credentials. Enrolled per machine via `swarm login agy`. Claude, Codex, and Pi do not use a sidecar; their tokens are projected per attempt. |
+| **Remote node** (`swarm node`) | Persistent user service `swarm-node.service` on extra machines. | Installed by `swarm nodes add <ssh-host>` or `swarm node join` (from the short-lived ticket command printed by `swarm nodes add`), removed by `swarm node leave`. Automatically fetches the server binary when its SHA-256 changes (idle-safe soft drain, `[node] auto_update = true`) or on a protocol mismatch. |
+
+> [!WARNING]
+> `swarm server` serves **plaintext HTTP without built-in TLS**.
+> Listen only on loopback for local use. For multiple machines, bind to a
+> WireGuard or Tailscale address, place an HTTPS reverse proxy in front of
+> loopback (`--url https://...`), or use an `ssh -R` tunnel with
+> `[server] require_auth = true`. See [SECURITY.md](../SECURITY.md).
+
+---
+
+## 2. Configuration layers
+
+Layers merge per key (later wins); arrays and label tables replace whole; `[checks.<name>]` and `[roles.<name>]` merge key by key. Run `swarm config show --origin` to see every effective value and which layer set it.
+
+1. **Built-in defaults** — [internal/config/swarm.default.toml](../internal/config/swarm.default.toml) embedded in the binary (`harness = "claude"`, `memory_mib = 4096`, `cpu = 1.0`, `pids = 256`, `timeout_seconds = 1800`, `policy.max_tasks = 64`, `node.max_tasks = 4`, `retention_hours = 168`).
+2. **Machine config** — `$SWARM_CONFIG`, else `$XDG_CONFIG_HOME/swarm/swarm.toml`, else `~/.config/swarm/swarm.toml`.
+   - The **only** file that accepts `[client]`, `[server]`, and `[node]` (server URL, listen address, token file, node `max_tasks`/`cpu`/`memory_mib`/`labels`, per-harness `max_concurrent`, per-model `[node.model."<selector>"] max_concurrent`, extra CLI args).
+   - Also sets machine-wide `[defaults]`, `[defaults.<harness>]` (`model`, `effort`), and `[roles.<name>]`.
+3. **Project config** — `swarm.toml` at a repository root.
+   - Sets repo-scoped `[defaults]`, `[roles.<name>]`, `[checks.<name>]`, `[workspace]` (`deps`, `bind_dirs`, `allow_binaries`, `git_baseline`, `[workspace.setup]`), `[policy]`, and `[placement]`.
+4. **Call overrides** — CLI flags (`--role`, `--stage`, `--hold`, `--harness`, `--model`, `--memory`, `--read-only`, `--max-children`, `--timeout`, `--node`, `--label`, `--diff-base`, `--workspace`) or MCP tool arguments. Precedence: `explicit call > role > harness default > run default`.
+
+---
+
+## 3. Harness integration (Skill, MCP & delta hooks)
+
+`swarm install` installs the MCP server entry, the Lead skill (`SKILL.md`), and lightweight read-only per-turn state-delta hooks (`swarm hook` / Pi `before_agent_start`, opt-out via `--no-hooks`) for every detected harness, editing native config files in place so `swarm uninstall` cleanly restores them:
+
+| Harness | Config root (env override) | MCP config | Skill file | Delta hook |
+|---|---|---|---|---|
+| **Claude Code** | `~/.claude` (`$CLAUDE_CONFIG_DIR`) | `<root>/.claude.json` (via `claude mcp add`) | `<root>/skills/swarm/SKILL.md` | `<root>/settings.json` (`UserPromptSubmit`) |
+| **Codex** | `~/.codex` (`$CODEX_HOME`) | `<root>/config.toml` | `<root>/skills/swarm/SKILL.md` | `<root>/hooks.json` (`UserPromptSubmit`) |
+| **AgY** | `~/.gemini/config` | `<root>/mcp_config.json` | `<root>/skills/swarm/SKILL.md` | `<root>/hooks.json` (`PreInvocation`) |
+| **Pi** | `~/.pi/agent` (`$PI_CODING_AGENT_DIR`) | `<root>/mcp.json` | `<root>/skills/swarm/SKILL.md` | `<root>/extensions/swarm-context.js` (`before_agent_start`) |
+| **OpenCode** *(Lead only)* | `~/.config/opencode` (`$OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode`) | `<root>/opencode.json` (`mcp.servers.swarm`) | `<root>/skills/swarm/SKILL.md` | — |
+
+- `swarm install --dry-run` previews every change without writing.
+- `swarm install --no-hooks` skips installing or removing discovery hooks.
+- `swarm install --service` additionally installs and enables `~/.config/systemd/user/swarm.service`.
+
+---
+
+## 4. On-disk state & caches
+
+### State directory
+`$SWARM_STATE_DIR`, else `$XDG_STATE_HOME/swarm`, else `~/.local/state/swarm`:
+
+| Path | Role | Safe to delete? |
+|---|---|---|
+| `server/events.db` | bbolt event log of all runs and attempts, plus known node registrations and their drain flags. | Only if wiping all run history (stop server first). |
+| `server/node_tokens.json` (`0600`) | SHA-256 hashes of per-node bearer tokens (`swn_...`) issued via join tickets (kept separate from `events.db` for safe binary rollbacks). | Deleting revokes every ticket-enrolled worker until re-joined. |
+| `server/binaries/` | Optional cached cross-platform executables (`swarm-<os>-<arch>` with optional `.version` sidecar) verified by Go buildinfo before serving. | Safe to delete; repopulate for non-native worker architectures. |
+| `server/artifacts/` | Content-addressed patches, answers, published files, diff inputs, check logs. | Pruned automatically after `retention_hours` once runs close (inflight uploads are refcount-pinned). |
+| `server/logs/` | Stream, stderr, output, and cgroup sample logs per attempt. | Pruned automatically with closed runs. |
+| `objects.git/` | Shared bare Git store for base snapshots and result commits. | Only with `server/events.db`. |
+| `node/attempts/` | Active worker sandbox/spool directories (`/workspace`, `/worker`, `/publish`, `/inputs`, `/inbox`). | Cleaned automatically when each attempt finishes. |
+| `node/epoch`, `node/agent.lock` | Node incarnation counter and single-instance lock. | Managed by the node. |
+| `sessions/` | Per-Lead-instance cursors (`active_run`, `reported`, `reported_gates`, `seen`, `spawned`, serialized with `flock`). | Safe to clear if resetting `wait_agents` / active-run cursors. |
+| `auth/agy/` | Enrolled AgY keyring data. | **Preserve** — deleting requires re-running `swarm login agy`. |
+| `token` (`0600`) | Cluster operator bearer token authenticating CLI, MCP, dashboard, and legacy shared-token nodes. | Rotating invalidates remote operator clients and legacy shared-token nodes (ticket-enrolled `swn_...` nodes are unaffected; revoke those individually with `swarm nodes revoke <node>`). |
+| `node-token` (`0600`) | Scoped per-node worker token (`swn_...`) written by `swarm node join --ticket` so joining never overwrites a local server's operator `token`. | Managed by `node join` / `node leave`. |
+| `server.log` | Structured log for `swarm server` and its embedded node. | Safe to truncate or rotate. |
+
+### Cache directory
+`$XDG_CACHE_HOME/swarm/snapshots`, else `~/.cache/swarm/snapshots`:
+- Per-checkout bare Git snapshot caches (and `_empty.git` for `workspace: "none"` scratch runs) used to build base trees quickly without touching your `.git`. Safe to delete anytime; rebuilt automatically on next spawn.
+
+---
+
+## 5. Host prerequisites & local model servers
+
+- **Host stack:** Linux (`x86_64` or `arm64`), `systemd --user` with cgroup v2 (`memory` and `pids` controllers delegated; `cpu` recommended), `git` >= 2.40, `bubblewrap` (`bwrap`), `passt` (`pasta`), and at least one logged-in harness CLI.
+- **Whole-host telemetry:** Each online node reads `/proc/stat`, `/proc/meminfo`, and `/proc/loadavg` on every poll so `swarm nodes`, `swarm top`, and the dashboard's Cluster card / Nodes view show total physical CPU and RAM utilization alongside swarm reservations and live cgroup memory. Scheduling remains strictly reservation-based and never overcommits memory.
+- **Local Pi providers (e.g. local `llama-server` / `vLLM` / `SGLang` / `Ollama`):** Workers run inside a `pasta` network namespace where host loopback is closed by default (`-T none`). For Pi workers whose selected provider `baseUrl` in `models.json` points to loopback (`127.0.0.1` / `localhost`), swarm automatically forwards **only that TCP port** outbound via `pasta -T <port>`.
+- **Node-owned model aliases (`[node.harness.<h>.aliases]`):** Map logical single-segment model names (e.g. `fast = "local/fast-coder-fp8"` on a primary workstation, `fast = "local/fast-coder-q4"` on a secondary GPU, or `fast = "vllm/org/model-name"` on a cloud GPU) in each machine's `~/.config/swarm/swarm.toml`. Project roles and `spawn_flow` stay machine-agnostic (`model = "fast"`), while the server resolves and records each attempt's concrete model on `attempt.placed` for accurate concurrency caps, inference slot matching, and `swarm runs --stats`.
+- **Node scheduling priority (`[node] priority`):** Set an integer preference weight in `~/.config/swarm/swarm.toml` (or via `swarm nodes add <host> --priority N` / `swarm node join --priority N`; default `0`). Within the same inference residency tier, higher priority packs faster/free primary GPUs first before overflowing to secondary or cloud burst nodes; equal priorities preserve even load spreading.
+- **Per-model concurrency limits (`[node.model."..."]`):** Set `[node.model."<exact-selector>"] max_concurrent = N` (or key by a configured alias name) in `~/.config/swarm/swarm.toml` to cap how many active attempts of a heavy model run simultaneously on a node (e.g. `1` for DDR5-spilled experts, `4` for GPU-resident models). Waiting managers release model slots just like node and harness slots. `swarm doctor` warns if an alias target or `node.model` cap does not match any advertised local model.
+- **Pi model routing & offline gating:** Pi reports `HarnessStatus.Models` only when `models.json` defines providers. Each provider advertises `provider/model` for its listed IDs or `provider/*` if it lists none. Each usable login in `auth.json` also adds `provider/*`. A request matches an advertised `[node.harness.<h>.aliases]` entry first, then an exact `provider/model`, provider wildcard, or `/model` suffix. An empty inventory imposes no model filter. When a node's probed local status reports a resolved Pi model `offline` (`ECONNREFUSED` or unloaded), the scheduler skips that node (holding pending rather than failing on a closed port) and wakes automatically if the model starts.
+- **Pre-join host checks:** `swarm node join` (and `swarm nodes add <host>`) validates Linux, `git >= 2.40`, `systemd --user`, delegated cgroup-v2 controllers, `bwrap`, and `pasta` before redeeming the join ticket or writing config/systemd units.
+- **Harness limits:** Set `[node.harness.<h>] max_concurrent` on a node to cap that harness there, and `[server.harness.<h>] max_concurrent` on the server to cap it across all nodes. Both default to `0` (unlimited).
+
+---
+
+## 6. Routine operations
+
+```sh
+# Check host prerequisites, cgroup delegation, and harness logins
+swarm doctor             # In a checkout, also shows effective deps and eligible nodes for the default harness.
+
+# Inspect effective configuration and where each key came from
+swarm config show --origin
+
+# Inspect active run, open runs, roles, and fleet capacity
+swarm status
+swarm status --json
+
+# View all registered hosts, live CPU/RAM utilization, reservations, model limits, and ready harnesses
+swarm nodes
+swarm nodes --json
+
+# Review cross-run attempt-attributed reliability, duration, and token telemetry
+swarm runs --stats
+swarm runs --stats --repo myrepo --since 7d --json
+
+# Close a settled run (or force-close an abandoned one)
+swarm runs close
+swarm runs close <run-id> --force --reason "superseded"
+
+# Open the web dashboard or live terminal TUI
+swarm ui
+swarm top
+
+# Upgrade a CLI linked to this checkout and refresh installed skills
+make build && ./bin/swarm install
+swarm server stop   # the next call starts the new server; connected remote nodes soft-drain and self-update automatically when idle
+
+# Add, drain, revoke, or remove a remote machine
+swarm nodes add <user@host>                      # one-command SSH push (streams server-matched binary + single-use ticket over stdin)
+swarm nodes add --listen <vpn-ip>:8743           # pull mode (prints a short-lived ticket command for NAT/cloud-init/no-SSH)
+swarm nodes add --url https://swarm.example.com  # pull mode behind Caddy / Tailscale Serve / Nginx HTTPS proxy
+swarm nodes add --replace <user@host>            # explicitly replace an existing node id's credentials
+swarm drain <node>                               # pause new placements while existing attempts finish
+swarm nodes revoke <node>                        # revoke a ticket-enrolled node's scoped token and forget it
+swarm node leave                                 # on the idle extra host, remove swarm-node.service and revoke its token
+```
+
+Join tickets (`swj_...`) live in server memory only and are invalidated when `swarm server` restarts. Existing node IDs cannot be silently overwritten during enrollment unless `--replace` is set on the ticket; `swarm nodes revoke <node>` revokes per-node scoped tokens (`swn_...`) and refuses shared-token or embedded nodes rather than reporting misleading success.
+
+For heterogeneous fleets (e.g., an `arm64` worker joining an `amd64` server), place cross-built binaries at `$XDG_STATE_HOME/swarm/server/binaries/swarm-<os>-<arch>` on the server (Go buildinfo `cmd/swarm` package/OS/arch/VCS metadata is verified before serving; when VCS metadata is absent, accompany it with a SHA-bound `.version` sidecar containing `<version> <sha256>`). `GET /v1/binary?os=&arch=` serves them automatically for both onboarding and self-updates. Set `[node] auto_update = false` on any node that should stay pinned: it never self-updates (even across protocol changes), shows as `outdated` in `swarm nodes` and Fleet while online on the same protocol, and logs manual upgrade guidance (appearing offline) if the server advances to a newer protocol.
+
+**Downgrading / rolling back:** Per-node credentials live in `server/node_tokens.json` rather than `events.db`, so rolling back the executable preserves run history. Before rolling back to a release that predates this schema, remove explicit `[server] require_auth` and `[node] auto_update` keys from `~/.config/swarm/swarm.toml`, switch any `https://` `[client] server` URLs back to `http://` over a VPN/LAN listener, disable forwarded ingress to loopback, and re-enroll ticket-joined workers with the cluster token if needed.
+
+A join timeout exits nonzero. The installed service keeps trying, so check
+`swarm nodes` and `journalctl --user -u swarm-node.service`. Known nodes and
+drain flags survive a server restart in `events.db`. A restored node stays
+offline until it registers again. Clear its drain flag with
+`swarm drain <node> --off`. The server removes the record on
+`swarm node leave` or when offline retention expires. Leave refuses active
+attempts and pending uploads. When the server is unreachable, only local work
+can be checked. Use
+`swarm node leave --force` only if losing results is acceptable.
+
+### Model availability
+
+Live local inference monitoring is **optional** and degrades gracefully: when no local inference profiles are configured, Pi workers still run normally using `models.json`—Swarm simply skips live residency/slot probes and background title/observation generation without errors or scheduling failures.
+
+`swarm nodes --models` distinguishes configured selectors from live
+readings. `swarm nodes --json` includes the same readings in `inference`.
+Press `f` in `swarm top` to see a model on the selected host when space
+permits. Swarm favors a ready model and shows the configured summary model
+when idle.
+
+To opt in, place one TOML profile per direct local `llama.cpp` (or optional `basalt`) server under `~/.config/local-model/profiles/<name>.toml` matching the Pi `provider` and `baseUrl` in `models.json`:
+
+```toml
+backend = "llama.cpp"          # "llama.cpp" or "basalt"
+provider = "local"             # must match the provider key in Pi's models.json
+host = "127.0.0.1"
+port = 8080
+model = "coder-32b.gguf"       # verified by basename against /props model_path
+api_aliases = ["coder-32b"]    # single model ID advertised as "<provider>/<alias>"
+
+[server]
+sleep-idle-seconds = 300       # optional: defers llama.cpp /slots probes so idle sleep still triggers
+```
+
+Requiring an explicit local profile prevents Swarm from blindly probing arbitrary loopback proxies (which could trigger unintended model loads or forward metadata externally). A sleeping model, an unreachable endpoint and an unknown reading have
+separate states. `2 slots, usage unknown` means the worker can verify
+capacity alone. Polling llama.cpp's slots can prevent idle sleep, so Swarm
+defers that probe on sleep-enabled servers.
+
+Use an exact Pi `provider/model` for placement to favor an already loaded
+model with a free request slot. Normal node limits, pins and retry rules
+still apply. These request slots are separate from the agent slots in Fleet.
+
+By default a node can generate titles and observations using its machine file’s exact
+`[defaults.pi] model` (including via a configured `[node.harness.pi.aliases]` target) if it resolves to a verified local engine. A project
+setting, bare name or cloud login cannot select a background model. In
+`~/.config/swarm/swarm.toml`, set `[node] summary_model` to a specific
+local `provider/model` (or Pi alias to one) to override this, or to `""` to disable generation
+on the node. The default is `"auto"`. Restart that node to pick up changes.
+
+Swarm skips sleeping, loading and busy models. It never asks the model
+manager to load or switch weights and never calls a cloud API for display
+text. The worker checks occupancy immediately before submission. A model's
+state can still change between those calls. Titles and observations share
+one spare slot per node. Agent assignments take priority. The server
+discards titles after 750 ms and observations after four seconds.
+
+A pause on a run can request a short title when its goal came from the
+first agent. The title request uses up to eight distinct task titles of
+120 characters each. A task title can come from the first line of a prompt.
+
+Opening a run in `swarm top` can also request a one-sentence observation
+when agents return results or send messages. In the browser, both requests
+are off by default. Enable **Generate titles and insights** in **Display**
+to request them for the visible run. The server can send any
+eligible node in your trusted fleet the six most recent sources, each with
+an agent ID, task title, event and up to 1,200 characters of agent-written
+text, plus the previous observation. Excerpts can include private project
+details. The server skips fenced code and redacted lines. It does not
+attach task prompts, check logs or repository files. It offers at most one
+observation per run every 20 seconds. Browsing Runs and inspecting history
+do not request observations.
+
+### Terminal monitor
+
+`swarm top` monitors the same server-wide runs as the web dashboard.
+**Enter** opens a run or an agent. **Esc** goes back one level, from any
+agent view to the run, then to **Runs**. Monitoring leaves the run and
+its tasks unchanged.
+
+A single active run opens directly. If nothing is running, a single
+queued run opens directly too. Otherwise, choose from Runs, ordered by
+activity and then newest first. Use `swarm top --run ID` to open a run
+directly. Esc still returns to Runs. Use `--session NAME` or `SWARM_SESSION`
+to filter Runs, `--dir .` for the session detected in this checkout or
+`--all` to clear those filters.
+
+Runs shows the purpose, outstanding Lead actions, agent count, tokens
+and time since the last recorded event. Live progress can change the
+token count without resetting that clock. Press **s** to sort by tokens,
+then agents, then activity again. The highlighted run stays selected.
+**0** follows executing agents first, then checks, waits and queued work.
+Highlight a run for details about current work, results and blockers.
+
+The two monitors count agents including children, with checks counted
+separately. Run tokens sum normalized **total processed tokens** (uncached
+input + cache read + cache write + output) across all agent attempts,
+including retries; per-bucket breakdowns and **cached input %** appear in
+agent views and tooltips. An agent row shows its deciding attempt.
+`0` is reported zero, `—` means usage is unavailable and `*` marks a
+partial total (including usage recovered from progress after an abrupt exit).
+**Unblocks 2** means this agent is the last missing input for two direct
+dependents. When an upstream task fails, its root failure surfaces once in
+attention while blocked downstream chains remain retryable and appear in waits.
+
+**Run Progress** shows current waits and recent milestones beside live
+agents. Waiting for an input, a reply or node capacity is explicit. A
+quiet agent alone does not count as blocked. Press **h** to hold the
+current waits and up to 128 recent entries while the run continues.
+The heading reports new events or changed waits. Press **Home** to
+refresh. Select an entry with ↑ ↓, switch cited sources with ← → or Tab,
+and press **Enter** to inspect the selected evidence. Esc returns to the
+same position.
+
+A ✦ marks a generated title or observation. Open history to see which
+model and node produced a finding and to check the original sources.
+Swarm checks references and numbers, but a model can still misinterpret
+the evidence. Recorded events determine statuses, actions and check
+results. A server restart rebuilds milestones and clears generated text.
+`--scrub` hides generated content and skips both kinds of generation.
+
+Use `swarm inspect ID history` or `inspect_agent(id, "history")` for the
+run containing an agent. These views include current waits, outstanding
+Lead actions and recent events. Inside an agent, history is limited to
+visible sources and excludes generated observations.
+
+Both timelines use the same clock for agent durations and bars. Branches
+beside names show delegation. Solid lines carry patches from `--from`
+inputs. Dashed lines trace read-only `--ref` inputs. In the terminal,
+phase-shaded bars distinguish preparation, thinking, tool calls, writing,
+and waiting, dotted segments show startup, a dot marks a live endpoint,
+× marks a lost attempt, and compact badges mark questions (`?N`), tool
+errors (`!N`), and retries (`↺N`). The hardware panel renders compact
+slot pips (`▪`/`▫`) beside active hosts. The timeline scrolls with the
+selection. The selected agent’s details appear below it.
+
+Up to six executing agents tile automatically beside the timeline. Two
+columns fit from 110 columns wide. At 80×24 the tiles stack. Press `g`
+to hide the sidebar and fit two columns. Below 78 columns or in a short
+terminal, the timeline sits above the selected agent. A waiting parent
+frees its tile. When work stops, the selected agent’s output fills the
+available space. New activity restores the tiles. If you haven't picked
+an agent, both monitors prioritize live work, actions and unfinished
+agents. For a settled run they prefer a top-level report that brings
+multiple inputs together.
+
+| Keys | Action |
+| --- | --- |
+| Enter, Esc | Open the selection or go back one level. |
+| ↑ ↓ or `k` `j` | Select a run or agent. Inside an agent, scroll one line. |
+| ← → | Move between live tiles or pages. Inside an agent, switch agents while keeping the chosen view. |
+| `h` | Open run history. Home refreshes the snapshot. Enter opens evidence and ← → switches sources. |
+| `g` | Hide or show the sidebar while agents work. |
+| `s` | In Runs, cycle Activity, Tokens and Agents. |
+| `f` | From Runs, open Fleet. From a live run or agent, inspect that run’s hosts. Use ↑ ↓ to switch machines and Esc or `f` to return. |
+| `1`–`9` | Open the numbered agent. |
+| `a` | Jump to the next question, failure, failed check or patch for review. |
+| `l` `c` `d` `v` `p` | Open the log, checks, diff, final answer or published files. Tab and Shift+Tab cycle available views. |
+| `[` `]` | Switch attempts in Log, checks in Checks or published files in Files. |
+| PgUp PgDn, Home End | Move by page or jump to the start or end. |
+| `r`, `0` | Go straight to Runs or resume following live work. |
+| `?` `q` | Show keyboard help or quit. |
+
+For embedding, `swarm top --panes-only` follows live tiles without the
+sidebar or footer. It skips node polling, so Fleet is unavailable.
+Waiting and finished agents share a single line. The timeline returns
+when the last worker stops.
+
+**Fleet and run hosts.** In Runs, `[f] Fleet 3/6` means three of the
+fleet’s six slots are occupied. Press `f` to compare all machines. Fleet
+starts on the local machine when it is registered.
+
+Inside a run, the hardware panel shows the machines executing its agents
+or checks. Press `f` for details, starting on the selected agent’s host
+when available. Slot use and meters cover all work on those machines.
+The live tiles below the meters belong to the selected run.
+
+Thinking counts as active work, even when no output arrives. The panel
+keeps a host for up to three seconds during a handoff. Settling or
+closing the run hides live readings immediately. Idle and completed runs
+keep agent timings, placements and results. Return to Runs to see
+current fleet capacity.
+
+Slot totals follow `swarm nodes`. Waiting agents keep memory and release
+their slots. Offline nodes drop out of the totals. Work on draining or
+unhealthy nodes still counts, and only ready nodes contribute free slots.
+`∞` means at least one ready node has no slot limit. Placement also depends
+on memory, CPU, harness limits and run policy.
+
+Where a node reports inference capacity, **req** shows occupied model
+requests and total request slots. These slots are shared with other
+clients of the model. A queue means requests are waiting. Agent slots
+and GPU utilization measure different resources.
+
+CPU and RAM readings include other workloads on the host. Fleet sums
+physical readings separately from Swarm reservations. GPU load and VRAM
+are per device. A `+1` beside a GPU means one more device is on that host.
+GPU readings come from `nvidia-smi` or AMD DRM and hwmon where available.
+AMD temperature uses `temp2_input` (junction on cards that report it)
+and falls back to `temp1_input`. Active GPU nodes normally report every
+two seconds. Idle machines refresh on their normal heartbeat, so changes
+to background workloads can take about 20 seconds to appear.
+The server and reporting node both need a build with GPU support. Older
+nodes still show CPU and memory. Remote hosts report over the existing
+Swarm connection.
+
+Agent messages, questions and answers render common Markdown, including
+headings, lists, tables, quotes, inline code and fenced code blocks. Diffs show
+syntax and changed lines together. Commands and check logs stay literal.
+
+The log shows up to 120 recent events, newest first. Large streams start
+with the newest 256 KiB. Tiles show code excerpts when an agent reports
+edits. `--interval` controls log polling and defaults to one second. Check
+output, diffs, published files and final answers preview the first 256 KiB
+on demand. Use
+`swarm inspect` for full output. For screen sharing, `--scrub` masks node
+names, the local hostname and common private path prefixes. Review the
+contents of code and logs before sharing.
+
+### Web console
+
+Run `swarm ui` to open the console. **Live** puts the timeline, progress
+(waits, insights, milestones, and selected-agent context) and active hosts
+beside up to six executing agents. Single-clicking a row in Live selects it
+without unmounting tiles; double-clicking, clicking an attempt bar, pressing
+**Enter**, or clicking **Open →** opens the overlay Drawer while keeping
+Live tiles, scroll positions, and active streams mounted. The host panel
+follows current agent and check placements and disappears when the run
+settles. The separate Fleet view stays available. Focus one tile with
+**g** and use **← →** to move between agents or pages. When execution
+stops, Live previews the selected answer, question or check (including live
+streaming output while checks run). **Timeline** expands the dependency graph with phase-segmented bars
+(`Prep`, `Think`, `Tool`, `Write`, `Wait`, `Fail`), clickable inline
+anomaly badges (`!`, `↺`, `?`, `✗`) that jump directly to the relevant
+Drawer tab, trailing window zoom (`1m`, `5m`, `15m`, `Full`) with live
+pause (`||`), and a collapsible time-aligned **Nodes & GPUs** correlation
+strip. **List** compares agents and their outputs (`1`–`9` follow the
+visible row order). Press **v** to cycle views.
+
+- **t** toggles the right **Telemetry rail** (auto-docked on wide screens,
+  overlay on narrower viewports, hidden in Fleet view), showing run token
+  breakdowns, worker counts, interactive host slot squares that highlight
+  and select active agents, and per-host CPU/RAM/GPU/model readings. When
+  docked or open as an overlay, it replaces the inline host box in Live.
+
+- **r** focuses Runs. Use **/** to filter by purpose, repository, session or
+  run ID. **s** cycles the sort order. **Enter** pins a run and **0** resumes
+  Follow. On smaller screens Runs opens over the current view.
+- Select a row with **↑ ↓** and press **Enter** to open the agent. **a** goes
+  to the next action. Use **l**, **c**, **d**, **o**, **p** or **m** for Log,
+  Checks, Diff, Result, Files or Messages (or **← →** while focus is in the
+  Drawer tab bar; normal **Tab** moves focus through controls). **[** and **]**
+  switch attempts, checks or files (when more than one exists; otherwise **[**
+  toggles the Runs rail). **w** widens the drawer. **Esc** steps back.
+- **h** opens a snapshot of History. Move between milestones with **↑ ↓**
+  and cited sources with **← →**. **Enter** opens the selected evidence.
+  **Home** refreshes the snapshot.
+- **f** opens the run’s active hosts, or Fleet when no hosts are active.
+  In **This run**, select a machine with **↑ ↓** to see the agents working
+  there. **Fleet** compares capacity across all machines. **Esc** returns
+  to the run.
+- **Display** controls theme, presentation mode and optional generation.
+  Presentation mode masks known host names and common private path
+  prefixes, hides generated text and pauses requests. Review content
+  before sharing. Run text, code and logs can contain other private details.
+
+Press **?** for keyboard help. Reading recorded data requires no model.

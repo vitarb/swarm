@@ -1,0 +1,17 @@
+# Swarm Repository Agent Instructions
+
+## Workspace Isolation (Worktrees)
+
+- **Keep the main checkout clean:** Do not edit code directly in the main `swarm` checkout. Multiple agents and sessions may inspect or integrate against `master` concurrently.
+- **Coordinate active Swarm runs:** Before planning or editing repo code, check active runs (`swarm status` / `swarm context` or MCP `swarm_status`). Peers are equal co-leads with an optional informational `status: active | planning`: join lazily with `swarm join --focus "..." --scope ... [--status planning]` (or MCP `join_run`), or just let `swarm flow` / `swarm spawn` auto-attach to the repo's active run (pass `--new-run` only when you deliberately want an independent run). Use `status: planning` to signal that your held gates should wake active peers; small disjoint edits do not need to join.
+- **Always work in a dedicated git worktree:** Before editing files, create an isolated worktree and feature branch from `master`, e.g.:
+  ```bash
+  git worktree add -b feat/<short-name> ../swarm-wt-<short-name> master
+  ```
+- **Integrate cleanly and clean up when done:** Once `make check` passes and changes are verified on your worktree branch, rebase onto `master`, integrate (fast-forward/merge) back into the main checkout **only if the main checkout is clean** (otherwise commit on your worktree branch and report it ready so concurrent uncommitted work is never overwritten), then remove the temporary worktree (`git worktree remove ../swarm-wt-<short-name>`) and delete the merged local branch.
+
+## Development & Verification
+
+- **Pre-release WIP:** Swarm is an active pre-release project (`< v1.0`). Aim for the clean target architecture without adding backward-compatibility shims or legacy fallbacks.
+- **Respect strict package boundaries:** `internal/arch` enforces import direction (`model` is stdlib-only; `server` never imports `node`/`runtime`; `node`/`repo` never import `server`/`store`; `ui`/`tui` never import `server`/`node`/`mcp`).
+- **Verify before handoff:** Run `make check` (`gofmt`, `go vet`, `go test -race ./...`, `CGO_ENABLED=0` static build) in your worktree. For live server/node dogfooding, use isolated temporary state and config directories instead of mutating `~/.local/state/swarm`.
