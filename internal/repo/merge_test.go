@@ -153,8 +153,8 @@ func TestStartCommit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(skipped) != 1 || skipped[0].Commit != p2.Commit || !slices.Equal(skipped[0].Paths, []string{"shared.txt"}) {
-			t.Fatalf("skipped = %+v, want [p2 on shared.txt]", skipped)
+		if len(skipped) != 1 || skipped[0].Index != 1 || skipped[0].Commit != p2.Commit || !slices.Equal(skipped[0].Paths, []string{"shared.txt"}) {
+			t.Fatalf("skipped = %+v, want [index=1 p2 on shared.txt]", skipped)
 		}
 		files := treeFiles(t, s, got)
 		if files["core.txt"] != "100644 core\n" || files["ui.txt"] != "100644 ui\n" || files["engine.txt"] != "" {
@@ -162,6 +162,17 @@ func TestStartCommit(t *testing.T) {
 		}
 		if ps := commitParents(t, s, got); !slices.Equal(ps, []model.GitHash{p1.Commit, p3.Commit}) {
 			t.Errorf("parents = %v, want [p1 p3]", ps)
+		}
+
+		// Two distinct slices that happen to produce the exact same conflicting
+		// commit must report distinct 0-based indices so downstream attribution
+		// does not collapse them onto the first matching task.
+		_, dupSkipped, err := s.StartCommitPartial(ctx, base, p1.Commit, p2.Commit, p2.Commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(dupSkipped) != 2 || dupSkipped[0].Index != 1 || dupSkipped[1].Index != 2 {
+			t.Fatalf("dupSkipped = %+v, want indices 1 and 2", dupSkipped)
 		}
 	})
 

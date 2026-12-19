@@ -30,10 +30,14 @@ type demotedInput struct {
 // when it may delegate, how. Plain sentences, one topic per line; the task
 // text follows after a blank line.
 func brief(as api.Assignment) string {
-	return briefWithConflicts(as, nil)
+	return briefWithOptions(as, nil, false)
 }
 
 func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
+	return briefWithOptions(as, demoted, false)
+}
+
+func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
@@ -48,6 +52,7 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 		line(`You are agent %q on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/tests in /tmp (no need to commit).`, as.Task.ID)
 	}
 	if !as.Workspace.Scratch && as.Workspace.GitBaseline {
+		baseOrigin := "the run base"
 		origin := "the materialized workspace"
 		if as.Base.Head != "" {
 			short := string(as.Base.Head)
@@ -58,14 +63,23 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 			if as.Base.Dirty {
 				origin += " (+ dirty tree)"
 			}
+			baseOrigin = origin
 		}
-		if len(as.From) > len(demoted) {
-			origin += " and merged inputs"
-		}
-		if as.Task.ReadOnly {
-			line(`Git HEAD in /workspace is a synthetic one-commit baseline derived from %s; prior git history is unavailable (inspect upstream patches under /inputs/).`, origin)
+		if hasSwarmBase {
+			if as.Task.ReadOnly {
+				line(`Git in /workspace has 2 synthetic commits (swarm-base=%s, HEAD=merged): inspect upstream changes with git diff swarm-base..HEAD or /inputs/.`, baseOrigin)
+			} else {
+				line(`Git in /workspace has 2 synthetic commits (swarm-base=%s, HEAD=merged): git diff swarm-base..HEAD for upstream; git diff HEAD and git status --short for yours.`, baseOrigin)
+			}
 		} else {
-			line(`Git HEAD in /workspace is a synthetic one-commit baseline derived from %s; prior git history is unavailable (use git diff HEAD and git status --short for your edits, and /inputs/ for upstream patches).`, origin)
+			if len(as.From) > len(demoted) {
+				origin += " and merged inputs"
+			}
+			if as.Task.ReadOnly {
+				line(`Git HEAD in /workspace is a synthetic one-commit baseline derived from %s; prior git history is unavailable (inspect upstream patches under /inputs/).`, origin)
+			} else {
+				line(`Git HEAD in /workspace is a synthetic one-commit baseline derived from %s; prior git history is unavailable (use git diff HEAD and git status --short for your edits, and /inputs/ for upstream patches).`, origin)
+			}
 		}
 	}
 	demotedSet := map[model.TaskID]bool{}
@@ -88,7 +102,7 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 			if slices.ContainsFunc(in.Files, func(f model.File) bool { return f.Path == resultFile }) {
 				reports = append(reports, path.Join("/inputs", string(in.Task), resultFile))
 			}
-			if as.Task.ReadOnly && slices.ContainsFunc(in.Files, func(f model.File) bool { return f.Path == diffFile }) {
+			if slices.ContainsFunc(in.Files, func(f model.File) bool { return f.Path == diffFile }) {
 				diffs = append(diffs, path.Join("/inputs", string(in.Task), diffFile))
 			}
 		case !from[in.Task] && !demotedSet[in.Task] && len(in.Files) > 0:
@@ -96,8 +110,14 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 			refDirs = append(refDirs, "/inputs/"+string(in.Task)+"/")
 		}
 	}
+	combinedFromDiffs := false
 	switch {
 	case len(built) == 0:
+	case len(built) >= 2 && len(reports) == len(built) && len(diffs) == len(built):
+		line(`/workspace already contains the changes of %s (reports/patches: /inputs/<id>/{result.md,diff.patch}).`, agents(built))
+		combinedFromDiffs = true
+	case len(built) >= 4 && len(reports) == len(built) && len(diffs) == 0:
+		line(`/workspace already contains the changes of %s; their final reports are under /inputs/<id>/result.md.`, agents(built))
 	case len(reports) == 0:
 		line(`/workspace already contains the changes of %s.`, agents(built))
 	case len(built) == 1:
@@ -107,18 +127,24 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 	default:
 		line(`/workspace already contains the changes of %s; final reports are at %s.`, agents(built), and(reports))
 	}
-	if len(diffs) == 1 {
-		line(`Its patch diff is at %s.`, diffs[0])
-	} else if len(diffs) > 1 {
-		line(`Their patch diffs are at %s.`, and(diffs))
-	}
-	for _, d := range demoted {
-		paths := make([]string, len(d.Paths))
-		for i, p := range d.Paths {
-			paths[i] = sanitizeDisplay(p)
+	if !combinedFromDiffs {
+		if len(diffs) == 1 {
+			line(`Its patch diff is at %s.`, diffs[0])
+		} else if len(diffs) > 1 {
+			line(`Their patch diffs are at %s.`, and(diffs))
 		}
-		line(`Agent %q conflicted with earlier inputs in %v and was NOT merged into /workspace; reconcile its changes from /inputs/%s/diff.patch and /inputs/%s/result.md.`,
-			d.Task, paths, d.Task, d.Task)
+	}
+	if len(demoted) == 1 {
+		d := demoted[0]
+		line(`Agent %q conflicted in [%s] and was NOT merged; reconcile all its changes (incl. clean files) from /inputs/%s/diff.patch and /inputs/%s/result.md.`,
+			d.Task, formatConflictPaths(d.Paths), d.Task, d.Task)
+	} else if len(demoted) > 1 {
+		entries := make([]string, len(demoted))
+		for i, d := range demoted {
+			entries[i] = fmt.Sprintf("%q [%s]", d.Task, formatConflictPaths(d.Paths))
+		}
+		line(`Unmerged conflicts (reconcile all changes, incl. clean files, from /inputs/<id>/{diff.patch,result.md}): %s.`,
+			strings.Join(entries, "; "))
 	}
 	if len(as.Task.DiffInputs) > 0 {
 		diffPaths := make([]string, 0, len(as.Task.DiffInputs))
@@ -184,9 +210,14 @@ func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
 			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.`, n, noun)
 		}
 	}
-	if as.Task.ReadOnly {
+	switch {
+	case as.Task.ReadOnly:
 		line(`Keep chatter terse and end with a concise findings report.`)
-	} else {
+	case as.Task.SkipChecks:
+		line(`Keep chatter terse; run focused synchronous tests for changed packages with short timeouts (avoid full-repo suites and extra toolchain downloads unless required), stop background servers; end with a short report: changes, files, verification.`)
+	case as.Task.Stage == "accept":
+		line(`Keep chatter terse; audit every requirement, fix root causes, verify the final tree with short timeouts (repeat on failure/concurrency risk), stop background servers, report concisely.`)
+	default:
 		line(`Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.`)
 	}
 	b.WriteString("\n")
@@ -260,7 +291,23 @@ func and(items []string) string {
 	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
 }
 
-const maxBriefPeers = 3
+const (
+	maxBriefPeers         = 3
+	maxBriefConflictPaths = 3
+)
+
+func formatConflictPaths(paths []string) string {
+	shown := min(len(paths), maxBriefConflictPaths)
+	out := make([]string, shown)
+	for i := range shown {
+		out[i] = sanitizeDisplay(paths[i])
+	}
+	s := strings.Join(out, ", ")
+	if extra := len(paths) - shown; extra > 0 {
+		s += fmt.Sprintf(" +%d more", extra)
+	}
+	return s
+}
 
 func formatPeers(peers []api.PeerRef, total, limit int) string {
 	shown := min(len(peers), limit)

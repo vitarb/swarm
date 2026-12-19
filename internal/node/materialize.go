@@ -71,10 +71,14 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 		start, skipped, err = store.StartCommitPartial(ctx, as.Base.Commit, results...)
 		for _, ce := range skipped {
 			taskID := model.TaskID(ce.Commit)
-			for _, f := range as.From {
-				if f.Commit == ce.Commit {
-					taskID = f.Task
-					break
+			if ce.Index > 0 && ce.Index < len(as.From) {
+				taskID = as.From[ce.Index].Task
+			} else {
+				for _, f := range as.From {
+					if f.Commit == ce.Commit {
+						taskID = f.Task
+						break
+					}
 				}
 			}
 			demoted = append(demoted, demotedInput{Task: taskID, Paths: ce.Paths})
@@ -96,12 +100,18 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	a.st.Start, a.st.StartTree, a.st.Demoted, a.st.Excludes = start, startTree, demotedIDs, deps.excludes
 	a.save()
 	a.mu.Unlock()
+	hasMergedFrom := len(as.From) > len(demoted)
+	var baseTree model.GitHash
+	if hasMergedFrom {
+		baseTree = as.Base.Tree
+	}
 	opts := repo.CheckoutOptions{
 		LocalGit:  as.Workspace.GitBaseline,
 		Excludes:  deps.excludes,
 		BaseHead:  as.Base.Head,
 		BaseDirty: as.Base.Dirty,
-		HasFrom:   len(as.From) > len(demoted),
+		HasFrom:   hasMergedFrom,
+		BaseTree:  baseTree,
 	}
 	if err := store.Checkout(ctx, start, d.Work(), opts); err != nil {
 		return runtime.Unit{}, fmt.Errorf("checking out the start tree: %w", err)
@@ -126,8 +136,9 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	} else {
 		asMounted.PrevAttempt = 0
 	}
+	hasSwarmBase := as.Workspace.GitBaseline && !as.Workspace.Scratch && hasMergedFrom && startTree != as.Base.Tree
 	if as.Task.Kind == model.KindAgent {
-		prompt = append([]byte(briefWithConflicts(asMounted, demoted)), prompt...)
+		prompt = append([]byte(briefWithOptions(asMounted, demoted, hasSwarmBase)), prompt...)
 	}
 	if err := os.WriteFile(d.Prompt(), prompt, 0o600); err != nil {
 		return runtime.Unit{}, err

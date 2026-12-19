@@ -73,7 +73,7 @@ var BuiltInFlowSpecs = []BuiltInFlowSpec{
 	{
 		Name:        "implement-accept",
 		ShortPrefix: "impl",
-		Description: "Implement (or parallel slices + integrate) -> writable frontier acceptance review & surgical fix",
+		Description: "Implement (or parallel slices -> fused or optional integrate) -> writable frontier acceptance review & surgical fix",
 		Steps:       []string{"impl", "integrate", "accept"},
 		ScratchOK:   false,
 		DefaultGate: false,

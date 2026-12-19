@@ -193,7 +193,7 @@ func TestBrief(t *testing.T) {
 				"Keep chatter terse and end with a concise findings report.\n\n",
 		},
 		{
-			"clean writable from omits redundant diff.patch",
+			"writable from includes diff.patch",
 			api.Assignment{
 				From: []api.ResultRef{{Task: "a1"}},
 				Inputs: []api.PublishedRef{{
@@ -202,6 +202,7 @@ func TestBrief(t *testing.T) {
 				}},
 			},
 			intro + "/workspace already contains the changes of agent \"a1\"; its final report is at /inputs/a1/result.md.\n" +
+				"Its patch diff is at /inputs/a1/diff.patch.\n" +
 				publish + inbox + report,
 		},
 	} {
@@ -232,12 +233,85 @@ func TestBriefWithConflicts(t *testing.T) {
 			{Task: "ui-canvas", Files: []model.File{{Path: "result.md"}}},
 		},
 	}
-	got := briefWithConflicts(as, []demotedInput{{Task: "sim-engine", Paths: []string{"src/sim/types.js"}}})
+	got := briefWithConflicts(as, []demotedInput{{Task: "sim-engine", Paths: []string{"a.js", "b.js", "c.js", "d.js"}}})
 	if !strings.Contains(got, `/workspace already contains the changes of agents "sim-core" and "ui-canvas"`) {
 		t.Errorf("brief did not exclude demoted input from workspace list:\n%s", got)
 	}
-	if !strings.Contains(got, `Agent "sim-engine" conflicted with earlier inputs in [src/sim/types.js] and was NOT merged into /workspace; reconcile its changes from /inputs/sim-engine/diff.patch`) {
-		t.Errorf("brief missing demoted reconciliation guidance:\n%s", got)
+	if !strings.Contains(got, `Agent "sim-engine" conflicted in [a.js, b.js, c.js +1 more] and was NOT merged; reconcile all its changes (incl. clean files) from /inputs/sim-engine/diff.patch and /inputs/sim-engine/result.md.`) {
+		t.Errorf("brief missing bounded demoted reconciliation guidance:\n%s", got)
+	}
+}
+
+func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
+	mkInputs := func(ids ...model.TaskID) ([]api.ResultRef, []api.PublishedRef) {
+		from := make([]api.ResultRef, len(ids))
+		ins := make([]api.PublishedRef, len(ids))
+		for i, id := range ids {
+			from[i] = api.ResultRef{Task: id}
+			ins[i] = api.PublishedRef{
+				Task:  id,
+				Files: []model.File{{Path: "result.md"}, {Path: "diff.patch"}},
+			}
+		}
+		return from, ins
+	}
+
+	// 4-slice fused accept (2 merged + 2 conflict-demoted, with 2-commit git orientation).
+	from4, ins4 := mkInputs("f1-metrics", "f2-dynamic", "f3-version", "f4-priority")
+	acc4 := api.Assignment{
+		Task:      model.TaskSpec{ID: "accept", Stage: "accept"},
+		Base:      model.Base{Head: "b10995f13abcdef0123456789abcdef012345678", Dirty: true},
+		Workspace: model.Workspace{GitBaseline: true},
+		From:      from4,
+		Inputs:    ins4,
+	}
+	got4 := briefWithOptions(acc4, []demotedInput{
+		{Task: "f3-version", Paths: []string{"mux.go", "chi.go"}},
+		{Task: "f4-priority", Paths: []string{"mux.go", "tree.go", "context.go", "extra.go"}},
+	}, true)
+	for _, want := range []string{
+		"git diff swarm-base..HEAD",
+		"/inputs/<id>/{result.md,diff.patch}",
+		"incl. clean files",
+		"+1 more",
+		"audit every requirement",
+	} {
+		if !strings.Contains(got4, want) {
+			t.Errorf("4-input fused accept brief missing %q:\n%s", want, got4)
+		}
+	}
+	if words := len(strings.Fields(got4)); words > 150 {
+		t.Errorf("4-input fused accept brief exceeded 150 words (%d):\n%s", words, got4)
+	}
+
+	// 6-slice fused accept (all 6 merged, with 2-commit git orientation).
+	from6, ins6 := mkInputs("s1-core", "s2-raft", "s3-transport", "s4-cluster", "s5-watch", "s6-tests")
+	acc6 := api.Assignment{
+		Task:      model.TaskSpec{ID: "accept", Stage: "accept"},
+		Base:      model.Base{Head: "b10995f13abcdef0123456789abcdef012345678"},
+		Workspace: model.Workspace{GitBaseline: true},
+		From:      from6,
+		Inputs:    ins6,
+	}
+	got6 := briefWithOptions(acc6, nil, true)
+	if words := len(strings.Fields(got6)); words > 150 {
+		t.Errorf("6-input fused accept brief exceeded 150 words (%d):\n%s", words, got6)
+	}
+
+	// Parallel builder with SkipChecks=true, GitBaseline=true, and peers.
+	b := api.Assignment{
+		Task:      model.TaskSpec{ID: "f1-metrics", Stage: "build", SkipChecks: true},
+		Base:      model.Base{Head: "b10995f13abcdef0123456789abcdef012345678"},
+		Workspace: model.Workspace{GitBaseline: true},
+		PeerCount: 3,
+		Peers:     []api.PeerRef{{ID: "f2-dynamic"}, {ID: "f3-version"}, {ID: "f4-priority"}},
+	}
+	gotB := brief(b)
+	if !strings.Contains(gotB, "focused synchronous tests for changed packages") || !strings.Contains(gotB, "extra toolchain downloads") {
+		t.Errorf("builder SkipChecks brief missing focused test/toolchain guidance:\n%s", gotB)
+	}
+	if words := len(strings.Fields(gotB)); words > 150 {
+		t.Errorf("builder brief exceeded 150 words (%d):\n%s", words, gotB)
 	}
 }
 

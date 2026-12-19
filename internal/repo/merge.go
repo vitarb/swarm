@@ -12,6 +12,7 @@ import (
 
 // ConflictError is a merge that did not resolve cleanly.
 type ConflictError struct {
+	Index  int           // 0-based index into results that failed to merge
 	Commit model.GitHash // the input that failed to merge
 	Paths  []string      // conflicted paths, sorted
 }
@@ -43,6 +44,7 @@ func (s *Store) StartCommit(ctx context.Context, base model.GitHash, results ...
 		next, err := s.mergeTrees(ctx, mb, cur, r)
 		if err != nil {
 			if ce, ok := err.(*ConflictError); ok {
+				ce.Index = i + 1
 				ce.Commit = r
 			}
 			return "", err
@@ -81,7 +83,7 @@ func (s *Store) StartCommitPartial(ctx context.Context, base model.GitHash, resu
 		next, err := s.mergeTrees(ctx, mb, cur, r)
 		if err != nil {
 			if ce, ok := err.(*ConflictError); ok {
-				skipped = append(skipped, ConflictError{Commit: r, Paths: ce.Paths})
+				skipped = append(skipped, ConflictError{Index: i + 1, Commit: r, Paths: ce.Paths})
 				continue
 			}
 			return "", nil, err

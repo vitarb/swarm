@@ -39,7 +39,7 @@ Agents on swarm run in private sandboxes under CPU, memory, and model-concurrenc
 |---|---|---|
 | `plan-review` | `plan` (RO) → `review` (or isolated `slices`) → `[gate] revise` | Author, critique, and refine a plan (`/publish/plan.md`, `/publish/review.md`; works in scratch runs) |
 | `implement-review` | `impl` (or parallel `slices` with `peers` → `integrate`) → `review` (RO) → `[gate] fix` | Build + independent read-only diff review; cancel `fix` and apply immediately if clean |
-| `implement-accept` | `impl` (or parallel `slices` with `peers` → `integrate`) → `accept` (writable `architect`) | High-leverage local/hybrid build + cold adversarial frontier audit & root-cause fix (`/publish/acceptance_review.md`; ungated by default) |
+| `implement-accept` | `impl` (or parallel `slices` with `peers` → fused `accept`, or optional `integrate` when configured) | High-leverage local/hybrid build + cold adversarial frontier audit & root-cause fix (`/publish/acceptance_review.md`; ungated by default) |
 | `scout-build` | `scout` (RO) → `[gate] impl`/`slices` → `review` (RO) → `[gate] fix` | Map unfamiliar code first, refine prompts at the build gate, then execute |
 | `compare-judge` | parallel `option` slices (`isolated: true`) → `judge` (RO) | Unbiased A/B design or tradeoff comparisons (`/publish/verdict.md`; works in scratch runs) |
 

@@ -425,6 +425,7 @@ type FlowTaskPreview struct {
 	MemoryMiB      int      `json:"memory_mib,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	From           []string `json:"from,omitempty"`
+	FromConflict   string   `json:"from_conflict,omitempty"`
 	Ref            []string `json:"ref,omitempty"`
 }
 

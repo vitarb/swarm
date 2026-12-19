@@ -39,8 +39,9 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 `)
 	lead := openWorktree(e, e.repo, "lead-accept")
 
-	// 1. Default implement-accept preview: DefaultGate=false, slices propagate
-	// requirements into writable accept prompt!
+	// 1. Default implement-accept preview: DefaultGate=false, sliced flows fuse
+	// mechanical merge directly into writable accept (omitting separate integrate)
+	// with FromConflict="ref", and preserve original slice requirements!
 	prev, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
 		Flow:    "implement-accept",
 		Task:    "Harden storage engine",
@@ -53,15 +54,70 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 	if err != nil {
 		t.Fatalf("implement-accept preview: %v", err)
 	}
-	if prev.TaskCount != 4 || len(prev.Tasks) != 4 {
-		t.Fatalf("tasks = %+v, want 4 (2 slices + integrate + accept)", prev.Tasks)
+	if prev.TaskCount != 3 || len(prev.Tasks) != 3 {
+		t.Fatalf("tasks = %+v, want 3 (2 slices -> fused accept)", prev.Tasks)
 	}
-	acc := prev.Tasks[3]
-	if acc.Stage != "accept" || acc.Role != "architect" || acc.ReadOnly || acc.Hold {
-		t.Fatalf("accept task = %+v, want stage=accept role=architect writable hold=false", acc)
+	acc := prev.Tasks[2]
+	if acc.Stage != "accept" || acc.Role != "architect" || acc.ReadOnly || acc.Hold || acc.FromConflict != "ref" {
+		t.Fatalf("accept task = %+v, want stage=accept role=architect writable hold=false from_conflict=ref", acc)
 	}
-	if !slices.Equal(acc.From, []string{prev.Tasks[2].ID}) {
-		t.Fatalf("accept From = %v, want [%s]", acc.From, prev.Tasks[2].ID)
+	if !slices.Equal(acc.From, []string{prev.Tasks[0].ID, prev.Tasks[1].ID}) {
+		t.Fatalf("accept From = %v, want [%s %s]", acc.From, prev.Tasks[0].ID, prev.Tasks[1].ID)
+	}
+
+	// 1b. Explicit integrate role (via request or preset) retains separate integrate!
+	prevSepRole, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:    "implement-accept",
+		Task:    "Harden storage engine",
+		Roles:   map[string]string{"integrate": "worker"},
+		Preview: true,
+		Slices: []FlowSlice{
+			{ID: "raft", Task: "Enforce proposal admission cap"},
+			{ID: "watch", Task: "Stamp WATCH sequences on propagation"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("implement-accept separate integrate role preview: %v", err)
+	}
+	if prevSepRole.TaskCount != 4 || prevSepRole.Tasks[2].Stage != "integrate" || prevSepRole.Tasks[3].Stage != "accept" {
+		t.Fatalf("separate integrate role tasks = %+v, want 4 (2 slices + integrate + accept)", prevSepRole.Tasks)
+	}
+	if !slices.Equal(prevSepRole.Tasks[3].From, []string{prevSepRole.Tasks[2].ID}) {
+		t.Fatalf("separate accept From = %v, want [%s]", prevSepRole.Tasks[3].From, prevSepRole.Tasks[2].ID)
+	}
+
+	// 1c. Preset with integrate role retains separate integrate when sliced.
+	prevPresetSep, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:    "gated-accept",
+		Task:    "Harden storage engine",
+		Preview: true,
+		Slices: []FlowSlice{
+			{ID: "raft", Task: "Enforce proposal admission cap"},
+			{ID: "watch", Task: "Stamp WATCH sequences on propagation"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("gated-accept sliced preview: %v", err)
+	}
+	if prevPresetSep.TaskCount != 4 || prevPresetSep.Tasks[2].Stage != "integrate" || !prevPresetSep.Tasks[3].Hold {
+		t.Fatalf("gated-accept sliced tasks = %+v, want 4 with integrate and held accept", prevPresetSep.Tasks)
+	}
+
+	// 1d. implement-review keeps separate integrate unchanged (read-only review).
+	prevRev, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:    "implement-review",
+		Task:    "Harden storage engine",
+		Preview: true,
+		Slices: []FlowSlice{
+			{ID: "raft", Task: "Enforce proposal admission cap"},
+			{ID: "watch", Task: "Stamp WATCH sequences on propagation"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("implement-review sliced preview: %v", err)
+	}
+	if prevRev.TaskCount != 5 || prevRev.Tasks[2].Stage != "integrate" {
+		t.Fatalf("implement-review sliced tasks = %+v, want 5 with integrate", prevRev.Tasks)
 	}
 
 	// 2. Preset gate=true holds accept; explicit gate=false overrides preset!
@@ -104,7 +160,8 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 		t.Fatalf("expected duplicate task id error, got: %v", err)
 	}
 
-	// 5. Real declaration: verify accept prompt includes original slice requirements
+	// 5. Real declaration: verify fused accept prompt includes original slice
+	// requirements, conflict reconciliation invariant, git diff swarm-base..HEAD,
 	// and /publish/acceptance_review.md contract.
 	launched, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
 		Flow: "implement-accept",
@@ -117,7 +174,10 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 	if err != nil {
 		t.Fatalf("implement-accept launch: %v", err)
 	}
-	acceptID := launched.Agents[3].ID
+	if len(launched.Agents) != 3 {
+		t.Fatalf("launched agents = %+v, want 3 (fused implement-accept)", launched.Agents)
+	}
+	acceptID := launched.Agents[2].ID
 	promptView, err := lead.Inspect(e.ctx, InspectRequest{ID: acceptID, View: ViewPrompt})
 	if err != nil {
 		t.Fatalf("Inspect prompt: %v", err)
@@ -125,6 +185,8 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 	for _, want := range []string{
 		"Enforce proposal admission cap",
 		"Stamp WATCH sequences on propagation",
+		"non-conflicting files",
+		"git diff swarm-base..HEAD",
 		"/publish/acceptance_review.md",
 		"VERDICT: ACCEPTED",
 		"VERDICT: NEEDS_WORK",

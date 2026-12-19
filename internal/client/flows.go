@@ -190,16 +190,25 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		prefix = pickFlowPrefix(meta.ShortPrefix, target, views)
 	}
 
-	// Build expanded DAG tasks.
+	// Build expanded DAG tasks. For sliced implement-accept, omit the separate
+	// serial integrate step by default and fuse mechanical merging directly into
+	// writable accept unless the caller/preset explicitly configured integrate
+	// (via roles.integrate or step_resources.integrate).
+	hasIntStepRes := false
+	if ir, ok := r.StepResources["integrate"]; ok && (ir.CPU > 0 || ir.MemoryMiB > 0 || ir.TimeoutSeconds > 0) {
+		hasIntStepRes = true
+	}
+	separateIntegrate := mergedRoles["integrate"] != "" || hasIntStepRes
 	tasks, roleWarnings, err := buildFlowTasks(meta, flowBuildArgs{
-		Prefix:     prefix,
-		Task:       strings.TrimSpace(r.Task),
-		Slices:     r.Slices,
-		Roles:      mergedRoles,
-		AvailRoles: availRoles,
-		Gate:       gate,
-		From:       r.From,
-		Ref:        r.Ref,
+		Prefix:            prefix,
+		Task:              strings.TrimSpace(r.Task),
+		Slices:            r.Slices,
+		Roles:             mergedRoles,
+		AvailRoles:        availRoles,
+		Gate:              gate,
+		SeparateIntegrate: separateIntegrate,
+		From:              r.From,
+		Ref:               r.Ref,
 	})
 	if err != nil {
 		return nil, err
@@ -251,6 +260,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 				MemoryMiB:      t.MemoryMiB,
 				TimeoutSeconds: t.TimeoutSeconds,
 				From:           slices.Clone(t.From),
+				FromConflict:   t.FromConflict,
 				Ref:            slices.Clone(t.Ref),
 			}
 		}
@@ -333,14 +343,15 @@ func pickFlowPrefix(short string, target *api.RunView, views []*api.RunView) str
 }
 
 type flowBuildArgs struct {
-	Prefix     string
-	Task       string
-	Slices     []FlowSlice
-	Roles      map[string]string
-	AvailRoles map[string]model.RoleSpec
-	Gate       bool
-	From       []string
-	Ref        []string
+	Prefix            string
+	Task              string
+	Slices            []FlowSlice
+	Roles             map[string]string
+	AvailRoles        map[string]model.RoleSpec
+	Gate              bool
+	SeparateIntegrate bool
+	From              []string
+	Ref               []string
 }
 
 func resolveFlowRole(step, defaultRole string, defaultRO bool, explicit string, avail map[string]model.RoleSpec, warn *[]string) (role string, ro *bool, err error) {
@@ -546,10 +557,33 @@ func buildImplementReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 }
 
 func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	tasks, buildOutID, buildRefs, sliceSpecs, err := buildCodeUnits(a, "", false, warn)
+	useSeparateIntegrate := len(a.Slices) > 0 && a.SeparateIntegrate
+	downstreamLabel := "accept"
+	if useSeparateIntegrate {
+		downstreamLabel = "integrate"
+	}
+	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, "", false, downstreamLabel, warn)
 	if err != nil {
 		return nil, err
 	}
+
+	var acceptFrom []string
+	var acceptFromConflict string
+	fused := len(a.Slices) > 0 && !useSeparateIntegrate
+	if useSeparateIntegrate {
+		intTask, err := buildIntegrateTask(a, outIDs, buildRefs, warn)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, intTask)
+		acceptFrom = []string{intTask.ID}
+	} else if fused {
+		acceptFrom = outIDs
+		acceptFromConflict = "ref"
+	} else {
+		acceptFrom = outIDs
+	}
+
 	acceptID, err := flowTaskID(a.Prefix, "accept")
 	if err != nil {
 		return nil, err
@@ -567,24 +601,41 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 		}
 		sliceBlock = b.String()
 	}
-	tasks = append(tasks, BatchTaskSpec{
-		ID:       acceptID,
-		Title:    titleOf("Accept & fix: " + a.Task),
-		Role:     acceptRole,
-		Stage:    "accept",
-		Track:    a.Prefix,
-		Hold:     a.Gate,
-		ReadOnly: acceptRO,
-		From:     []string{buildOutID},
-		Ref:      buildRefs,
-		Task: fmt.Sprintf(
+
+	var acceptPrompt string
+	if fused {
+		acceptPrompt = fmt.Sprintf(
+			"Perform a cold adversarial acceptance review, conflict reconciliation, and root-cause fix pass on the parallel slices (%s).\n"+
+				"1. Inspect the merged upstream changes with `git diff swarm-base..HEAD`, each slice's `/inputs/<id>/diff.patch` and `/inputs/<id>/result.md`, and the live code in /workspace. If any slice conflicted and was demoted (omitted from /workspace), reconcile ALL of its changes—including its non-conflicting files—from `/inputs/<id>/diff.patch` and `/inputs/<id>/result.md` before auditing. If implementation evidence for any slice is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
+				"2. Audit every requirement (including every slice below) for omitted work, cross-slice wiring gaps, edge cases, regressions, and verification gaps, AND audit structural concurrency, lifecycle, and hot-path invariants: lock ordering or lock nesting across I/O/fsync, backpressure and control-plane isolation, cross-module fault/health propagation, and cleanup on cancel/close/eviction.\n"+
+				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Review your own edits with `git diff HEAD`, the full task delta with `git diff swarm-base`, and `git status --short`, and run full required verification synchronously on the final tree.\n"+
+				"4. Write a severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
+			strings.Join(outIDs, ", "), sliceBlock, a.Task,
+		)
+	} else {
+		buildOutID := acceptFrom[0]
+		acceptPrompt = fmt.Sprintf(
 			"Perform a cold adversarial acceptance review and root-cause fix pass on the implementation from %s.\n"+
-				"1. Inspect /inputs/%s/diff.patch, /inputs/%s/result.md, any conflict-demoted inputs under /inputs/, and the live code in /workspace. If implementation evidence is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
+				"1. Inspect `git diff swarm-base..HEAD`, /inputs/%s/diff.patch, /inputs/%s/result.md, any conflict-demoted inputs under /inputs/, and the live code in /workspace. If implementation evidence is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
 				"2. Audit every requirement (including every slice below) for omitted work, edge cases, regressions, and verification gaps, AND audit structural concurrency, lifecycle, and hot-path invariants: lock ordering or lock nesting across I/O/fsync, backpressure and control-plane isolation, cross-module fault/health propagation, and cleanup on cancel/close/eviction.\n"+
-				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Inspect your final delta with `git diff HEAD` and `git status --short`, and run full targeted verification synchronously.\n"+
+				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Inspect your final delta with `git diff HEAD`, `git diff swarm-base`, and `git status --short`, and run full targeted verification synchronously.\n"+
 				"4. Write a severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
 			buildOutID, buildOutID, buildOutID, sliceBlock, a.Task,
-		),
+		)
+	}
+
+	tasks = append(tasks, BatchTaskSpec{
+		ID:           acceptID,
+		Title:        titleOf("Accept & fix: " + a.Task),
+		Role:         acceptRole,
+		Stage:        "accept",
+		Track:        a.Prefix,
+		Hold:         a.Gate,
+		ReadOnly:     acceptRO,
+		From:         acceptFrom,
+		FromConflict: acceptFromConflict,
+		Ref:          buildRefs,
+		Task:         acceptPrompt,
 	})
 	return tasks, nil
 }
@@ -626,9 +677,10 @@ type builtSliceSpec struct {
 	task string
 }
 
-// buildCodeUnits builds the shared single-impl or parallel-slices + integrate
-// prefix reused by implement-review, scout-build, and implement-accept.
-func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]string) ([]BatchTaskSpec, string, []string, []builtSliceSpec, error) {
+// buildCodeBuilders builds the single-impl or parallel-slices builder wave
+// without appending an integrate task, so callers (such as fused
+// implement-accept) can wire downstream consumers directly or append integrate.
+func buildCodeBuilders(a flowBuildArgs, scoutID string, holdBuild bool, downstreamLabel string, warn *[]string) ([]BatchTaskSpec, []string, []string, []builtSliceSpec, error) {
 	buildRefs := slices.Clone(a.Ref)
 	scoutHint := ""
 	if scoutID != "" {
@@ -637,19 +689,19 @@ func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]str
 	}
 
 	var tasks []BatchTaskSpec
-	var buildOutID string
+	var outIDs []string
 	var sliceSpecs []builtSliceSpec
 
 	if len(a.Slices) == 0 {
 		implID, err := flowTaskID(a.Prefix, "impl")
 		if err != nil {
-			return nil, "", nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		implRole, implRO, err := resolveFlowRole("impl", "worker", false, a.Roles["impl"], a.AvailRoles, warn)
 		if err != nil {
-			return nil, "", nil, nil, err
+			return nil, nil, nil, nil, err
 		}
-		buildOutID = implID
+		outIDs = []string{implID}
 		tasks = append(tasks, BatchTaskSpec{
 			ID:       implID,
 			Title:    titleOf("Implement: " + a.Task),
@@ -665,79 +717,98 @@ func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]str
 				scoutHint, a.Task,
 			),
 		})
-	} else {
-		workerIDs := make([]string, 0, len(a.Slices))
-		for i, sl := range a.Slices {
-			suf := sl.ID
-			if suf == "" {
-				suf = "w" + strconv.Itoa(i+1)
-			}
-			wid, err := flowTaskID(a.Prefix, suf)
-			if err != nil {
-				return nil, "", nil, nil, err
-			}
-			expRole := sl.Role
-			if expRole == "" {
-				expRole = a.Roles["impl"]
-			}
-			wRole, wRO, err := resolveFlowRole("impl", "worker", false, expRole, a.AvailRoles, warn)
-			if err != nil {
-				return nil, "", nil, nil, err
-			}
-			workerIDs = append(workerIDs, wid)
-			sliceSpecs = append(sliceSpecs, builtSliceSpec{id: wid, task: strings.TrimSpace(sl.Task)})
-			tasks = append(tasks, BatchTaskSpec{
-				ID:             wid,
-				Title:          titleOf("Build (" + suf + "): " + sl.Task),
-				Role:           wRole,
-				Stage:          "build",
-				Track:          a.Prefix,
-				Hold:           holdBuild,
-				ReadOnly:       wRO,
-				SkipChecks:     true, // checked downstream on the integrate task
-				Harness:        sl.Harness,
-				Model:          sl.Model,
-				Effort:         sl.Effort,
-				CPU:            sl.CPU,
-				MemoryMiB:      sl.MemoryMiB,
-				TimeoutSeconds: sl.TimeoutSeconds,
-				From:           slices.Clone(a.From), // propagate top-level from to every builder
-				Ref:            buildRefs,
-				Task: fmt.Sprintf(
-					"%sImplement your owned slice cleanly without editing unrelated files, run targeted tests for your changed packages synchronously (do not background test commands or run full-repo race suites; Swarm checks run on integrate), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed, and write any integration notes or interface caveats for downstream integrate to /publish/ or your final summary (`peers` only reaches active siblings).\n\n"+
-						"Your slice:\n%s\n\nOverall task:\n%s",
-					scoutHint, sl.Task, a.Task,
-				),
-			})
-		}
+		return tasks, outIDs, buildRefs, nil, nil
+	}
 
-		intID, err := flowTaskID(a.Prefix, "integrate")
-		if err != nil {
-			return nil, "", nil, nil, err
+	for i, sl := range a.Slices {
+		suf := sl.ID
+		if suf == "" {
+			suf = "w" + strconv.Itoa(i+1)
 		}
-		intRole, intRO, err := resolveFlowRole("integrate", "worker", false, a.Roles["integrate"], a.AvailRoles, warn)
+		wid, err := flowTaskID(a.Prefix, suf)
 		if err != nil {
-			return nil, "", nil, nil, err
+			return nil, nil, nil, nil, err
 		}
-		buildOutID = intID
+		expRole := sl.Role
+		if expRole == "" {
+			expRole = a.Roles["impl"]
+		}
+		wRole, wRO, err := resolveFlowRole("impl", "worker", false, expRole, a.AvailRoles, warn)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		outIDs = append(outIDs, wid)
+		sliceSpecs = append(sliceSpecs, builtSliceSpec{id: wid, task: strings.TrimSpace(sl.Task)})
 		tasks = append(tasks, BatchTaskSpec{
-			ID:           intID,
-			Title:        titleOf("Integrate: " + a.Task),
-			Role:         intRole,
-			Stage:        "integrate",
-			Track:        a.Prefix,
-			ReadOnly:     intRO,
-			From:         workerIDs,
-			FromConflict: "ref",
-			Ref:          buildRefs,
+			ID:             wid,
+			Title:          titleOf("Build (" + suf + "): " + sl.Task),
+			Role:           wRole,
+			Stage:          "build",
+			Track:          a.Prefix,
+			Hold:           holdBuild,
+			ReadOnly:       wRO,
+			SkipChecks:     true, // checked downstream on accept/integrate
+			Harness:        sl.Harness,
+			Model:          sl.Model,
+			Effort:         sl.Effort,
+			CPU:            sl.CPU,
+			MemoryMiB:      sl.MemoryMiB,
+			TimeoutSeconds: sl.TimeoutSeconds,
+			From:           slices.Clone(a.From), // propagate top-level from to every builder
+			Ref:            buildRefs,
 			Task: fmt.Sprintf(
-				"Integrate the parallel slices (%s) cleanly. If any slice was demoted to /inputs/<id>/diff.patch due to merge conflicts, reconcile it carefully.\n"+
-					"Run end-to-end verification tests across all integrated changes and summarize the final diff and test results.\n\nOverall task:\n%s",
-				strings.Join(workerIDs, ", "), a.Task,
+				"%sImplement your owned slice cleanly without editing unrelated files, run targeted tests for your changed packages synchronously (do not background test commands or run full-repo race suites; Swarm checks run on %s), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed, and write any integration notes or interface caveats for downstream %s to /publish/ or your final summary (`peers` only reaches active siblings).\n\n"+
+					"Your slice:\n%s\n\nOverall task:\n%s",
+				scoutHint, downstreamLabel, downstreamLabel, sl.Task, a.Task,
 			),
 		})
 	}
-	return tasks, buildOutID, buildRefs, sliceSpecs, nil
+	return tasks, outIDs, buildRefs, sliceSpecs, nil
+}
+
+func buildIntegrateTask(a flowBuildArgs, workerIDs, buildRefs []string, warn *[]string) (BatchTaskSpec, error) {
+	intID, err := flowTaskID(a.Prefix, "integrate")
+	if err != nil {
+		return BatchTaskSpec{}, err
+	}
+	intRole, intRO, err := resolveFlowRole("integrate", "worker", false, a.Roles["integrate"], a.AvailRoles, warn)
+	if err != nil {
+		return BatchTaskSpec{}, err
+	}
+	return BatchTaskSpec{
+		ID:           intID,
+		Title:        titleOf("Integrate: " + a.Task),
+		Role:         intRole,
+		Stage:        "integrate",
+		Track:        a.Prefix,
+		ReadOnly:     intRO,
+		From:         workerIDs,
+		FromConflict: "ref",
+		Ref:          buildRefs,
+		Task: fmt.Sprintf(
+			"Integrate the parallel slices (%s) cleanly. If any slice was demoted to /inputs/<id>/diff.patch due to merge conflicts, reconcile all of its changes (including non-conflicting files) carefully.\n"+
+				"Run end-to-end verification tests across all integrated changes and summarize the final diff and test results.\n\nOverall task:\n%s",
+			strings.Join(workerIDs, ", "), a.Task,
+		),
+	}, nil
+}
+
+// buildCodeUnits builds the shared single-impl or parallel-slices + integrate
+// prefix reused by implement-review and scout-build.
+func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]string) ([]BatchTaskSpec, string, []string, []builtSliceSpec, error) {
+	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, scoutID, holdBuild, "integrate", warn)
+	if err != nil {
+		return nil, "", nil, nil, err
+	}
+	if len(a.Slices) == 0 {
+		return tasks, outIDs[0], buildRefs, sliceSpecs, nil
+	}
+	intTask, err := buildIntegrateTask(a, outIDs, buildRefs, warn)
+	if err != nil {
+		return nil, "", nil, nil, err
+	}
+	tasks = append(tasks, intTask)
+	return tasks, intTask.ID, buildRefs, sliceSpecs, nil
 }
 
 // buildCodeDeliveryChain builds the shared build -> [integrate] -> review ->

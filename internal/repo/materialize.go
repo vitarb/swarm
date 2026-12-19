@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -18,7 +19,7 @@ import (
 
 // CheckoutOptions controls Checkout.
 type CheckoutOptions struct {
-	// LocalGit creates a one-commit repository in the directory, so the
+	// LocalGit creates a disposable local repository in the directory, so the
 	// worker can run git status and git diff inside its workspace. It is
 	// unrelated to the store and never part of a snapshot.
 	LocalGit bool
@@ -31,6 +32,13 @@ type CheckoutOptions struct {
 	BaseHead  model.GitHash
 	BaseDirty bool
 	HasFrom   bool
+	// BaseTree, when set alongside LocalGit, enables native upstream diff
+	// orientation via refs/tags/swarm-base. When BaseTree differs from commit's
+	// tree, LocalGit initializes a two-commit synthetic history (swarm-base at
+	// BaseTree, HEAD at commit's tree) using store tree/blob object plumbing
+	// without importing store commit history. When BaseTree equals commit's
+	// tree, LocalGit retains one commit and points refs/tags/swarm-base at HEAD.
+	BaseTree model.GitHash
 }
 
 // treeEntry is one blob of a tree listing.
@@ -47,6 +55,11 @@ func (s *Store) Checkout(ctx context.Context, commit model.GitHash, dir string, 
 	if err := validHashes(commit); err != nil {
 		return err
 	}
+	if opts.BaseTree != "" {
+		if err := validHashes(opts.BaseTree); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
@@ -61,7 +74,7 @@ func (s *Store) Checkout(ctx context.Context, commit model.GitHash, dir string, 
 		return err
 	}
 	if opts.LocalGit {
-		return initLocalGit(ctx, dir, opts)
+		return s.initLocalGit(ctx, commit, dir, opts)
 	}
 	return nil
 }
@@ -219,29 +232,167 @@ func safePath(p string) bool {
 	return true
 }
 
-// initLocalGit gives the workspace its own one-commit repository so the
-// worker can use git as usual: everything present is committed as
-// "baseline", and excluded directories are listed in info/exclude.
-func initLocalGit(ctx context.Context, dir string, opts CheckoutOptions) error {
-	in := func(args ...string) error { return gitCmd{chdir: dir, args: args}.run(ctx) }
-	if err := in("init", "-q", "--template=", "-b", "baseline"); err != nil {
+// initLocalGit gives the workspace its own disposable repository so the worker
+// can use git as usual: excluded directories are listed in info/exclude, and
+// when BaseTree differs from commit's tree, two synthetic commits are created
+// from store tree/blob objects alone (swarm-base -> baseline HEAD) so workers
+// can inspect upstream changes with `git diff swarm-base..HEAD` and their own
+// edits with `git diff HEAD`.
+func (s *Store) initLocalGit(ctx context.Context, commit model.GitHash, dir string, opts CheckoutOptions) error {
+	if opts.BaseTree != "" {
+		startTree, err := s.TreeOf(ctx, commit)
+		if err != nil {
+			return err
+		}
+		if opts.BaseTree != startTree {
+			return s.initLocalGitWithBase(ctx, opts.BaseTree, startTree, dir, opts)
+		}
+		if err := initLocalGitSingle(ctx, dir, opts); err != nil {
+			return err
+		}
+		return gitCmd{chdir: dir, args: []string{"update-ref", "refs/tags/swarm-base", "HEAD"}}.run(ctx)
+	}
+	return initLocalGitSingle(ctx, dir, opts)
+}
+
+func initLocalGitRepo(ctx context.Context, dir string, excludes []string) error {
+	if err := (gitCmd{chdir: dir, args: []string{"init", "-q", "--template=", "-b", "baseline"}}).run(ctx); err != nil {
 		return err
 	}
 	var lines strings.Builder
-	for _, n := range slices.Sorted(maps.Keys(excludeSet(opts.Excludes))) {
+	for _, n := range slices.Sorted(maps.Keys(excludeSet(excludes))) {
 		lines.WriteString("/" + n + "/\n")
 	}
 	info := filepath.Join(dir, ".git", "info")
 	if err := os.MkdirAll(info, 0o777); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(info, "exclude"), []byte(lines.String()), 0o666); err != nil {
+	return os.WriteFile(filepath.Join(info, "exclude"), []byte(lines.String()), 0o666)
+}
+
+func initLocalGitSingle(ctx context.Context, dir string, opts CheckoutOptions) error {
+	if err := initLocalGitRepo(ctx, dir, opts.Excludes); err != nil {
 		return err
 	}
+	in := func(args ...string) error { return gitCmd{chdir: dir, args: args}.run(ctx) }
 	if err := in("add", "-f", "-A"); err != nil {
 		return err
 	}
 	return in("commit", "-q", "--allow-empty", "--no-verify", "-m", localGitCommitMessage(opts))
+}
+
+func (s *Store) initLocalGitWithBase(ctx context.Context, baseTree, startTree model.GitHash, dir string, opts CheckoutOptions) error {
+	if err := initLocalGitRepo(ctx, dir, opts.Excludes); err != nil {
+		return err
+	}
+	// List only tree and blob objects reachable from baseTree and startTree
+	// (zero commit objects from the store are imported).
+	objs, err := s.git("rev-list", "--objects", string(baseTree), string(startTree)).output(ctx)
+	if err != nil {
+		return fmt.Errorf("repo: listing baseline trees: %w", err)
+	}
+	if err := s.transferTreePack(ctx, objs, dir); err != nil {
+		return err
+	}
+	in := func(args ...string) error { return gitCmd{chdir: dir, args: args}.run(ctx) }
+	inOut := func(args ...string) (string, error) {
+		out, err := gitCmd{chdir: dir, args: args}.output(ctx)
+		return strings.TrimSpace(string(out)), err
+	}
+	baseCommit, err := inOut("commit-tree", string(baseTree), "-m", localGitBaseMessage(opts))
+	if err != nil {
+		return err
+	}
+	if err := in("update-ref", "refs/tags/swarm-base", baseCommit); err != nil {
+		return err
+	}
+	headCommit, err := inOut("commit-tree", string(startTree), "-p", baseCommit, "-m", localGitCommitMessage(opts))
+	if err != nil {
+		return err
+	}
+	if err := in("update-ref", "refs/heads/baseline", headCommit); err != nil {
+		return err
+	}
+	if err := in("read-tree", string(startTree)); err != nil {
+		return err
+	}
+	// Refresh index stat metadata against the already-materialized worktree
+	// without rewriting files.
+	return in("update-index", "--refresh", "-q")
+}
+
+// transferTreePack streams a fast uncompressed-delta pack of the listed objects
+// from s directly into dir's private local git repository.
+func (s *Store) transferTreePack(ctx context.Context, objs []byte, dir string) error {
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	pr, pw := io.Pipe()
+	packG := s.git("pack-objects", "--stdout", "-q", "--window=0", "--compression=1")
+	packG.stdin = bytes.NewReader(objs)
+	packG.stdout = pw
+	packCmd := packG.command(pctx)
+	var packStderr bytes.Buffer
+	packCmd.Stderr = &packStderr
+
+	idxG := gitCmd{chdir: dir, args: []string{"index-pack", "--stdin"}, stdin: pr, stdout: io.Discard}
+	idxCmd := idxG.command(pctx)
+	var idxStderr bytes.Buffer
+	idxCmd.Stderr = &idxStderr
+
+	if err := packCmd.Start(); err != nil {
+		pw.Close()
+		pr.Close()
+		return packG.wrap(err, &packStderr)
+	}
+	if err := idxCmd.Start(); err != nil {
+		cancel()
+		pw.Close()
+		pr.Close()
+		_ = packCmd.Wait()
+		return idxG.wrap(err, &idxStderr)
+	}
+
+	packDone := make(chan error, 1)
+	go func() {
+		err := packCmd.Wait()
+		pw.CloseWithError(err)
+		packDone <- err
+	}()
+
+	idxErr := idxCmd.Wait()
+	if idxErr != nil {
+		cancel()
+		pr.Close()
+	}
+	packErr := <-packDone
+	pr.Close()
+
+	if idxErr != nil {
+		return fmt.Errorf("repo: indexing local baseline pack: %w", idxG.wrap(idxErr, &idxStderr))
+	}
+	if packErr != nil {
+		return fmt.Errorf("repo: packing local baseline objects: %w", packG.wrap(packErr, &packStderr))
+	}
+	return nil
+}
+
+func localGitBaseMessage(opts CheckoutOptions) string {
+	var parts []string
+	if opts.BaseHead != "" {
+		short := string(opts.BaseHead)
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		parts = append(parts, "snapshot of "+short)
+	}
+	if opts.BaseDirty {
+		parts = append(parts, "dirty tree")
+	}
+	if len(parts) == 0 {
+		return "swarm-base"
+	}
+	return "swarm-base (" + strings.Join(parts, " + ") + ")"
 }
 
 func localGitCommitMessage(opts CheckoutOptions) string {
