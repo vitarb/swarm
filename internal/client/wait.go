@@ -206,7 +206,7 @@ func (s *Session) Wait(ctx context.Context, r WaitRequest) (*WaitResult, error) 
 				s.setView(v) // foreign run views stay local to this wait
 			}
 		case <-stallC:
-			if fresh, err := s.refresh(ctx); err == nil {
+			if fresh, err := refresh(ctx); err == nil {
 				for _, v := range fresh {
 					byRun[v.Run.ID] = v
 				}
@@ -331,6 +331,7 @@ func (s *Session) watchList(byRun map[model.RunID]*api.RunView, scopeRuns map[mo
 type waitDeliveries struct {
 	msgSeq  map[model.RunID]uint64
 	peerSeq map[model.RunID]uint64
+	stalls  map[target]stallCursor
 }
 
 // evaluate projects targets, detects ready gates (including transitive upstream
@@ -341,6 +342,7 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 	deliv := waitDeliveries{
 		msgSeq:  map[model.RunID]uint64{},
 		peerSeq: map[model.RunID]uint64{},
+		stalls:  map[target]stallCursor{},
 	}
 	var settled []target
 	views := make([]*api.RunView, 0, len(byRun))
@@ -353,6 +355,7 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 
 	seenGates := map[target]bool{}
 	wakeOnGate := false
+	wakeOnStall := false
 
 	for _, tg := range targets {
 		v := byRun[tg.run]
@@ -376,6 +379,16 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		res.Running = append(res.Running, ag)
 		if stallSeconds > 0 && ag.Activity != nil && !ag.Activity.Waiting && !hasActiveChild(v.Run, tg.id) && ag.Activity.Quiet >= stallSeconds {
 			res.Stalled = append(res.Stalled, ag)
+			var att model.AttemptID
+			if a := v.Run.Deciding(t); a != nil {
+				att = a.ID
+			}
+			if !cur.stallReported(v.Run.ID, t, att, stallSeconds, now) {
+				wakeOnStall = true
+				if att != "" {
+					deliv.stalls[tg] = stallCursor{Attempt: att, ReportedAt: now}
+				}
+			}
 		}
 	}
 
@@ -480,7 +493,7 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 	slices.SortStableFunc(res.Messages, func(a, b Message) int { return a.Time.Compare(b.Time) })
 	slices.SortStableFunc(res.PeerUpdates, func(a, b PeerUpdateInfo) int { return a.Time.Compare(b.Time) })
 
-	hasEvents := wakeOnMessage || len(res.PeerUpdates) > 0 || len(res.Stalled) > 0 || wakeOnGate
+	hasEvents := wakeOnMessage || len(res.PeerUpdates) > 0 || wakeOnStall || wakeOnGate
 	settledDone := len(targets) > 0 && ((all && len(settled) == len(targets)) || (!all && len(settled) > 0))
 	nothingToWait := len(targets) == 0 && (!waitMessages || len(watchRuns) == 0)
 	done := nothingToWait || hasEvents || settledDone
@@ -536,10 +549,16 @@ func (s *Session) commit(res *WaitResult, byRun map[model.RunID]*api.RunView, de
 			ownedAny = true
 		}
 	}
+	for tg := range deliv.stalls {
+		if owned[tg.run] {
+			ownedAny = true
+		}
+	}
 	if !ownedAny {
 		return nil
 	}
 	return s.updateSessionCursors(func(c *cursors) {
+		now := s.now()
 		for _, ag := range res.Settled {
 			if v := byRun[model.RunID(ag.Run)]; v != nil && owned[v.Run.ID] {
 				if t := v.Run.Tasks[model.TaskID(ag.ID)]; t != nil {
@@ -551,6 +570,13 @@ func (s *Session) commit(res *WaitResult, byRun map[model.RunID]*api.RunView, de
 			if v := byRun[model.RunID(ag.Run)]; v != nil && owned[v.Run.ID] {
 				if t := v.Run.Tasks[model.TaskID(ag.ID)]; t != nil {
 					c.markGateReported(v.Run.ID, t)
+				}
+			}
+		}
+		for tg, sc := range deliv.stalls {
+			if v := byRun[tg.run]; v != nil && owned[tg.run] {
+				if t := v.Run.Tasks[tg.id]; t != nil {
+					c.markStallReported(tg.run, t, sc.Attempt, sc.ReportedAt, now)
 				}
 			}
 		}

@@ -609,7 +609,7 @@
           },
           "stall_seconds": {
             "type": "integer",
-            "description": "Wake early if any running agent produces no output for this many seconds. 0 disables."
+            "description": "Wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables). Repeated waits on owned runs re-alert at most once per stall_seconds per attempt."
           },
           "dir": {
             "type": "string",

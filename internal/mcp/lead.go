@@ -225,7 +225,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "all", kind: kBool, desc: "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, questions, or peer-lead notes; buffers non-blocking worker notes unless wait_messages is true). Default: return when the first one settles."},
 				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes during all: true)."},
 				{name: "timeout_seconds", kind: kInt, desc: "Longest to block. Default 600."},
-				{name: "stall_seconds", kind: kInt, desc: "Wake early if any running agent produces no output for this many seconds. 0 disables."},
+				{name: "stall_seconds", kind: kInt, desc: "Wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables). Repeated waits on owned runs re-alert at most once per stall_seconds per attempt."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},

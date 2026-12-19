@@ -21,9 +21,17 @@ type MemberBinding struct {
 	Status   model.MemberStatus `json:"status,omitempty"`
 }
 
+// stallCursor remembers the last stall alert delivered for a task attempt so
+// repeated waits do not busy-spin while a legitimately slow step runs.
+type stallCursor struct {
+	Attempt    model.AttemptID `json:"attempt"`
+	ReportedAt time.Time       `json:"reported_at"`
+}
+
 // cursors remember what a session instance has active, joined, or already told
-// its Lead, so wait in a loop reports each settled agent, ready gate, peer
-// update, and message once, and spawns stay in one unified active/joined run.
+// its Lead, so wait in a loop reports each settled agent, ready gate, stall
+// cooldown, peer update, and message once, and spawns stay in one unified
+// active/joined run.
 type cursors struct {
 	// ClientID is a stable opaque handle binding this instance's member claims
 	// on the server so no other instance can accidentally impersonate it.
@@ -46,6 +54,10 @@ type cursors struct {
 	// ReportedGates maps "<run>/<task>" to the GateReadySeq already reported
 	// by wait, so each gate transition wakes wait once.
 	ReportedGates map[string]uint64 `json:"reported_gates,omitempty"`
+	// ReportedStalls maps "<run>/<task>" to the last stall notification
+	// delivered for an attempt so repeated waits re-alert every stall_seconds
+	// instead of busy-spinning.
+	ReportedStalls map[string]stallCursor `json:"reported_stalls,omitempty"`
 	// Seen is the highest message seq per run already reported (attempt mode
 	// or legacy anonymous runs).
 	Seen map[model.RunID]uint64 `json:"seen,omitempty"`
@@ -68,17 +80,18 @@ func memberCursorKey(run model.RunID, member string) string {
 
 func (c cursors) clone() cursors {
 	return cursors{
-		ClientID:      c.ClientID,
-		ActiveRun:     c.ActiveRun,
-		JoinedRun:     c.JoinedRun,
-		RunMembers:    maps.Clone(c.RunMembers),
-		Reported:      maps.Clone(c.Reported),
-		ReportedState: maps.Clone(c.ReportedState),
-		ReportedGates: maps.Clone(c.ReportedGates),
-		Seen:          maps.Clone(c.Seen),
-		SeenByMember:  maps.Clone(c.SeenByMember),
-		SeenMemberSeq: maps.Clone(c.SeenMemberSeq),
-		Spawned:       maps.Clone(c.Spawned),
+		ClientID:       c.ClientID,
+		ActiveRun:      c.ActiveRun,
+		JoinedRun:      c.JoinedRun,
+		RunMembers:     maps.Clone(c.RunMembers),
+		Reported:       maps.Clone(c.Reported),
+		ReportedState:  maps.Clone(c.ReportedState),
+		ReportedGates:  maps.Clone(c.ReportedGates),
+		ReportedStalls: maps.Clone(c.ReportedStalls),
+		Seen:           maps.Clone(c.Seen),
+		SeenByMember:   maps.Clone(c.SeenByMember),
+		SeenMemberSeq:  maps.Clone(c.SeenMemberSeq),
+		Spawned:        maps.Clone(c.Spawned),
 	}
 }
 
@@ -149,6 +162,48 @@ func (c *cursors) markGateReported(run model.RunID, t *model.Task) {
 		c.ReportedGates = map[string]uint64{}
 	}
 	c.ReportedGates[reportKey(run, t.Spec.ID)] = t.GateReadySeq
+}
+
+func (c *cursors) stallReported(run model.RunID, t *model.Task, att model.AttemptID, stallSeconds int, now time.Time) bool {
+	if att == "" || stallSeconds <= 0 {
+		return false
+	}
+	prev, ok := c.ReportedStalls[reportKey(run, t.Spec.ID)]
+	if !ok || prev.Attempt != att || prev.ReportedAt.IsZero() {
+		return false
+	}
+	if prev.ReportedAt.After(now) {
+		return false
+	}
+	return now.Sub(prev.ReportedAt) < time.Duration(stallSeconds)*time.Second
+}
+
+func (c *cursors) markStallReported(run model.RunID, t *model.Task, att model.AttemptID, reportedAt, now time.Time) {
+	if att == "" || reportedAt.IsZero() {
+		return
+	}
+	if c.ReportedStalls == nil {
+		c.ReportedStalls = map[string]stallCursor{}
+	}
+	k := reportKey(run, t.Spec.ID)
+	if prev, ok := c.ReportedStalls[k]; ok && !prev.ReportedAt.IsZero() {
+		if prev.Attempt != att && attemptIndex(t, prev.Attempt) > attemptIndex(t, att) {
+			return
+		}
+		if prev.Attempt == att && prev.ReportedAt.After(reportedAt) && !prev.ReportedAt.After(now) {
+			return
+		}
+	}
+	c.ReportedStalls[k] = stallCursor{Attempt: att, ReportedAt: reportedAt}
+}
+
+func attemptIndex(t *model.Task, id model.AttemptID) int {
+	for i := range t.Attempts {
+		if t.Attempts[i].ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 func (c *cursors) markSpawned(run model.RunID, id model.TaskID) {

@@ -348,3 +348,189 @@ func TestEvaluateStallDetection(t *testing.T) {
 		t.Fatalf("mgr with permanently blocked child should stall: done=%v stalled=%+v", done3, res3.Stalled)
 	}
 }
+
+func TestWaitStallCooldown(t *testing.T) {
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	now := base
+
+	runSuite := func(t *testing.T, newSession func() *Session, persistentDisk bool) {
+		t.Helper()
+		b := newRunBuilder(t)
+		b.agent("a", "")
+		attA1 := b.attempt("a", model.PhaseRunning)
+		b.agent("b", "")
+		attB1 := b.attempt("b", model.PhaseRunning)
+		v := b.view()
+		v.Live = map[model.AttemptID]api.Live{
+			attA1: {Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 240}},
+			attB1: {Progress: api.Progress{Phase: "tool", LastAction: "bash: build", IdleSeconds: 10}},
+		}
+		byRun := map[model.RunID]*api.RunView{v.Run.ID: v}
+		scope := map[model.RunID]bool{v.Run.ID: true}
+		watch := []model.RunID{v.Run.ID}
+		ops := map[model.RunID]opContext{v.Run.ID: {run: v.Run.ID, actor: model.AddrLead}}
+		owned := map[model.RunID]bool{v.Run.ID: true}
+		targets := []target{{v.Run.ID, "a"}, {v.Run.ID, "b"}}
+
+		step := func(s *Session, explicit bool, stallSec int, ownedMap map[model.RunID]bool) (*WaitResult, bool) {
+			cur := s.loadSessionCursors()
+			res, deliv, done := s.evaluate(t.Context(), byRun, scope, watch, targets, explicit, true, false, stallSec, &cur, ops)
+			if done {
+				if err := s.commit(res, byRun, deliv, ops, ownedMap); err != nil {
+					t.Fatalf("commit: %v", err)
+				}
+			}
+			return res, done
+		}
+
+		// t=240s: first stall alert wakes immediately.
+		now = base.Add(240 * time.Second)
+		s1 := newSession()
+		res, done := step(s1, false, 240, owned)
+		if !done || len(res.Stalled) != 1 || res.Stalled[0].ID != "a" {
+			t.Fatalf("t=240s: want wake on a, got done=%v stalled=%+v", done, res.Stalled)
+		}
+
+		// t=241s: immediate re-wait (even from a new CLI session sharing cursor file, or explicit IDs) must NOT spin.
+		now = base.Add(241 * time.Second)
+		v.Live[attA1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 241}}
+		s2 := s1
+		if persistentDisk {
+			s2 = newSession()
+		}
+		if res, done = step(s2, false, 240, owned); done {
+			t.Fatalf("t=241s implicit: expected suppression during cooldown, got wake stalled=%+v", res.Stalled)
+		}
+		if res, done = step(s2, true, 240, owned); done {
+			t.Fatalf("t=241s explicit: expected suppression during cooldown, got wake stalled=%+v", res.Stalled)
+		}
+
+		// t=300s: unrelated message wakes wait; res.Stalled still shows a, but must NOT shift a's 480s deadline.
+		now = base.Add(300 * time.Second)
+		v.Live[attA1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 300}}
+		v.Run.Messages = append(v.Run.Messages, model.Message{
+			Seq: 1, Time: now,
+			MessagePosted: model.MessagePosted{
+				ID: "m1", Kind: model.MsgQuestion, From: "b", To: model.AddrLead, Recipients: []string{model.AddrLead}, Body: "hi",
+			},
+		})
+		res, done = step(s2, false, 240, owned)
+		if !done || len(res.Messages) != 1 || len(res.Stalled) != 1 {
+			t.Fatalf("t=300s message: want msg+stalled visibility, got done=%v msgs=%d stalled=%d", done, len(res.Messages), len(res.Stalled))
+		}
+
+		// t=400s: b becomes stalled independently; waking on b must NOT shift a's 480s deadline.
+		now = base.Add(400 * time.Second)
+		v.Live[attA1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 400}}
+		v.Live[attB1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: build", IdleSeconds: 240}}
+		res, done = step(s2, false, 240, owned)
+		if !done || len(res.Stalled) != 2 {
+			t.Fatalf("t=400s b stalls: want wake with both visible, got done=%v stalled=%d", done, len(res.Stalled))
+		}
+
+		// t=479s: 1s before a's re-alert deadline -> still suppressed.
+		now = base.Add(479 * time.Second)
+		v.Live[attA1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 479}}
+		v.Live[attB1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: build", IdleSeconds: 319}}
+		if _, done = step(s2, false, 240, owned); done {
+			t.Fatalf("t=479s: expected suppression 1s before a deadline")
+		}
+
+		// t=480s: a hits exact 240s cooldown -> wakes again, while b stays on its own 640s schedule.
+		now = base.Add(480 * time.Second)
+		v.Live[attA1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 480}}
+		v.Live[attB1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: build", IdleSeconds: 320}}
+		if res, done = step(s2, false, 240, owned); !done || len(res.Stalled) != 2 {
+			t.Fatalf("t=480s: expected periodic re-wake for a, got done=%v stalled=%d", done, len(res.Stalled))
+		}
+
+		// t=481s: immediately suppressed again for both a and b.
+		now = base.Add(481 * time.Second)
+		v.Live[attA1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: test", IdleSeconds: 481}}
+		v.Live[attB1] = api.Live{Progress: api.Progress{Phase: "tool", LastAction: "bash: build", IdleSeconds: 321}}
+		if _, done = step(s2, false, 240, owned); done {
+			t.Fatalf("t=481s: expected suppression right after a re-wake")
+		}
+
+		// Retry of a creates a new attempt -> immediately invalidates prior attempt's cooldown.
+		b.finish(attA1, model.OutcomeFailed, nil)
+		attA2 := b.attempt("a", model.PhaseRunning)
+		v = b.view()
+		v.Live = map[model.AttemptID]api.Live{
+			attA2: {Progress: api.Progress{Phase: "tool", LastAction: "bash: retry", IdleSeconds: 240}},
+			attB1: {Progress: api.Progress{Phase: "tool", LastAction: "bash: build", IdleSeconds: 325}},
+		}
+		byRun[v.Run.ID] = v
+		now = base.Add(485 * time.Second)
+		if res, done = step(s2, false, 240, owned); !done || len(res.Stalled) != 2 {
+			t.Fatalf("retry of a: expected immediate stall alert on new attempt, got done=%v stalled=%d", done, len(res.Stalled))
+		}
+
+		// Clock rollback: future cursor timestamp must be treated as invalid and replaced on wake.
+		now = base.Add(100 * time.Second)
+		if res, done = step(s2, false, 240, owned); !done {
+			t.Fatalf("clock rollback: expected future cursor timestamp to be invalidated and wake")
+		}
+		if _, done = step(s2, false, 240, owned); done {
+			t.Fatalf("after clock rollback replacement: expected suppression at same timestamp")
+		}
+
+		// Threshold shortening: lowering stallSeconds from 240 to 60 wakes once 60s elapsed since last report.
+		now = base.Add(160 * time.Second)
+		if _, done = step(s2, false, 60, owned); !done {
+			t.Fatalf("threshold shortening to 60s at +60s: expected wake")
+		}
+
+		// Concurrent wait monotonicity: an older report must not overwrite a newer valid report or newer attempt.
+		curCheck := s2.loadSessionCursors()
+		tTask := v.Run.Tasks["a"]
+		curCheck.markStallReported(v.Run.ID, tTask, attA2, base.Add(120*time.Second), now)
+		if got := curCheck.ReportedStalls[reportKey(v.Run.ID, "a")]; !got.ReportedAt.Equal(base.Add(160 * time.Second)) {
+			t.Fatalf("older timestamp clobbered newer valid timestamp: got %v", got)
+		}
+		curCheck.markStallReported(v.Run.ID, tTask, attA1, base.Add(160*time.Second), now)
+		if got := curCheck.ReportedStalls[reportKey(v.Run.ID, "a")]; got.Attempt != attA2 {
+			t.Fatalf("older attempt clobbered newer retry attempt: got %v", got)
+		}
+	}
+
+	t.Run("disk_persisted_sessions", func(t *testing.T) {
+		stateDir := t.TempDir()
+		runSuite(t, func() *Session {
+			return &Session{id: "s1", state: stateDir, me: model.AddrLead, hints: HintsCLI, now: func() time.Time { return now }}
+		}, true)
+	})
+
+	t.Run("in_memory_mcp_session", func(t *testing.T) {
+		runSuite(t, func() *Session {
+			return &Session{id: "mcp1", state: "", me: model.AddrLead, hints: HintsMCP, now: func() time.Time { return now }}
+		}, false)
+	})
+
+	t.Run("foreign_unowned_wait_writes_no_cursor", func(t *testing.T) {
+		stateDir := t.TempDir()
+		b := newRunBuilder(t)
+		b.agent("x", "")
+		ax := b.attempt("x", model.PhaseRunning)
+		v := b.view()
+		v.Live = map[model.AttemptID]api.Live{
+			ax: {Progress: api.Progress{Phase: "tool", IdleSeconds: 300}},
+		}
+		s := &Session{id: "foreign", state: stateDir, me: model.AddrLead, hints: HintsCLI, now: func() time.Time { return base }}
+		byRun := map[model.RunID]*api.RunView{v.Run.ID: v}
+		scope := map[model.RunID]bool{v.Run.ID: true}
+		watch := []model.RunID{v.Run.ID}
+		ops := map[model.RunID]opContext{v.Run.ID: {run: v.Run.ID, actor: model.AddrLead}}
+		cur := s.loadSessionCursors()
+		res, deliv, done := s.evaluate(t.Context(), byRun, scope, watch, []target{{v.Run.ID, "x"}}, false, true, false, 240, &cur, ops)
+		if !done || len(res.Stalled) != 1 {
+			t.Fatalf("foreign wait should still wake: done=%v stalled=%d", done, len(res.Stalled))
+		}
+		if err := s.commit(res, byRun, deliv, ops, map[model.RunID]bool{}); err != nil {
+			t.Fatalf("commit foreign: %v", err)
+		}
+		if _, err := os.Stat(s.cursorFile()); !os.IsNotExist(err) {
+			t.Fatalf("foreign wait must not create cursor file, got err=%v", err)
+		}
+	})
+}

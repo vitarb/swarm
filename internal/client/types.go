@@ -645,7 +645,9 @@ type WaitRequest struct {
 	// TimeoutSeconds bounds the call; 0 means 10 minutes.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	// StallSeconds wakes the wait early when any running, non-waiting agent
-	// has produced no output for at least this many seconds. 0 disables it.
+	// has produced no output for at least this many seconds (0 uses
+	// defaults.wait_stall_seconds; negative values disable it). Repeated waits
+	// on owned runs re-alert at most once per StallSeconds per attempt.
 	StallSeconds int `json:"stall_seconds,omitempty"`
 }
 
