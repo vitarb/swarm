@@ -131,14 +131,21 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	// unusable salvage file is skipped with a warning instead of failing the
 	// retry (digest verification inside download still applies).
 	asMounted := as
-	if salvaged := a.salvagePrev(ctx); !salvaged.empty() {
+	salvaged := a.salvagePrev(ctx, startTree)
+	if !salvaged.empty() {
 		asMounted.PrevResult, asMounted.PrevPatch, asMounted.PrevPublished = salvaged.result, salvaged.patch, salvaged.published
 	} else {
 		asMounted.PrevAttempt = 0
+		asMounted.PrevPatch = nil
+		asMounted.PrevResult = nil
+		asMounted.PrevPublished = nil
 	}
 	hasSwarmBase := as.Workspace.GitBaseline && !as.Workspace.Scratch && hasMergedFrom && startTree != as.Base.Tree
 	if as.Task.Kind == model.KindAgent {
-		prompt = append([]byte(briefWithOptions(asMounted, demoted, hasSwarmBase)), prompt...)
+		prompt = append([]byte(briefWithOptions(asMounted, demoted, briefOptions{
+			hasSwarmBase:       hasSwarmBase,
+			prevPatchApplyable: salvaged.patchApplyable,
+		})), prompt...)
 	}
 	if err := os.WriteFile(d.Prompt(), prompt, 0o600); err != nil {
 		return runtime.Unit{}, err
@@ -203,9 +210,10 @@ const prevPublishedDir = "published"
 // salvagedPrev is the subset of a prior attempt's outputs that actually
 // mounted under inputs/_prev/.
 type salvagedPrev struct {
-	result    *model.File
-	patch     *model.File
-	published []model.File
+	result         *model.File
+	patch          *model.File
+	patchApplyable bool // true only when _prev/diff.patch is strictly relative to this attempt's startTree
+	published      []model.File
 }
 
 func (s salvagedPrev) empty() bool { return s.result == nil && s.patch == nil && len(s.published) == 0 }
@@ -213,9 +221,12 @@ func (s salvagedPrev) empty() bool { return s.result == nil && s.patch == nil &&
 // salvagePrev downloads the prior attempt's partial outputs best-effort: the
 // captured patch and answer keep their fixed names, published files go under
 // _prev/published/, and any file that fails to download or verify is skipped
-// with a warning instead of failing the retry. It returns what mounted, for
-// the brief to name exactly those files.
-func (a *attempt) salvagePrev(ctx context.Context) salvagedPrev {
+// with a warning instead of failing the retry. For downstream tasks with From
+// inputs, diff.patch is regenerated strictly relative to startTree when the
+// prior attempt started from the exact same tree (preventing double-application
+// of inherited upstream edits); otherwise base-relative PrevPatch is mounted
+// for inspection only.
+func (a *attempt) salvagePrev(ctx context.Context, startTree model.GitHash) salvagedPrev {
 	var out salvagedPrev
 	as := a.asg
 	if as.PrevAttempt <= 0 {
@@ -231,9 +242,9 @@ func (a *attempt) salvagePrev(ctx context.Context) salvagedPrev {
 			out.result = as.PrevResult
 		}
 	}
-	if as.PrevPatch != nil && sctx.Err() == nil {
-		if dst, ok := prevInputPath(d, diffFile); ok && a.downloadPrev(sctx, as.PrevPatch.Digest, dst, diffFile) {
-			out.patch = as.PrevPatch
+	if sctx.Err() == nil {
+		if dst, ok := prevInputPath(d, diffFile); ok {
+			out.patch, out.patchApplyable = a.salvagePrevPatch(sctx, startTree, dst)
 		}
 	}
 	for _, f := range as.PrevPublished {
@@ -259,6 +270,78 @@ func (a *attempt) salvagePrev(ctx context.Context) salvagedPrev {
 		}
 	}
 	return out
+}
+
+func (a *attempt) salvagePrevPatch(ctx context.Context, startTree model.GitHash, dst string) (*model.File, bool) {
+	as := a.asg
+	// Without From inputs, startTree equals run.Base.Tree, so base-relative
+	// PrevPatch is already exact and directly apply-able.
+	if len(as.From) == 0 {
+		if as.PrevPatch != nil && a.downloadPrev(ctx, as.PrevPatch.Digest, dst, diffFile) {
+			return as.PrevPatch, true
+		}
+		return nil, false
+	}
+	// With From inputs, only generate and recommend `git apply` when the prior
+	// attempt started from the exact same materialized startTree.
+	if as.PrevCommit != "" && as.PrevStartTree != "" && startTree != "" && as.PrevStartTree == startTree && a.n.objects != nil {
+		f, suppressed, ok := a.writeStartRelativePrevPatch(ctx, startTree, as.PrevCommit, dst)
+		if suppressed {
+			return nil, false
+		}
+		if ok {
+			return f, true
+		}
+	}
+	// Different start tree or unavailable prior commit: mount the base-relative
+	// patch for inspection only (never recommend `git apply`).
+	if as.PrevPatch != nil && a.downloadPrev(ctx, as.PrevPatch.Digest, dst, diffFile) {
+		return as.PrevPatch, false
+	}
+	return nil, false
+}
+
+func (a *attempt) writeStartRelativePrevPatch(ctx context.Context, startTree, prevCommit model.GitHash, dst string) (f *model.File, suppressed bool, ok bool) {
+	store := a.n.objects
+	if err := api.Retry(ctx, func(ctx context.Context) error { return store.Fetch(ctx, a.n.client, prevCommit) }); err != nil {
+		a.log.Warn("skipping start-relative previous-attempt diff: could not fetch prior commit", "commit", prevCommit, "err", err)
+		return nil, false, false
+	}
+	prevTree, err := store.TreeOf(ctx, prevCommit)
+	if err != nil {
+		a.log.Warn("skipping start-relative previous-attempt diff: could not resolve prior tree", "commit", prevCommit, "err", err)
+		return nil, false, false
+	}
+	if prevTree == startTree {
+		// Prior attempt made zero edits relative to startTree: suppress empty patch.
+		return nil, true, false
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		a.log.Warn("skipping start-relative previous-attempt diff: mkdir failed", "err", err)
+		return nil, false, false
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".prevpatch-*")
+	if err != nil {
+		a.log.Warn("skipping start-relative previous-attempt diff: temp file failed", "err", err)
+		return nil, false, false
+	}
+	defer os.Remove(tmp.Name())
+	dig, n, err := store.WritePatch(ctx, startTree, prevTree, tmp)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		a.log.Warn("skipping start-relative previous-attempt diff: diff failed", "err", err)
+		return nil, false, false
+	}
+	if n == 0 {
+		return nil, true, false
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		a.log.Warn("skipping start-relative previous-attempt diff: rename failed", "err", err)
+		return nil, false, false
+	}
+	return &model.File{Path: diffFile, Digest: dig, Size: n}, false, true
 }
 
 // prevSalvageTimeout bounds total optional _prev salvage time per retry: a

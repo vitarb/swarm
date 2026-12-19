@@ -31,7 +31,8 @@
     "cache_read_tokens": 40,
     "cache_write_tokens": null,
     "input_tokens": 100,
-    "output_tokens": 10
+    "output_tokens": 10,
+    "reasoning_tokens": 3
    },
    "usage_cumulative": false
   },
@@ -114,7 +115,8 @@
    "cache_read_tokens": 41,
    "cache_write_tokens": null,
    "input_tokens": 100,
-   "output_tokens": 15
+   "output_tokens": 15,
+   "reasoning_tokens": 3
   }
  },
  "parse_errors": 0,

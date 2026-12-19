@@ -2,6 +2,7 @@ package server
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
@@ -53,7 +54,12 @@ func assignment(run *model.Run, a *model.Attempt) api.Assignment {
 		asg.From = append(asg.From, ref)
 	}
 	for _, in := range slices.Concat(a.From, a.Ref) {
-		if files := inputFiles(run.Attempt(in.Attempt).Result); len(files) > 0 {
+		inAtt := run.Attempt(in.Attempt)
+		var inSpec model.TaskSpec
+		if inTask := run.Tasks[in.Task]; inTask != nil {
+			inSpec = inTask.SpecAt(inAtt.SpecRev)
+		}
+		if files := inputFilesWithSpec(inSpec, inAtt.Result); len(files) > 0 {
 			asg.Inputs = append(asg.Inputs, api.PublishedRef{Task: in.Task, Attempt: in.Attempt, Files: files})
 		}
 	}
@@ -72,11 +78,19 @@ func assignment(run *model.Run, a *model.Attempt) api.Assignment {
 			if r.Patch != nil && r.Patch.Bytes > 0 && r.Patch.Digest != "" {
 				asg.PrevPatch = &model.File{Path: DiffFile, Digest: r.Patch.Digest, Size: int64(r.Patch.Bytes)}
 			}
+			// Carry PrevCommit and PrevStartTree whenever a result commit was
+			// captured—even if Patch.Bytes == 0 (for example, a downstream edit
+			// that reverted files back to the run base still has a non-empty
+			// delta relative to its own start tree).
+			if r.Patch != nil && r.Patch.Commit != "" {
+				asg.PrevCommit = r.Patch.Commit
+				asg.PrevStartTree = cand.StartTree
+			}
 			if r.Result != "" {
 				asg.PrevResult = &model.File{Path: AnswerFile, Digest: r.Result}
 			}
 			asg.PrevPublished = append(asg.PrevPublished, r.Published...)
-			if asg.PrevPatch != nil || asg.PrevResult != nil || len(asg.PrevPublished) > 0 {
+			if asg.PrevPatch != nil || asg.PrevCommit != "" || asg.PrevResult != nil || len(asg.PrevPublished) > 0 {
 				asg.PrevAttempt = cand.N
 				break
 			}
@@ -110,31 +124,48 @@ func clipRunes(s string, max int) string {
 	return string(r[:max-1]) + "…"
 }
 
-// AnswerFile and DiffFile are where an input's final answer and patch appear
-// among its files under /inputs/<id>/.
+// AnswerFile, DiffFile, and PromptFile are where an input's final answer,
+// patch, and winning-revision assignment prompt appear under /inputs/<id>/.
 const (
 	AnswerFile = "result.md"
 	DiffFile   = "diff.patch"
+	PromptFile = "prompt.md"
 )
+
+func collidesReserved(p, name string) bool {
+	return p == name || strings.HasPrefix(p, name+"/")
+}
 
 // inputFiles is what a finished attempt hands to the tasks built on it: its
 // final answer, its patch (when non-empty), then the files it published.
-// The answer and patch come first, so a published file of the same name gives
-// way to them.
 func inputFiles(r *model.AttemptFinished) []model.File {
+	return inputFilesWithSpec(model.TaskSpec{}, r)
+}
+
+// inputFilesWithSpec extends inputFiles with the winning attempt's revision-
+// pinned prompt (prompt.md) when present. Reserved files and their descendant
+// subtrees take precedence over published files of the same path.
+func inputFilesWithSpec(spec model.TaskSpec, r *model.AttemptFinished) []model.File {
 	if r == nil {
 		return nil
 	}
 	var files []model.File
+	hasAnswer := r.Result != ""
 	hasPatch := r.Patch != nil && r.Patch.Bytes > 0 && r.Patch.Digest != ""
-	if r.Result != "" {
+	hasPrompt := spec.Prompt != ""
+	if hasAnswer {
 		files = append(files, model.File{Path: AnswerFile, Digest: r.Result})
 	}
 	if hasPatch {
 		files = append(files, model.File{Path: DiffFile, Digest: r.Patch.Digest, Size: int64(r.Patch.Bytes)})
 	}
+	if hasPrompt {
+		files = append(files, model.File{Path: PromptFile, Digest: spec.Prompt})
+	}
 	for _, f := range r.Published {
-		if (f.Path == AnswerFile && r.Result != "") || (f.Path == DiffFile && hasPatch) {
+		if (hasAnswer && collidesReserved(f.Path, AnswerFile)) ||
+			(hasPatch && collidesReserved(f.Path, DiffFile)) ||
+			(hasPrompt && collidesReserved(f.Path, PromptFile)) {
 			continue
 		}
 		files = append(files, f)

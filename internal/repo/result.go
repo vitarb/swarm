@@ -63,6 +63,15 @@ func (s *Store) VerifyPatch(ctx context.Context, base, result model.GitHash, dig
 	return nil
 }
 
+// WritePatch streams `git diff --binary --full-index` from one tree to another
+// and returns its SHA-256 and byte length.
+func (s *Store) WritePatch(ctx context.Context, fromTree, toTree model.GitHash, w io.Writer) (model.Digest, int64, error) {
+	if err := validHashes(fromTree, toTree); err != nil {
+		return "", 0, err
+	}
+	return s.writePatch(ctx, fromTree, toTree, w)
+}
+
 // writePatch streams `git diff --binary --full-index` from one tree to
 // another and returns its SHA-256 and size. --full-index makes the bytes
 // independent of how many objects the store holds:

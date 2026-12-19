@@ -133,6 +133,7 @@ func codexTurnCompleted(obj object) Event {
 			InputTokens:     count(u, "input_tokens"),
 			OutputTokens:    count(u, "output_tokens"),
 			CacheReadTokens: count(u, "cached_input_tokens"),
+			ReasoningTokens: count(u, "reasoning_output_tokens"),
 		}),
 	}
 }

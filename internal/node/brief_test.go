@@ -10,10 +10,11 @@ import (
 
 func TestBrief(t *testing.T) {
 	const (
-		intro   = `You are agent "t1" on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/tests in /tmp (no need to commit).` + "\n"
-		publish = "Put reusable contracts, test scripts or reports to hand over in /publish/.\n"
-		inbox   = `Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).` + "\n"
-		report  = "Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.\n\n"
+		intro     = `You are agent "t1" on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/notes in /tmp (no need to commit).` + "\n"
+		publish   = "Put reusable contracts, test scripts or reports to hand over in /publish/.\n"
+		inbox     = `If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code); lead replies arrive in /inbox/messages.md.` + "\n"
+		inboxPeer = `Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).` + "\n"
+		report    = "Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.\n\n"
 	)
 	answer := func(task model.TaskID, extra ...string) api.PublishedRef {
 		in := api.PublishedRef{Task: task, Files: []model.File{{Path: "result.md"}}}
@@ -62,7 +63,7 @@ func TestBrief(t *testing.T) {
 		{
 			"may delegate one",
 			api.Assignment{Task: model.TaskSpec{MaxChildren: 1}},
-			intro + publish + inbox +
+			intro + publish + inboxPeer +
 				"You may start up to 1 agent with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.\n" +
 				report,
 		},
@@ -75,7 +76,7 @@ func TestBrief(t *testing.T) {
 			},
 			intro + "/workspace already contains the changes of agent \"a1\"; its final report is at /inputs/a1/result.md.\n" +
 				"The reports and files published by agent \"r1\" are under /inputs/r1/.\n" +
-				publish + inbox +
+				publish + inboxPeer +
 				"You may start up to 2 agents with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.\n" +
 				report,
 		},
@@ -142,7 +143,7 @@ func TestBrief(t *testing.T) {
 			api.Assignment{Task: model.TaskSpec{ReadOnly: true, MaxChildren: 2}},
 			"You are agent \"t1\" on swarm. /workspace is a read-only copy of the repository; do not modify files there or run builds that write into /workspace.\n" +
 				"Write any reports or artifacts you want to hand over in /publish/.\n" +
-				inbox +
+				inboxPeer +
 				"You may start up to 2 agents with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].\n" +
 				"Keep chatter terse and end with a concise findings report.\n\n",
 		},
@@ -268,17 +269,21 @@ func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
 	got4 := briefWithOptions(acc4, []demotedInput{
 		{Task: "f3-version", Paths: []string{"mux.go", "chi.go"}},
 		{Task: "f4-priority", Paths: []string{"mux.go", "tree.go", "context.go", "extra.go"}},
-	}, true)
+	}, briefOptions{hasSwarmBase: true})
 	for _, want := range []string{
 		"git diff swarm-base..HEAD",
-		"/inputs/<id>/{result.md,diff.patch}",
+		"optional notes/spec under /inputs/<id>/",
 		"incl. clean files",
 		"+1 more",
-		"audit every requirement",
+		"audit requirements",
+		"lead replies arrive in /inbox/messages.md",
 	} {
 		if !strings.Contains(got4, want) {
 			t.Errorf("4-input fused accept brief missing %q:\n%s", want, got4)
 		}
+	}
+	if strings.Contains(got4, "check at milestones") {
+		t.Errorf("peerless accept brief should not tell agent to poll inbox at milestones:\n%s", got4)
 	}
 	if words := len(strings.Fields(got4)); words > 150 {
 		t.Errorf("4-input fused accept brief exceeded 150 words (%d):\n%s", words, got4)
@@ -293,7 +298,7 @@ func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
 		From:      from6,
 		Inputs:    ins6,
 	}
-	got6 := briefWithOptions(acc6, nil, true)
+	got6 := briefWithOptions(acc6, nil, briefOptions{hasSwarmBase: true})
 	if words := len(strings.Fields(got6)); words > 150 {
 		t.Errorf("6-input fused accept brief exceeded 150 words (%d):\n%s", words, got6)
 	}
@@ -307,8 +312,8 @@ func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
 		Peers:     []api.PeerRef{{ID: "f2-dynamic"}, {ID: "f3-version"}, {ID: "f4-priority"}},
 	}
 	gotB := brief(b)
-	if !strings.Contains(gotB, "focused synchronous tests for changed packages") || !strings.Contains(gotB, "extra toolchain downloads") {
-		t.Errorf("builder SkipChecks brief missing focused test/toolchain guidance:\n%s", gotB)
+	if !strings.Contains(gotB, "add concise persistent tests for owned behavior") || !strings.Contains(gotB, "focused package tests") || !strings.Contains(gotB, "extra toolchains") {
+		t.Errorf("builder SkipChecks brief missing persistent test/focused guidance:\n%s", gotB)
 	}
 	if words := len(strings.Fields(gotB)); words > 150 {
 		t.Errorf("builder brief exceeded 150 words (%d):\n%s", words, gotB)

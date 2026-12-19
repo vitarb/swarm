@@ -289,7 +289,10 @@ type Usage struct {
 	OutputTokens     *int64 `json:"output_tokens,omitempty"`
 	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
-	Partial          bool   `json:"partial,omitempty"`
+	// ReasoningTokens is an optional diagnostic subset of OutputTokens when
+	// reported separately by a harness (excluded from TokenUsage.Total).
+	ReasoningTokens *int64 `json:"reasoning_tokens,omitempty"`
+	Partial         bool   `json:"partial,omitempty"`
 }
 
 type Metrics struct {

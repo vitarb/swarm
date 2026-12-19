@@ -118,6 +118,36 @@ func TestClaudeFailurePreviewKeepsTrailingDiagnostic(t *testing.T) {
 	}
 }
 
+func TestCodexReasoningOutputTokensPreserved(t *testing.T) {
+	d := newDriver(t, "codex")
+	ev := parseOne(t, d, m{
+		"type": "turn.completed",
+		"usage": m{
+			"input_tokens":            1200,
+			"cached_input_tokens":     800,
+			"output_tokens":           300,
+			"reasoning_output_tokens": 180,
+		},
+	})
+	if ev.Usage == nil || ev.Usage.ReasoningTokens != (Count{180, true}) || ev.Usage.OutputTokens != (Count{300, true}) {
+		t.Fatalf("codex reasoning usage = %+v, want reasoning=180 output=300", ev.Usage)
+	}
+	evZero := parseOne(t, d, m{
+		"type":  "turn.completed",
+		"usage": m{"input_tokens": 100, "output_tokens": 20, "reasoning_output_tokens": 0},
+	})
+	if evZero.Usage == nil || !evZero.Usage.ReasoningTokens.Set || evZero.Usage.ReasoningTokens.N != 0 {
+		t.Fatalf("codex honest zero reasoning usage = %+v, want Set=true N=0", evZero.Usage)
+	}
+	evAbsent := parseOne(t, d, m{
+		"type":  "turn.completed",
+		"usage": m{"input_tokens": 100, "output_tokens": 20},
+	})
+	if evAbsent.Usage == nil || evAbsent.Usage.ReasoningTokens.Set {
+		t.Fatalf("codex absent reasoning usage = %+v, want Set=false", evAbsent.Usage)
+	}
+}
+
 func TestClaudeToolNameMapIsBounded(t *testing.T) {
 	d := newDriver(t, "claude")
 	var blocks []any

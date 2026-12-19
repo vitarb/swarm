@@ -606,21 +606,21 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 	if fused {
 		acceptPrompt = fmt.Sprintf(
 			"Perform a cold adversarial acceptance review, conflict reconciliation, and root-cause fix pass on the parallel slices (%s).\n"+
-				"1. Inspect the merged upstream changes with `git diff swarm-base..HEAD`, each slice's `/inputs/<id>/diff.patch` and `/inputs/<id>/result.md`, and the live code in /workspace. If any slice conflicted and was demoted (omitted from /workspace), reconcile ALL of its changes—including its non-conflicting files—from `/inputs/<id>/diff.patch` and `/inputs/<id>/result.md` before auditing. If implementation evidence for any slice is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
-				"2. Audit every requirement (including every slice below) for omitted work, cross-slice wiring gaps, edge cases, regressions, and verification gaps, AND audit structural concurrency, lifecycle, and hot-path invariants: lock ordering or lock nesting across I/O/fsync, backpressure and control-plane isolation, cross-module fault/health propagation, and cleanup on cancel/close/eviction.\n"+
-				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Review your own edits with `git diff HEAD`, the full task delta with `git diff swarm-base`, and `git status --short`, and run full required verification synchronously on the final tree.\n"+
-				"4. Write a severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
+				"1. Start from the requirements below, `git diff --stat swarm-base..HEAD`, and the live code in /workspace (use `git diff swarm-base..HEAD` as the single authoritative view of merged changes; consult merged `/inputs/<id>/` reports only if needed). If any slice conflicted and was demoted (omitted from /workspace), read its `/inputs/<id>/diff.patch` in full and reconcile ALL of its changes—including non-conflicting files—before auditing. If implementation evidence for any slice is missing or empty, write `VERDICT: NEEDS_WORK` and report exactly what is missing.\n"+
+				"2. Audit every requirement (including every slice below) for omitted work, cross-slice wiring gaps, edge cases, regressions, and verification gaps, plus structural concurrency, lifecycle/cleanup, resource-bound, and error-handling invariants relevant to this repository.\n"+
+				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Use focused tests while iterating; review your edits with `git diff HEAD`, the full delta with `git diff swarm-base`, and `git status --short`, then run full required verification once on the final tree (repeat only on failure or concurrency risk).\n"+
+				"4. Write a concise, evidence-based severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
 			strings.Join(outIDs, ", "), sliceBlock, a.Task,
 		)
 	} else {
 		buildOutID := acceptFrom[0]
 		acceptPrompt = fmt.Sprintf(
 			"Perform a cold adversarial acceptance review and root-cause fix pass on the implementation from %s.\n"+
-				"1. Inspect `git diff swarm-base..HEAD`, /inputs/%s/diff.patch, /inputs/%s/result.md, any conflict-demoted inputs under /inputs/, and the live code in /workspace. If implementation evidence is missing or empty, write VERDICT: NEEDS_WORK and report exactly what is missing.\n"+
-				"2. Audit every requirement (including every slice below) for omitted work, edge cases, regressions, and verification gaps, AND audit structural concurrency, lifecycle, and hot-path invariants: lock ordering or lock nesting across I/O/fsync, backpressure and control-plane isolation, cross-module fault/health propagation, and cleanup on cancel/close/eviction.\n"+
-				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Inspect your final delta with `git diff HEAD`, `git diff swarm-base`, and `git status --short`, and run full targeted verification synchronously.\n"+
-				"4. Write a severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
-			buildOutID, buildOutID, buildOutID, sliceBlock, a.Task,
+				"1. Start from the requirements below, `git diff --stat swarm-base..HEAD`, and the live code in /workspace (use `git diff swarm-base..HEAD` as the authoritative diff; consult `/inputs/%s/result.md` or conflict-demoted patches under `/inputs/` only as needed). If implementation evidence is missing or empty, write `VERDICT: NEEDS_WORK` and report exactly what is missing.\n"+
+				"2. Audit every requirement (including every slice below) for omitted work, edge cases, regressions, and verification gaps, plus structural concurrency, lifecycle/cleanup, resource-bound, and error-handling invariants relevant to this repository.\n"+
+				"3. Fix every P0/P1 defect and structural invariant violation directly in /workspace—you are explicitly authorized to refactor flawed implementations and edit supporting files outside the initial slice diff when needed to eliminate a root cause (avoid unrelated cosmetic churn). Use focused tests while iterating; review `git diff HEAD`, `git diff swarm-base`, and `git status --short`, then run full required verification once on the final tree (repeat only on failure or concurrency risk).\n"+
+				"4. Write a concise, evidence-based severity-ranked findings and incorporated-fixes report ending with `VERDICT: ACCEPTED` or `VERDICT: NEEDS_WORK` to /publish/acceptance_review.md.\n%s\nOverall task:\n%s",
+			buildOutID, buildOutID, sliceBlock, a.Task,
 		)
 	}
 
@@ -757,7 +757,7 @@ func buildCodeBuilders(a flowBuildArgs, scoutID string, holdBuild bool, downstre
 			From:           slices.Clone(a.From), // propagate top-level from to every builder
 			Ref:            buildRefs,
 			Task: fmt.Sprintf(
-				"%sImplement your owned slice cleanly without editing unrelated files, run targeted tests for your changed packages synchronously (do not background test commands or run full-repo race suites; Swarm checks run on %s), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed, and write any integration notes or interface caveats for downstream %s to /publish/ or your final summary (`peers` only reaches active siblings).\n\n"+
+				"%sImplement your owned slice cleanly without editing unrelated files, leave concise persistent unit/regression tests covering your owned behavior (unless slice instructions restrict test file edits), run ONLY focused tests for your changed files/packages synchronously (skip unrelated subpackages and full-repo race suites; downstream %s owns full verification), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed, and write any integration notes or interface caveats for downstream %s to /publish/ or your final summary (`peers` only reaches active siblings).\n\n"+
 					"Your slice:\n%s\n\nOverall task:\n%s",
 				scoutHint, downstreamLabel, downstreamLabel, sl.Task, a.Task,
 			),

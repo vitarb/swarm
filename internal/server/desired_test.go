@@ -88,7 +88,9 @@ func TestAssignmentPinsInputs(t *testing.T) {
 	if len(asg.From) != 1 || asg.From[0].Attempt != "r1-1" || asg.From[0].Tree != donePatch("r1-1").Tree {
 		t.Errorf("from = %+v", asg.From)
 	}
-	if len(asg.Inputs) != 1 || asg.Inputs[0].Task != "r" || asg.Inputs[0].Files[0].Path != "notes.md" {
+	if len(asg.Inputs) != 2 || asg.Inputs[0].Task != "a" || asg.Inputs[0].Files[0].Path != PromptFile ||
+		asg.Inputs[1].Task != "r" || len(asg.Inputs[1].Files) != 2 ||
+		asg.Inputs[1].Files[0].Path != PromptFile || asg.Inputs[1].Files[1].Path != "notes.md" {
 		t.Errorf("inputs = %+v", asg.Inputs)
 	}
 }
@@ -130,5 +132,31 @@ func TestInputFiles(t *testing.T) {
 		if got := paths(inputFiles(tt.r)); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
 		}
+	}
+
+	// Revision-pinned prompt.md mounts alongside result/patch and reserves
+	// both exact matches and descendant paths against published collisions.
+	promptDig := dg("task prompt")
+	gotWithPrompt := paths(inputFilesWithSpec(
+		model.TaskSpec{Prompt: promptDig},
+		&model.AttemptFinished{
+			Result: answer,
+			Patch:  &model.Patch{Digest: patch, Bytes: 12},
+			Published: []model.File{
+				{Path: "prompt.md", Digest: other},
+				{Path: "prompt.md/nested.txt", Digest: other},
+				{Path: "diff.patch/nested.txt", Digest: other},
+				{Path: "notes.md", Digest: notes},
+			},
+		},
+	))
+	wantWithPrompt := []string{
+		"result.md=" + string(answer),
+		"diff.patch=" + string(patch),
+		"prompt.md=" + string(promptDig),
+		"notes.md=" + string(notes),
+	}
+	if !slices.Equal(gotWithPrompt, wantWithPrompt) {
+		t.Errorf("inputFilesWithSpec = %v, want %v", gotWithPrompt, wantWithPrompt)
 	}
 }

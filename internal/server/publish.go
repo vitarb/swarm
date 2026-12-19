@@ -169,7 +169,7 @@ func cumulativeProgress(p api.Progress) api.Progress {
 }
 
 func hasUsage(u model.Usage) bool {
-	return u.InputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil
+	return u.InputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ReasoningTokens != nil
 }
 
 func hasCumulative(p api.Progress) bool {

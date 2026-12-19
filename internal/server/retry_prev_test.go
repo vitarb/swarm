@@ -181,3 +181,27 @@ func TestAssignmentNoPrevOutputs(t *testing.T) {
 		t.Errorf("check retry: %+v", asg3)
 	}
 }
+
+// TestAssignmentRetryCarriesPrevCommitOnZeroByteRevert: a downstream attempt
+// that edited files back to the run base has Patch.Bytes == 0 vs base, yet
+// still carries PrevCommit and PrevStartTree so the node can compute the
+// start-tree-relative revert delta.
+func TestAssignmentRetryCarriesPrevCommitOnZeroByteRevert(t *testing.T) {
+	b := newRB(t, testSpec())
+	b.agent("u1").done("u1").agent("a", "u1").running("a", "n1")
+	startTree := b.run.Attempt("r1-2").StartTree
+	b.do(&model.AttemptFinished{
+		Attempt: "r1-2",
+		Outcome: model.OutcomeFailed,
+		Error:   &model.Failure{Code: "exit"},
+		Patch:   &model.Patch{Digest: dg("empty"), Commit: gh("rev-commit"), Tree: testBase().Tree, Bytes: 0},
+	})
+	b.attempt("a", model.CauseManual).place("r1-3", "n2")
+	asg := assignment(b.run, b.run.Attempt("r1-3"))
+	if asg.PrevAttempt != 1 || asg.PrevPatch != nil {
+		t.Fatalf("PrevAttempt=%d PrevPatch=%+v, want 1 and nil", asg.PrevAttempt, asg.PrevPatch)
+	}
+	if asg.PrevCommit != gh("rev-commit") || asg.PrevStartTree != startTree {
+		t.Fatalf("PrevCommit=%s PrevStartTree=%s, want %s and %s", asg.PrevCommit, asg.PrevStartTree, gh("rev-commit"), startTree)
+	}
+}

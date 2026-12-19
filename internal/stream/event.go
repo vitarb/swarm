@@ -77,10 +77,11 @@ type Usage struct {
 	OutputTokens     Count `json:"output_tokens"`
 	CacheReadTokens  Count `json:"cache_read_tokens"`
 	CacheWriteTokens Count `json:"cache_write_tokens"`
+	ReasoningTokens  Count `json:"reasoning_tokens,omitzero"`
 }
 
-func (u *Usage) counts() [4]*Count {
-	return [4]*Count{&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens}
+func (u *Usage) counts() [5]*Count {
+	return [5]*Count{&u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ReasoningTokens}
 }
 
 // Merge applies a cumulative report: every counter o reports replaces ours.

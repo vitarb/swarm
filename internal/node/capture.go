@@ -111,7 +111,7 @@ func (a *attempt) capture(ctx context.Context) (f model.AttemptFinished, ok bool
 }
 
 func usagePresent(u model.Usage) bool {
-	return u.InputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil
+	return u.InputTokens != nil || u.OutputTokens != nil || u.CacheReadTokens != nil || u.CacheWriteTokens != nil || u.ReasoningTokens != nil
 }
 
 func (a *attempt) metrics(res spool.Result, hasRes bool, prog spool.Progress, hasProg bool, fin spool.Final) model.Metrics {

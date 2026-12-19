@@ -51,6 +51,7 @@ func (u *TokenUsage) Add(o TokenUsage) {
 	u.OutputTokens += o.OutputTokens
 	u.CacheReadTokens += o.CacheReadTokens
 	u.CacheWriteTokens += o.CacheWriteTokens
+	u.ReasoningTokens += o.ReasoningTokens
 }
 
 // Total returns total processed tokens (uncached input + cache read + cache write + output).
@@ -60,7 +61,7 @@ func (u TokenUsage) Total() int64 {
 
 // NonZero reports whether any normalized bucket is positive.
 func (u TokenUsage) NonZero() bool {
-	return u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheReadTokens > 0 || u.CacheWriteTokens > 0
+	return u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheReadTokens > 0 || u.CacheWriteTokens > 0 || u.ReasoningTokens > 0
 }
 
 // TotalInput returns aggregate input tokens (uncached + cache read + cache write).
@@ -89,7 +90,8 @@ func NormalizeUsage(harness string, u model.Usage) (usage TokenUsage, partial, r
 	hasOut := u.OutputTokens != nil
 	hasCR := u.CacheReadTokens != nil
 	hasCW := u.CacheWriteTokens != nil
-	if !hasIn && !hasOut && !hasCR && !hasCW {
+	hasReason := u.ReasoningTokens != nil
+	if !hasIn && !hasOut && !hasCR && !hasCW && !hasReason {
 		return TokenUsage{}, false, false
 	}
 	val := func(p *int64) int64 {
@@ -98,7 +100,7 @@ func NormalizeUsage(harness string, u model.Usage) (usage TokenUsage, partial, r
 		}
 		return *p
 	}
-	in, out, cr, cw := val(u.InputTokens), val(u.OutputTokens), val(u.CacheReadTokens), val(u.CacheWriteTokens)
+	in, out, cr, cw, rsn := val(u.InputTokens), val(u.OutputTokens), val(u.CacheReadTokens), val(u.CacheWriteTokens), val(u.ReasoningTokens)
 	uncached := in
 	if harness == "codex" && hasIn {
 		uncached = max(0, in-cr)
@@ -108,6 +110,7 @@ func NormalizeUsage(harness string, u model.Usage) (usage TokenUsage, partial, r
 		OutputTokens:     out,
 		CacheReadTokens:  cr,
 		CacheWriteTokens: cw,
+		ReasoningTokens:  rsn,
 	}
 	return usage, u.Partial || !hasIn || !hasOut, true
 }

@@ -110,5 +110,6 @@ func modelUsage(u stream.Usage) model.Usage {
 		OutputTokens:     count(u.OutputTokens),
 		CacheReadTokens:  count(u.CacheReadTokens),
 		CacheWriteTokens: count(u.CacheWriteTokens),
+		ReasoningTokens:  count(u.ReasoningTokens),
 	}
 }

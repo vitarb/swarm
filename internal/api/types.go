@@ -262,6 +262,12 @@ type Assignment struct {
 	// when a real workspace patch was captured, never for a published file
 	// that happens to be named diff.patch.
 	PrevPatch *model.File `json:"prev_patch,omitempty"`
+	// PrevCommit and PrevStartTree identify the prior attempt's captured
+	// result commit and its materialized start tree so the node can generate a
+	// start-tree-relative salvage delta when the retry starts from the exact
+	// same upstream tree (preventing double-application of From inputs).
+	PrevCommit    model.GitHash `json:"prev_commit,omitempty"`
+	PrevStartTree model.GitHash `json:"prev_start_tree,omitempty"`
 	// PrevResult is the final answer (result.md) of the most recent prior
 	// finished attempt, mounted read-only at /inputs/_prev/result.md.
 	PrevResult *model.File `json:"prev_result,omitempty"`
@@ -448,6 +454,9 @@ type TokenUsage struct {
 	OutputTokens     int64 `json:"output_tokens,omitempty"`
 	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
+	// ReasoningTokens is an optional diagnostic subset of OutputTokens
+	// (excluded from Total() and TotalInput()).
+	ReasoningTokens int64 `json:"reasoning_tokens,omitempty"`
 }
 
 type RunSummary struct {

@@ -25,19 +25,25 @@ type demotedInput struct {
 	Paths []string
 }
 
+type briefOptions struct {
+	hasSwarmBase       bool
+	prevPatchApplyable bool
+}
+
 // brief is what an agent reads before its task: who it is, where its
 // deliverable goes, what it builds on, how to reach the others and, only
 // when it may delegate, how. Plain sentences, one topic per line; the task
 // text follows after a blank line.
 func brief(as api.Assignment) string {
-	return briefWithOptions(as, nil, false)
+	return briefWithOptions(as, nil, briefOptions{prevPatchApplyable: len(as.From) == 0})
 }
 
 func briefWithConflicts(as api.Assignment, demoted []demotedInput) string {
-	return briefWithOptions(as, demoted, false)
+	return briefWithOptions(as, demoted, briefOptions{prevPatchApplyable: len(as.From) == 0})
 }
 
-func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bool) string {
+func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptions) string {
+	hasSwarmBase := opts.hasSwarmBase
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 
@@ -49,7 +55,7 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bo
 	case as.Task.ReadOnly:
 		line(`You are agent %q on swarm. /workspace is a read-only copy of the repository; do not modify files there or run builds that write into /workspace.`, as.Task.ID)
 	default:
-		line(`You are agent %q on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/tests in /tmp (no need to commit).`, as.Task.ID)
+		line(`You are agent %q on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/notes in /tmp (no need to commit).`, as.Task.ID)
 	}
 	if !as.Workspace.Scratch && as.Workspace.GitBaseline {
 		baseOrigin := "the run base"
@@ -113,6 +119,14 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bo
 	combinedFromDiffs := false
 	switch {
 	case len(built) == 0:
+	case hasSwarmBase && len(built) == 1:
+		// Authoritative view is git diff swarm-base..HEAD; avoid nudging agents
+		// to re-read merged patches on top of the live diff.
+		line(`/workspace already contains the changes of %s (optional notes/spec under /inputs/%s/).`, agents(built), built[0])
+		combinedFromDiffs = true
+	case hasSwarmBase && len(built) >= 2:
+		line(`/workspace already contains the changes of %s (optional notes/spec under /inputs/<id>/).`, agents(built))
+		combinedFromDiffs = true
 	case len(built) >= 2 && len(reports) == len(built) && len(diffs) == len(built):
 		line(`/workspace already contains the changes of %s (reports/patches: /inputs/<id>/{result.md,diff.patch}).`, agents(built))
 		combinedFromDiffs = true
@@ -174,10 +188,11 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bo
 		if extra := prevOutputCount(as) - len(shown); extra > 0 {
 			shown = append(shown, fmt.Sprintf("+%d more", extra))
 		}
-		// Only an explicitly captured workspace patch (PrevPatch) may be
-		// recommended for `git apply`; a published file named diff.patch
-		// mounts under published/ and is never apply-able.
-		if !as.Task.ReadOnly && as.PrevPatch != nil {
+		// Only an explicitly captured, start-tree-relative workspace patch
+		// (PrevPatch with prevPatchApplyable) may be recommended for `git apply`;
+		// base-relative patches on a From retry or published files are
+		// inspection-only so upstream edits are never double-applied.
+		if !as.Task.ReadOnly && as.PrevPatch != nil && opts.prevPatchApplyable {
 			line("Previous attempt (#%d) left partial outputs under /inputs/_prev/ (%s); inspect them or run `git apply /inputs/_prev/%s` instead of starting from scratch.", as.PrevAttempt, and(shown), diffFile)
 		} else {
 			line(`Previous attempt (#%d) left partial outputs under /inputs/_prev/ (%s); inspect them before starting over.`, as.PrevAttempt, and(shown))
@@ -191,7 +206,11 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bo
 	} else {
 		line(`Put reusable contracts, test scripts or reports to hand over in /publish/.`)
 	}
-	line(`Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).`)
+	if len(as.Peers) > 0 || as.Task.MaxChildren > 0 {
+		line(`Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).`)
+	} else {
+		line(`If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code); lead replies arrive in /inbox/messages.md.`)
+	}
 	if len(as.Peers) > 0 {
 		if as.Task.MaxChildren > 0 {
 			line(`Peers: %s; swarm message peers 'note'.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers))
@@ -214,9 +233,9 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, hasSwarmBase bo
 	case as.Task.ReadOnly:
 		line(`Keep chatter terse and end with a concise findings report.`)
 	case as.Task.SkipChecks:
-		line(`Keep chatter terse; run focused synchronous tests for changed packages with short timeouts (avoid full-repo suites and extra toolchain downloads unless required), stop background servers; end with a short report: changes, files, verification.`)
+		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; report changes, files, verification.`)
 	case as.Task.Stage == "accept":
-		line(`Keep chatter terse; audit every requirement, fix root causes, verify the final tree with short timeouts (repeat on failure/concurrency risk), stop background servers, report concisely.`)
+		line(`Keep chatter terse; audit requirements, fix root causes, run focused tests while editing and full verification once on the final tree (repeat on failure/races), stop background servers, report concisely.`)
 	default:
 		line(`Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.`)
 	}

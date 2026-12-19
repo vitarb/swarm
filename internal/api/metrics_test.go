@@ -121,4 +121,12 @@ func TestNormalizeUsageHarnessesAndCoverage(t *testing.T) {
 			t.Errorf("%s got %+v, partial %v, reported %v", tc.name, got, partial, reported)
 		}
 	}
+	t.Run("codex reasoning_tokens preserved outside Total()", func(t *testing.T) {
+		got, partial, reported := NormalizeUsage("codex", model.Usage{
+			InputTokens: i64(20000), OutputTokens: i64(5000), CacheReadTokens: i64(15000), ReasoningTokens: i64(3200),
+		})
+		if partial || !reported || got.ReasoningTokens != 3200 || got.OutputTokens != 5000 || got.Total() != 25000 || got.TotalInput() != 20000 {
+			t.Fatalf("reasoning got %+v total=%d in=%d partial=%v reported=%v", got, got.Total(), got.TotalInput(), partial, reported)
+		}
+	})
 }
