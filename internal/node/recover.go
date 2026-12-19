@@ -75,5 +75,6 @@ func (n *Node) recover(ctx context.Context) error {
 		a.log.Info("resuming", "stage", a.st.Stage, "launched", !a.st.Launched.IsZero())
 		n.goDo(a.run)
 	}
+	n.pruneRunBuildCaches()
 	return nil
 }

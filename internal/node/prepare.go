@@ -32,6 +32,10 @@ func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit
 		Caches:        cfg.Caches && !a.asg.Workspace.IsolateCaches,
 		AllowBinaries: a.asg.Workspace.AllowBinaries,
 	}.Mounts()
+	var runCacheMounts runtime.Mounts
+	if cfg.Caches && a.asg.Workspace.IsolateCaches && a.asg.Workspace.RunBuildCache {
+		runCacheMounts = runtime.RunBuildCacheMounts(n.runBuildCacheDir(a.asg.Run))
+	}
 	sb := runtime.Sandbox{
 		Workspace: d.Work(), Home: d.Home(), Inputs: d.Inputs(), Publish: d.Publish(), Inbox: d.Inbox(),
 		SwarmBinary: n.o.Self, CPUs: t.Resources.CPU, ReadOnlyWorkspace: t.ReadOnly, Env: map[string]string{},
@@ -55,6 +59,9 @@ func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit
 		hc := harnessConfig(cfg, t.Harness)
 		var reads []string
 		for _, b := range mounts.Binds {
+			reads = append(reads, b.Target)
+		}
+		for _, b := range runCacheMounts.Binds {
 			reads = append(reads, b.Target)
 		}
 		plan, err := ad.Prepare(ctx, harness.Request{
@@ -97,6 +104,7 @@ func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit
 	sb.Env[spool.TaskEnv] = string(t.ID)
 	sb.Env[spool.AttemptEnv] = string(a.id)
 	mounts.Apply(&sb)
+	runCacheMounts.Apply(&sb)
 	if n.o.Unconfined {
 		unconfine(&sb, d, n.o.Self)
 	}

@@ -197,6 +197,10 @@ git_baseline = true
 # Opt out of the node's shared host package/build caches (/opt/caches/*) for
 # hermetic runs (reproducible builds or benchmarks that must not read host caches).
 isolate_caches = false
+# When isolate_caches = true, still share node-local compiler object caches
+# (ccache, go-build) strictly within this run so parallel builders and downstream
+# verification avoid redundant cold compiles without cross-run contamination.
+run_build_cache = false
 
 [workspace.setup]
 # Command run by /bin/sh -c in the workspace, inside the sandbox and under the

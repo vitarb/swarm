@@ -64,7 +64,7 @@ func TestBrief(t *testing.T) {
 			"may delegate one",
 			api.Assignment{Task: model.TaskSpec{MaxChildren: 1}},
 			intro + publish + inboxPeer +
-				"You may start up to 1 agent with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.\n" +
+				"You may start up to 1 agent via swarm spawn/plan (inherits /workspace unless --from), status --json, wait, inspect, and swarm pull <id>; batch independent slices early, work concurrently, and pull incrementally.\n" +
 				report,
 		},
 		{
@@ -77,7 +77,7 @@ func TestBrief(t *testing.T) {
 			intro + "/workspace already contains the changes of agent \"a1\"; its final report is at /inputs/a1/result.md.\n" +
 				"The reports and files published by agent \"r1\" are under /inputs/r1/.\n" +
 				publish + inboxPeer +
-				"You may start up to 2 agents with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.\n" +
+				"You may start up to 2 agents via swarm spawn/plan (inherits /workspace unless --from), status --json, wait, inspect, and swarm pull <id>; batch independent slices early, work concurrently, and pull incrementally.\n" +
 				report,
 		},
 		{

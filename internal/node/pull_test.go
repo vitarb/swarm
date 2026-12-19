@@ -232,3 +232,85 @@ func TestChildInheritsParentWorkspace(t *testing.T) {
 		t.Fatalf("manager finished: %s %+v", f.Outcome, f.Error)
 	}
 }
+
+// TestParentEditsSurviveOutOfOrderIncrementalPullsAndConflict verifies the
+// concurrent frontier ownership pattern: parent commits a shared interface,
+// spawns independent children, continues editing its own files concurrently,
+// pulls children out of completion order, and preserves uncommitted parent work
+// even when one child conflicts on a shared file.
+func TestParentEditsSurviveOutOfOrderIncrementalPullsAndConflict(t *testing.T) {
+	e := newEnv(t, false)
+	n := e.node("n1")
+	spec := testSpec()
+	spec.Policy.MaxDepth = 2
+	run := e.createRun(spec)
+	release := filepath.Join(t.TempDir(), "release")
+	five := 5
+	e.declare(run, api.TaskRequest{
+		ID: "owner", MaxChildren: &five,
+		Prompt: "TEST_HOLD:" + release + "\nFAKE_RESULT:owned\n",
+	})
+	id := e.newestAttempt(run, "owner", api.StageRunning)
+	d := n.attemptDir(id)
+	sock := d.SocketFile()
+	work := d.Work()
+
+	// Owner writes shared interface BEFORE batch-spawning children.
+	if err := os.WriteFile(filepath.Join(work, "iface.go"), []byte("package p\ntype API interface{ Do() }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := api.New("unix://"+sock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Declare(e.ctx, run, api.DeclareRequest{Tasks: []api.TaskRequest{
+		{ID: "c1", Prompt: "FAKE_WRITE:c1.go:package p; var C1 = 1\nFAKE_RESULT:c1\n"},
+		{ID: "c2", Prompt: "FAKE_WRITE:c2.go:package p; var C2 = 2\nFAKE_RESULT:c2\n"},
+		{ID: "c3-conflict", Prompt: "FAKE_WRITE:iface.go:package p; type API interface{ Child() }\nFAKE_RESULT:c3\n"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner concurrently edits its own slice AND modifies iface.go while children run.
+	if err := os.WriteFile(filepath.Join(work, "owner_slice.go"), []byte("package p\nvar Owner = 99\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "iface.go"), []byte("package p\ntype API interface{ Owner() }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	e.waitState(run, "c2", model.StateDone)
+	if _, err := Pull(e.ctx, sock, "c2"); err != nil {
+		t.Fatalf("pull c2 first: %v", err)
+	}
+	e.waitState(run, "c1", model.StateDone)
+	if _, err := Pull(e.ctx, sock, "c1"); err != nil {
+		t.Fatalf("pull c1 second: %v", err)
+	}
+	e.waitState(run, "c3-conflict", model.StateDone)
+	if _, err := Pull(e.ctx, sock, "c3-conflict"); err == nil {
+		t.Fatalf("expected conflict error pulling c3-conflict over owner's iface.go edit")
+	}
+
+	// Owner's concurrent edits and previously pulled children must all remain intact.
+	for path, want := range map[string]string{
+		"owner_slice.go": "package p\nvar Owner = 99\n",
+		"iface.go":       "package p\ntype API interface{ Owner() }\n",
+		"c1.go":          "package p; var C1 = 1\n",
+		"c2.go":          "package p; var C2 = 2\n",
+	} {
+		b, err := os.ReadFile(filepath.Join(work, path))
+		if err != nil || string(b) != want {
+			t.Fatalf("%s = %q (err=%v), want %q", path, string(b), err, want)
+		}
+	}
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := e.waitFinished(run, id)
+	if f.Outcome != model.OutcomeDone || f.Patch == nil || f.Patch.Files < 4 {
+		t.Fatalf("owner finish = %s patch=%+v err=%+v", f.Outcome, f.Patch, f.Error)
+	}
+}

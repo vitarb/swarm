@@ -30,7 +30,7 @@ func TestCachesWritable(t *testing.T) {
 	t.Parallel()
 	home := fakeCacheHome(t)
 	s := testSandbox(t, "/bin/sh", "-c", `
-for v in GOMODCACHE GOCACHE UV_CACHE_DIR PIP_CACHE_DIR npm_config_cache; do
+for v in GOMODCACHE GOCACHE CCACHE_DIR UV_CACHE_DIR PIP_CACHE_DIR npm_config_cache; do
 	eval d=\$$v
 	touch "$d/probe" && echo "$v ok"
 done
@@ -41,7 +41,7 @@ touch "$CARGO_HOME/registry/probe" "$CARGO_HOME/git/probe" "$CARGO_HOME/.package
 	if code != 0 {
 		t.Fatalf("exit %d: %s %s", code, out, errOut)
 	}
-	for _, v := range []string{"GOMODCACHE", "GOCACHE", "UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache", "CARGO_HOME"} {
+	for _, v := range []string{"GOMODCACHE", "GOCACHE", "CCACHE_DIR", "UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache", "CARGO_HOME"} {
 		if !strings.Contains(out, v+" ok\n") {
 			t.Errorf("%s not writable: %s %s", v, out, errOut)
 		}
@@ -94,6 +94,58 @@ uv venv -q --offline /workspace/.venv && uv pip install --offline --python /work
 	}
 	if strings.Contains(strings.ToLower(errOut), "warn") {
 		t.Errorf("uv warned:\n%s", errOut)
+	}
+}
+
+// TestCCacheInSandbox verifies that ccache wrappers precede /usr/bin on PATH
+// and produce real compiler object cache hits across two isolated sandboxes
+// sharing a run-scoped build cache directory.
+func TestCCacheInSandbox(t *testing.T) {
+	requireSandbox(t)
+	lookOrSkip(t, "ccache", "gcc")
+	wrap := CCacheWrapperDir()
+	if wrap == "" {
+		t.Skip("no ccache compiler wrapper directory on this host")
+	}
+	t.Parallel()
+	runCache := t.TempDir()
+	mounts := RunBuildCacheMounts(runCache)
+	src := "int add(int a, int b) { return a + b; }\n"
+
+	runOnce := func() string {
+		s := testSandbox(t, "/bin/sh", "-c", `
+set -eu
+cat > /workspace/add.c <<'EOF'
+`+src+`EOF
+which gcc
+gcc -O2 -c /workspace/add.c -o /workspace/add.o
+test -s /workspace/add.o
+ccache --print-stats
+`)
+		mounts.Apply(&s)
+		out, errOut, code := runSandbox(t, s, "")
+		if code != 0 {
+			t.Fatalf("ccache sandbox failed (exit %d):\nstdout:\n%s\nstderr:\n%s", code, out, errOut)
+		}
+		return out
+	}
+
+	out1 := runOnce()
+	if !strings.Contains(out1, wrap+"/gcc") {
+		t.Fatalf("expected gcc to resolve through %s ahead of /usr/bin; got:\n%s", wrap, out1)
+	}
+	out2 := runOnce()
+	// ccache --print-stats prints "direct_cache_hit\t1" (or "cache_hit_direct") on second run.
+	hasHit := false
+	for _, ln := range strings.Split(out2, "\n") {
+		if (strings.HasPrefix(ln, "direct_cache_hit\t") || strings.HasPrefix(ln, "preprocessed_cache_hit\t") || strings.HasPrefix(ln, "cache_hit_direct\t")) &&
+			!strings.HasSuffix(strings.TrimSpace(ln), "\t0") {
+			hasHit = true
+			break
+		}
+	}
+	if !hasHit {
+		t.Fatalf("expected ccache hit on second sandbox build; stats:\n%s", out2)
 	}
 }
 

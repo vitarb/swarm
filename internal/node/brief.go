@@ -246,7 +246,7 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		if as.Task.ReadOnly {
 			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].`, n, noun)
 		} else {
-			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, swarm inspect <id> diff|result|files [path], and swarm pull <id>.`, n, noun)
+			line(`You may start up to %d %s via swarm spawn/plan (inherits /workspace unless --from), status --json, wait, inspect, and swarm pull <id>; batch independent slices early, work concurrently, and pull incrementally.`, n, noun)
 		}
 	}
 	switch {
@@ -257,11 +257,11 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 			line(`Keep chatter terse and end with a concise findings report.`)
 		}
 	case as.Task.SkipChecks:
-		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; report changes, files, verification.`)
+		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; end with a terse 4-bullet handoff: requirements/symbols, tests added, focused verification results, caveats.`)
 	case as.Task.Stage == "accept" && len(as.AutoChecks) > 0:
-		line(`Batch independent reads/searches in parallel; audit requirements, fix root causes, run targeted regressions (post-run auto-checks: %s), stop background servers, report concisely.`, formatAutoChecks(as.AutoChecks))
+		line(`Batch independent reads/searches in parallel; audit requirements, conflicts, shared interfaces, fix root causes, run targeted checks (post-run auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
 	case as.Task.Stage == "accept":
-		line(`Batch independent reads/searches in parallel; audit requirements, fix root causes, run focused tests while editing and full verification once on the final tree, stop background servers, report concisely.`)
+		line(`Batch independent reads/searches in parallel; audit requirements, conflicts, shared interfaces, fix root causes, run focused tests then final verification once (parallel suites when safe), stop servers, report concisely.`)
 	case len(as.AutoChecks) > 0:
 		line(`Keep chatter terse; run targeted regressions with short timeouts (post-run auto-checks: %s), stop background servers; end with a short report: changes, files, verification.`, formatAutoChecks(as.AutoChecks))
 	default:

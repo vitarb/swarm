@@ -452,7 +452,13 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 	}
 	if opts.Workspace == "none" {
 		target.spec = cfg.RunSpec()
-		target.spec.Workspace = model.Workspace{Deps: model.DepsNone, Scratch: true, AllowBinaries: target.spec.Workspace.AllowBinaries}
+		target.spec.Workspace = model.Workspace{
+			Deps:          model.DepsNone,
+			Scratch:       true,
+			AllowBinaries: target.spec.Workspace.AllowBinaries,
+			IsolateCaches: target.spec.Workspace.IsolateCaches,
+			RunBuildCache: target.spec.Workspace.RunBuildCache,
+		}
 		target.spec.Checks = nil
 		target.spec.Repo = "scratch"
 	} else {

@@ -48,13 +48,14 @@ type Origin struct {
 
 type Workspace struct {
 	Deps          DepsMode `json:"deps"`
-	Scratch       bool     `json:"scratch,omitempty"`        // repo-less scratch workspace (empty tree, no checks/apply)
-	BindDirs      []string `json:"bind_dirs,omitempty"`      // repo-relative dependency dirs, for DepsBind
-	Setup         *Setup   `json:"setup,omitempty"`          // for DepsSetup
-	Origin        *Origin  `json:"origin,omitempty"`         // for DepsBind
-	AllowBinaries []string `json:"allow_binaries,omitempty"` // host tools exposed in the sandbox, by name
-	GitBaseline   bool     `json:"git_baseline"`             // give the worker a local one-commit .git
-	IsolateCaches bool     `json:"isolate_caches,omitempty"` // disable host shared package/build caches for hermetic runs
+	Scratch       bool     `json:"scratch,omitempty"`         // repo-less scratch workspace (empty tree, no checks/apply)
+	BindDirs      []string `json:"bind_dirs,omitempty"`       // repo-relative dependency dirs, for DepsBind
+	Setup         *Setup   `json:"setup,omitempty"`           // for DepsSetup
+	Origin        *Origin  `json:"origin,omitempty"`          // for DepsBind
+	AllowBinaries []string `json:"allow_binaries,omitempty"`  // host tools exposed in the sandbox, by name
+	GitBaseline   bool     `json:"git_baseline"`              // give the worker a local one-commit .git
+	IsolateCaches bool     `json:"isolate_caches,omitempty"`  // disable host shared package/build caches for hermetic runs
+	RunBuildCache bool     `json:"run_build_cache,omitempty"` // share node-local ccache/go-build strictly within this run when IsolateCaches is set
 }
 
 // CheckSpec is a named command that gives evidence about a tree.

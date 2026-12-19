@@ -57,6 +57,7 @@ func (c *Config) RunSpec() model.RunSpec {
 			AllowBinaries: cloneList(c.Workspace.AllowBinaries),
 			GitBaseline:   c.Workspace.GitBaseline,
 			IsolateCaches: c.Workspace.IsolateCaches,
+			RunBuildCache: c.Workspace.RunBuildCache,
 		},
 		Policy: model.Policy{
 			MaxParallel:           c.Policy.MaxParallel,

@@ -312,7 +312,96 @@ func (n *Node) drop(a *attempt) {
 		delete(n.attempts, a.id)
 	}
 	n.mu.Unlock()
+	n.pruneRunBuildCaches()
 	n.kick()
+}
+
+const (
+	runBuildCacheTTL  = 30 * time.Minute
+	runBuildCacheKeep = 8
+)
+
+// runBuildCacheRoot returns the node-local directory holding per-run compiler
+// object caches, kept strictly outside attempts/ so recovery never deletes live
+// caches.
+func (n *Node) runBuildCacheRoot() string {
+	if n.o.Dir == "" {
+		return ""
+	}
+	return filepath.Join(n.o.Dir, "build-cache")
+}
+
+// runBuildCacheDir returns the per-run compiler object cache directory for run.
+func (n *Node) runBuildCacheDir(run model.RunID) string {
+	root := n.runBuildCacheRoot()
+	if root == "" || run == "" || !model.ValidName(string(run)) {
+		return ""
+	}
+	dir := filepath.Join(root, string(run))
+	// Refresh mtime so active runs age cleanly after their last attempt finishes.
+	now := time.Now()
+	_ = os.Chtimes(dir, now, now)
+	return dir
+}
+
+// pruneRunBuildCaches removes inactive per-run build cache directories past
+// runBuildCacheTTL or exceeding runBuildCacheKeep, never touching any run
+// currently referenced by an active or recovered attempt.
+func (n *Node) pruneRunBuildCaches() {
+	root := n.runBuildCacheRoot()
+	if root == "" {
+		return
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	n.mu.Lock()
+	activeRuns := make(map[string]bool, len(n.attempts))
+	for _, a := range n.attempts {
+		if a != nil && a.asg.Run != "" {
+			activeRuns[string(a.asg.Run)] = true
+		}
+	}
+	n.mu.Unlock()
+
+	type inactiveEntry struct {
+		path string
+		mod  time.Time
+	}
+	now := time.Now()
+	var inactive []inactiveEntry
+	for _, e := range entries {
+		name := e.Name()
+		if activeRuns[name] {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		p := filepath.Join(root, name)
+		if now.Sub(info.ModTime()) > runBuildCacheTTL {
+			_ = removeAll(p)
+			continue
+		}
+		inactive = append(inactive, inactiveEntry{path: p, mod: info.ModTime()})
+	}
+	if len(inactive) <= runBuildCacheKeep {
+		return
+	}
+	slices.SortFunc(inactive, func(a, b inactiveEntry) int {
+		if a.mod.Before(b.mod) {
+			return -1
+		}
+		if a.mod.After(b.mod) {
+			return 1
+		}
+		return 0
+	})
+	for _, item := range inactive[:len(inactive)-runBuildCacheKeep] {
+		_ = removeAll(item.path)
+	}
 }
 
 // goDo runs f in a goroutine that Run waits for.

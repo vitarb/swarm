@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/config"
@@ -140,9 +141,103 @@ func TestPrepareIsolateCachesOmitsHostCacheMounts(t *testing.T) {
 	if hasCacheBind(isolated) {
 		t.Fatalf("expected zero /opt/caches/* binds when IsolateCaches=true; got %+v", isolated.Binds)
 	}
-	for _, k := range []string{"GOMODCACHE", "GOCACHE", "CARGO_HOME", "UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache"} {
+	for _, k := range []string{"GOMODCACHE", "GOCACHE", "CCACHE_DIR", "CARGO_HOME", "UV_CACHE_DIR", "PIP_CACHE_DIR", "npm_config_cache"} {
 		if v := isolated.Env[k]; v != "" {
 			t.Fatalf("expected empty %s when IsolateCaches=true; got %q", k, v)
 		}
+	}
+}
+
+func TestPrepareRunBuildCacheAndPrune(t *testing.T) {
+	fakeHome := t.TempDir()
+	for _, rel := range []string{"go/pkg/mod", ".cache/go-build", ".cache/ccache"} {
+		if err := os.MkdirAll(filepath.Join(fakeHome, rel), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", fakeHome)
+
+	stateDir := t.TempDir()
+	makeNode := func(caches bool) *Node {
+		return &Node{
+			o:        Options{Dir: stateDir, Self: "/bin/swarm", Config: config.Node{Caches: caches}, Getenv: os.Getenv},
+			id:       "n1",
+			root:     filepath.Join(stateDir, "attempts"),
+			ctx:      context.Background(),
+			log:      testLogger(t, "n1"),
+			attempts: map[model.AttemptID]*attempt{},
+		}
+	}
+
+	// Isolated + RunBuildCache mounts per-run go-build (and ccache when installed) outside attempts/, never host GOMODCACHE.
+	n := makeNode(true)
+	as := api.Assignment{
+		Run: "r-run1", Attempt: "r-run1-1",
+		Task:      model.TaskSpec{ID: "t1", Kind: model.KindCheck, Command: "true", Resources: model.Resources{CPU: 1, TimeoutSeconds: 60}},
+		Workspace: model.Workspace{Deps: model.DepsNone, IsolateCaches: true, RunBuildCache: true},
+	}
+	a := n.newAttempt(as)
+	if err := a.create(); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := a.prepare(context.Background(), a.deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := job.Sandbox
+	if sb.Env["GOCACHE"] != "/opt/caches/gobuild" || sb.Env["GOMODCACHE"] != "" {
+		t.Fatalf("run build cache env mismatch: GOCACHE=%q GOMODCACHE=%q", sb.Env["GOCACHE"], sb.Env["GOMODCACHE"])
+	}
+	wantPrefix := filepath.Join(stateDir, "build-cache", "r-run1")
+	foundRunBind := false
+	for _, b := range sb.Binds {
+		if b.Target == "/opt/caches/gobuild" && strings.HasPrefix(b.Source, wantPrefix) {
+			foundRunBind = true
+		}
+		if strings.HasPrefix(b.Source, fakeHome) {
+			t.Fatalf("isolated run_build_cache must never mount host home cache: %+v", b)
+		}
+	}
+	if !foundRunBind {
+		t.Fatalf("expected run-scoped go-build bind under %s; binds=%+v", wantPrefix, sb.Binds)
+	}
+	if wrap := runtime.CCacheWrapperDir(); wrap != "" {
+		if sb.Env["CCACHE_DIR"] != "/opt/caches/ccache" || sb.Env["CCACHE_TEMPDIR"] != "/tmp/ccache-tmp" {
+			t.Fatalf("expected ccache env when installed; env=%v", sb.Env)
+		}
+		if len(sb.PrependPathDirs) == 0 || sb.PrependPathDirs[0] != wrap {
+			t.Fatalf("expected PrependPathDirs=[%s], got %v", wrap, sb.PrependPathDirs)
+		}
+	}
+
+	// Node-wide Caches=false overrides RunBuildCache.
+	nOff := makeNode(false)
+	aOff := nOff.newAttempt(as)
+	if err := aOff.create(); err != nil {
+		t.Fatal(err)
+	}
+	jobOff, _, err := aOff.prepare(context.Background(), aOff.deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobOff.Sandbox.Env["GOCACHE"] != "" || jobOff.Sandbox.Env["CCACHE_DIR"] != "" {
+		t.Fatalf("node Caches=false must suppress run_build_cache; env=%v", jobOff.Sandbox.Env)
+	}
+
+	// Prune removes expired inactive run caches while preserving active run caches.
+	staleDir := filepath.Join(stateDir, "build-cache", "r-stale")
+	if err := os.MkdirAll(staleDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-2 * runBuildCacheTTL)
+	_ = os.Chtimes(staleDir, oldTime, oldTime)
+	_ = os.Chtimes(wantPrefix, oldTime, oldTime)
+	n.attempts[a.id] = a
+	n.pruneRunBuildCaches()
+	if _, err := os.Stat(staleDir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale inactive run cache to be pruned, err=%v", err)
+	}
+	if _, err := os.Stat(wantPrefix); err != nil {
+		t.Fatalf("active run cache must NOT be pruned: %v", err)
 	}
 }

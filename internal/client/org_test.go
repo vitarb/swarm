@@ -425,3 +425,37 @@ func TestQuestionUpTheTree(t *testing.T) {
 		t.Errorf("the manager's wait said:\n%s", asked)
 	}
 }
+
+// TestManagerMixedChildOutcomes verifies that a concurrent writable owner
+// accounts for done, failed, and empty-diff children cleanly while preserving
+// its own concurrent work and pulling the successful child.
+func TestManagerMixedChildOutcomes(t *testing.T) {
+	e, bin := orgEnv(t, map[string]string{"f": "x\n"})
+	e.orgNode("n1", bin, nil)
+	s := e.session("lead")
+	m := script(
+		`FAKE_SH:swarm spawn --harness fake "FAKE_WRITE:good.txt:ok" && swarm spawn --harness fake "FAKE_RESULT:empty-noop" && swarm spawn --harness fake "FAKE_EXIT:1"`,
+		`FAKE_WRITE:owner.txt:from owner`,
+		`FAKE_SH:swarm wait --all --timeout 60`,
+		`FAKE_SH:swarm pull m.1`,
+		`FAKE_RESULT:handled mixed children`,
+	)
+	if _, err := s.Spawn(e.ctx, SpawnRequest{ID: "m", Task: m, Harness: "fake", MaxChildren: new(3)}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Wait(e.ctx, WaitRequest{TimeoutSeconds: 90})
+	if err != nil || res.TimedOut || len(res.Settled) != 1 {
+		t.Fatalf("wait: %+v %v\n%s", res, err, e.logOf(s, "m"))
+	}
+	ag := res.Settled[0]
+	if ag.State != "done" || ag.Children["done"] != 2 || ag.Children["failed"] != 1 {
+		t.Fatalf("unexpected manager rollup: state=%s children=%v\n%s", ag.State, ag.Children, e.logOf(s, "m"))
+	}
+	diff := e.diffOf(s, "m")
+	if got := added(diff, "good.txt"); got != "ok\n" {
+		t.Errorf("good.txt = %q", got)
+	}
+	if got := added(diff, "owner.txt"); got != "from owner\n" {
+		t.Errorf("owner.txt = %q", got)
+	}
+}

@@ -28,7 +28,8 @@ type Sandbox struct {
 	SwarmBinary       string            // bound at /opt/swarm/bin/swarm and put on PATH; empty = none
 	Binds             []Bind            // extra mounts (harness binaries, dependency dirs, toolchains, caches)
 	Env               map[string]string // extra environment; wins over everything set here
-	PathDirs          []string          // extra PATH entries inside the sandbox
+	PathDirs          []string          // extra PATH entries inside the sandbox (after /usr/bin)
+	PrependPathDirs   []string          // prioritized PATH entries after /opt/swarm/bin and before /usr/local/bin (e.g. ccache wrappers)
 	CPUs              float64           // for the parallelism hints; 0 = none
 	ReadOnlyWorkspace bool              // mount /workspace read-only (--ro-bind)
 	Offline           bool              // empty network namespace instead of pasta
@@ -308,6 +309,7 @@ func (s Sandbox) path(root string) []string {
 	if s.SwarmBinary != "" {
 		dirs = append(dirs, "/opt/swarm/bin")
 	}
+	dirs = append(dirs, s.PrependPathDirs...)
 	dirs = append(dirs, "/usr/local/bin", "/usr/bin", "/bin")
 	for _, d := range []string{"/run/current-system/sw/bin", "/run/current-system/profile/bin"} {
 		if isDir(filepath.Join(root, d)) {

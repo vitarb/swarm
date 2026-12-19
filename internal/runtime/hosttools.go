@@ -19,15 +19,17 @@ type HostTools struct {
 
 // Mounts are what HostTools contribute to a Sandbox.
 type Mounts struct {
-	Binds    []Bind
-	PathDirs []string
-	Env      map[string]string
+	Binds           []Bind
+	PathDirs        []string
+	PrependPathDirs []string
+	Env             map[string]string
 }
 
 // Apply adds m to s.
 func (m Mounts) Apply(s *Sandbox) {
 	s.Binds = append(s.Binds, m.Binds...)
 	s.PathDirs = append(s.PathDirs, m.PathDirs...)
+	s.PrependPathDirs = append(s.PrependPathDirs, m.PrependPathDirs...)
 	if len(m.Env) > 0 && s.Env == nil {
 		s.Env = map[string]string{}
 	}
@@ -59,11 +61,61 @@ const cargoHome = "/opt/caches/cargo"
 var cacheDirs = []struct{ src, dst, env, value string }{
 	{"~/go/pkg/mod", "/opt/caches/gomod", "GOMODCACHE", ""},
 	{"~/.cache/go-build", "/opt/caches/gobuild", "GOCACHE", ""},
+	{"~/.cache/ccache", "/opt/caches/ccache", "CCACHE_DIR", ""},
 	{"~/.cargo/registry", cargoHome + "/registry", "CARGO_HOME", cargoHome},
 	{"~/.cargo/git", cargoHome + "/git", "CARGO_HOME", cargoHome},
 	{"~/.cache/uv", "/opt/caches/uv", "UV_CACHE_DIR", ""},
 	{"~/.cache/pip", "/opt/caches/pip", "PIP_CACHE_DIR", ""},
 	{"~/.npm", "/opt/caches/npm", "npm_config_cache", ""},
+}
+
+// CCacheWrapperDir returns the host's ccache compiler-wrapper symlink directory
+// (/usr/lib/ccache/bin on Arch, /usr/lib/ccache on Debian/Ubuntu/Fedora) when
+// ccache is installed and exposes at least one C/C++ compiler wrapper.
+func CCacheWrapperDir() string {
+	if _, err := exec.LookPath("ccache"); err != nil {
+		return ""
+	}
+	for _, dir := range []string{"/usr/lib/ccache/bin", "/usr/lib/ccache"} {
+		if !isDir(dir) {
+			continue
+		}
+		for _, cc := range []string{"gcc", "cc", "clang"} {
+			if _, err := os.Stat(filepath.Join(dir, cc)); err == nil {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+// RunBuildCacheMounts returns sandbox mounts and environment for a node-local,
+// run-scoped compiler object cache (ccache + go-build) stored under runCacheDir.
+// Leaf directories are created on demand; ccache wrappers are prepended to PATH
+// only when ccache is installed on the host.
+func RunBuildCacheMounts(runCacheDir string) Mounts {
+	if runCacheDir == "" {
+		return Mounts{}
+	}
+	m := Mounts{Env: map[string]string{}}
+	goDir := filepath.Join(runCacheDir, "go-build")
+	if err := os.MkdirAll(goDir, 0o700); err == nil {
+		m.Binds = append(m.Binds, Bind{Source: goDir, Target: "/opt/caches/gobuild", Writable: true})
+		m.Env["GOCACHE"] = "/opt/caches/gobuild"
+	}
+	if wrap := CCacheWrapperDir(); wrap != "" {
+		ccDir := filepath.Join(runCacheDir, "ccache")
+		if err := os.MkdirAll(ccDir, 0o700); err == nil {
+			m.Binds = append(m.Binds, Bind{Source: ccDir, Target: "/opt/caches/ccache", Writable: true})
+			m.Env["CCACHE_DIR"] = "/opt/caches/ccache"
+			m.Env["CCACHE_TEMPDIR"] = "/tmp/ccache-tmp"
+			m.PrependPathDirs = append(m.PrependPathDirs, wrap)
+		}
+	}
+	if len(m.Env) == 0 {
+		m.Env = nil
+	}
+	return m
 }
 
 // Mounts resolves the offer on this host. Anything missing is skipped.
@@ -133,6 +185,12 @@ func (h HostTools) mounts(home, hostPATH string) Mounts {
 		// mounts; it falls back to copying with a warning on every install.
 		if _, ok := m.Env["UV_CACHE_DIR"]; ok {
 			m.Env["UV_LINK_MODE"] = "copy"
+		}
+		if _, ok := m.Env["CCACHE_DIR"]; ok {
+			m.Env["CCACHE_TEMPDIR"] = "/tmp/ccache-tmp"
+			if wrap := CCacheWrapperDir(); wrap != "" {
+				m.PrependPathDirs = append(m.PrependPathDirs, wrap)
+			}
 		}
 	}
 	// Search the node's PATH plus ~/.local/bin, where uv and friends install
