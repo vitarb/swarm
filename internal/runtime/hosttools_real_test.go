@@ -2,10 +2,12 @@ package runtime
 
 import (
 	"archive/zip"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -146,6 +148,61 @@ ccache --print-stats
 	}
 	if !hasHit {
 		t.Fatalf("expected ccache hit on second sandbox build; stats:\n%s", out2)
+	}
+
+	// Concurrent writers sharing runCache must succeed cleanly, modified source
+	// must invalidate, and a separate run cache must have zero hits.
+	runConcurrent := func(runDir, body string) (string, error) {
+		s := testSandbox(t, "/bin/sh", "-c", `
+set -eu
+cat > /workspace/main.c <<'EOF'
+`+body+`EOF
+gcc -O2 /workspace/main.c -o /workspace/main
+/workspace/main
+ccache --print-stats
+`)
+		RunBuildCacheMounts(runDir).Apply(&s)
+		out, errOut, code := runSandbox(t, s, "")
+		if code != 0 {
+			return "", fmt.Errorf("exit %d: stdout=%s stderr=%s", code, out, errOut)
+		}
+		return out, nil
+	}
+	progV1 := "#include <stdio.h>\nint main(void){ puts(\"V1\"); return 0; }\n"
+	progV2 := "#include <stdio.h>\nint main(void){ puts(\"V2\"); return 0; }\n"
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	outs := make([]string, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			outs[idx], errs[idx] = runConcurrent(runCache, progV1)
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < 2; i++ {
+		if errs[i] != nil {
+			t.Fatalf("concurrent writer %d failed: %v", i, errs[i])
+		}
+		if !strings.Contains(outs[i], "V1") {
+			t.Fatalf("concurrent writer %d wrong output:\n%s", i, outs[i])
+		}
+	}
+	outV2, err := runConcurrent(runCache, progV2)
+	if err != nil || !strings.Contains(outV2, "V2") {
+		t.Fatalf("modified source must invalidate ccache cleanly: err=%v out=%s", err, outV2)
+	}
+	otherRun := t.TempDir()
+	outOther, err := runConcurrent(otherRun, progV1)
+	if err != nil {
+		t.Fatalf("separate run cache failed: %v", err)
+	}
+	for _, ln := range strings.Split(outOther, "\n") {
+		if (strings.HasPrefix(ln, "direct_cache_hit\t") || strings.HasPrefix(ln, "preprocessed_cache_hit\t") || strings.HasPrefix(ln, "cache_hit_direct\t")) &&
+			!strings.HasSuffix(strings.TrimSpace(ln), "\t0") {
+			t.Fatalf("separate run cache must have zero hits; stats:\n%s", outOther)
+		}
 	}
 }
 

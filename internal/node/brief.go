@@ -246,7 +246,7 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		if as.Task.ReadOnly {
 			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].`, n, noun)
 		} else {
-			line(`You may start up to %d %s via swarm spawn/plan (inherits /workspace unless --from), status --json, wait, inspect, and swarm pull <id>; batch independent slices early, work concurrently, and pull incrementally.`, n, noun)
+			line(`Spawn up to %d %s via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.`, n, noun)
 		}
 	}
 	switch {
@@ -258,6 +258,10 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		}
 	case as.Task.SkipChecks:
 		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; end with a terse 4-bullet handoff: requirements/symbols, tests added, focused verification results, caveats.`)
+	case as.Task.MaxChildren > 0 && len(as.AutoChecks) > 0:
+		line(`Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, run targeted checks (auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
+	case as.Task.MaxChildren > 0:
+		line(`Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.`)
 	case as.Task.Stage == "accept" && len(as.AutoChecks) > 0:
 		line(`Batch independent reads/searches in parallel; audit requirements, conflicts, shared interfaces, fix root causes, run targeted checks (post-run auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
 	case as.Task.Stage == "accept":

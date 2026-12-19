@@ -36,7 +36,7 @@ func TestPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p := string(prompt); !strings.HasPrefix(p, `You are agent "mgr" on swarm.`) || !strings.Contains(p, "swarm pull <id>") ||
-		!strings.HasSuffix(p, "files, verification.\n\nTEST_HOLD:"+release+"\nFAKE_WRITE:mgr.txt:manager\nFAKE_RESULT:merged\n") {
+		!strings.HasSuffix(p, "stop servers, report concisely.\n\nTEST_HOLD:"+release+"\nFAKE_WRITE:mgr.txt:manager\nFAKE_RESULT:merged\n") {
 		t.Fatalf("prompt:\n%s", p)
 	}
 

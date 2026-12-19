@@ -85,10 +85,11 @@ type Node struct {
 	kicks chan struct{}   // a report changed: poll again now
 	host  *hostSampler    // whole-host telemetry
 
-	mu        sync.Mutex
-	attempts  map[model.AttemptID]*attempt
-	models    []api.InferenceModel
-	inference *inferenceSlot
+	mu           sync.Mutex
+	attempts     map[model.AttemptID]*attempt
+	models       []api.InferenceModel
+	inference    *inferenceSlot
+	buildCacheMu sync.Mutex
 }
 
 // Run serves until ctx ends. Attempts keep running in their units; the next
@@ -307,6 +308,9 @@ func (n *Node) drop(a *attempt) {
 		a.log.Warn("removing the attempt directory", "err", err)
 	}
 	a.releaseStart()
+	// Refresh this run's build cache mtime as the attempt exits so a long-running
+	// builder does not immediately lose its cache before downstream stages start.
+	n.touchRunBuildCache(a.asg.Run)
 	n.mu.Lock()
 	if n.attempts[a.id] == a {
 		delete(n.attempts, a.id)
@@ -337,11 +341,40 @@ func (n *Node) runBuildCacheDir(run model.RunID) string {
 	if root == "" || run == "" || !model.ValidName(string(run)) {
 		return ""
 	}
+	n.buildCacheMu.Lock()
+	defer n.buildCacheMu.Unlock()
 	dir := filepath.Join(root, string(run))
 	// Refresh mtime so active runs age cleanly after their last attempt finishes.
 	now := time.Now()
 	_ = os.Chtimes(dir, now, now)
 	return dir
+}
+
+// touchRunBuildCache refreshes mtime on an existing per-run build cache
+// directory without creating one for runs that never opted in.
+func (n *Node) touchRunBuildCache(run model.RunID) {
+	root := n.runBuildCacheRoot()
+	if root == "" || run == "" || !model.ValidName(string(run)) {
+		return
+	}
+	n.buildCacheMu.Lock()
+	defer n.buildCacheMu.Unlock()
+	dir := filepath.Join(root, string(run))
+	if _, err := os.Stat(dir); err == nil {
+		now := time.Now()
+		_ = os.Chtimes(dir, now, now)
+	}
+}
+
+func (n *Node) isRunActive(run string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, a := range n.attempts {
+		if a != nil && string(a.asg.Run) == run {
+			return true
+		}
+	}
+	return false
 }
 
 // pruneRunBuildCaches removes inactive per-run build cache directories past
@@ -352,20 +385,15 @@ func (n *Node) pruneRunBuildCaches() {
 	if root == "" {
 		return
 	}
+	n.buildCacheMu.Lock()
+	defer n.buildCacheMu.Unlock()
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) == 0 {
 		return
 	}
-	n.mu.Lock()
-	activeRuns := make(map[string]bool, len(n.attempts))
-	for _, a := range n.attempts {
-		if a != nil && a.asg.Run != "" {
-			activeRuns[string(a.asg.Run)] = true
-		}
-	}
-	n.mu.Unlock()
 
 	type inactiveEntry struct {
+		name string
 		path string
 		mod  time.Time
 	}
@@ -373,7 +401,7 @@ func (n *Node) pruneRunBuildCaches() {
 	var inactive []inactiveEntry
 	for _, e := range entries {
 		name := e.Name()
-		if activeRuns[name] {
+		if n.isRunActive(name) {
 			continue
 		}
 		info, err := e.Info()
@@ -382,10 +410,12 @@ func (n *Node) pruneRunBuildCaches() {
 		}
 		p := filepath.Join(root, name)
 		if now.Sub(info.ModTime()) > runBuildCacheTTL {
-			_ = removeAll(p)
+			if !n.isRunActive(name) {
+				_ = removeAll(p)
+			}
 			continue
 		}
-		inactive = append(inactive, inactiveEntry{path: p, mod: info.ModTime()})
+		inactive = append(inactive, inactiveEntry{name: name, path: p, mod: info.ModTime()})
 	}
 	if len(inactive) <= runBuildCacheKeep {
 		return
@@ -400,7 +430,9 @@ func (n *Node) pruneRunBuildCaches() {
 		return 0
 	})
 	for _, item := range inactive[:len(inactive)-runBuildCacheKeep] {
-		_ = removeAll(item.path)
+		if !n.isRunActive(item.name) {
+			_ = removeAll(item.path)
+		}
 	}
 }
 

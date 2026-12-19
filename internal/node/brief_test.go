@@ -64,8 +64,8 @@ func TestBrief(t *testing.T) {
 			"may delegate one",
 			api.Assignment{Task: model.TaskSpec{MaxChildren: 1}},
 			intro + publish + inboxPeer +
-				"You may start up to 1 agent via swarm spawn/plan (inherits /workspace unless --from), status --json, wait, inspect, and swarm pull <id>; batch independent slices early, work concurrently, and pull incrementally.\n" +
-				report,
+				"Spawn up to 1 agent via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.\n" +
+				"Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.\n\n",
 		},
 		{
 			"from, ref and delegation",
@@ -77,8 +77,8 @@ func TestBrief(t *testing.T) {
 			intro + "/workspace already contains the changes of agent \"a1\"; its final report is at /inputs/a1/result.md.\n" +
 				"The reports and files published by agent \"r1\" are under /inputs/r1/.\n" +
 				publish + inboxPeer +
-				"You may start up to 2 agents via swarm spawn/plan (inherits /workspace unless --from), status --json, wait, inspect, and swarm pull <id>; batch independent slices early, work concurrently, and pull incrementally.\n" +
-				report,
+				"Spawn up to 2 agents via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.\n" +
+				"Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.\n\n",
 		},
 		{
 			"writable retry with partial patch",

@@ -240,4 +240,20 @@ func TestPrepareRunBuildCacheAndPrune(t *testing.T) {
 	if _, err := os.Stat(wantPrefix); err != nil {
 		t.Fatalf("active run cache must NOT be pruned: %v", err)
 	}
+
+	// Simulate a long-running builder (> runBuildCacheTTL) finishing: touching
+	// mtime before removing the attempt keeps the cache alive for downstream stages.
+	_ = os.Chtimes(wantPrefix, oldTime, oldTime)
+	n.touchRunBuildCache(as.Run)
+	delete(n.attempts, a.id)
+	n.pruneRunBuildCaches()
+	if _, err := os.Stat(wantPrefix); err != nil {
+		t.Fatalf("recently-finished run cache must survive handoff prune: %v", err)
+	}
+
+	// touchRunBuildCache must not create a directory for a run without one.
+	n.touchRunBuildCache("r-never-cached")
+	if _, err := os.Stat(filepath.Join(stateDir, "build-cache", "r-never-cached")); !os.IsNotExist(err) {
+		t.Fatalf("touchRunBuildCache should not create missing cache dir, err=%v", err)
+	}
 }
