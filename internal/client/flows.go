@@ -205,6 +205,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		Slices:            r.Slices,
 		Roles:             mergedRoles,
 		AvailRoles:        availRoles,
+		StepResources:     r.StepResources,
 		Gate:              gate,
 		SeparateIntegrate: separateIntegrate,
 		From:              r.From,
@@ -348,6 +349,7 @@ type flowBuildArgs struct {
 	Slices            []FlowSlice
 	Roles             map[string]string
 	AvailRoles        map[string]model.RoleSpec
+	StepResources     map[string]FlowResources
 	Gate              bool
 	SeparateIntegrate bool
 	From              []string
@@ -400,6 +402,8 @@ func buildFlowTasks(meta config.BuiltInFlowSpec, a flowBuildArgs) ([]BatchTaskSp
 		tasks, err = buildImplementReviewFlow(a, &warnings)
 	case "implement-accept":
 		tasks, err = buildImplementAcceptFlow(a, &warnings)
+	case "implement-concurrent":
+		tasks, err = buildImplementConcurrentFlow(a, &warnings)
 	case "scout-build":
 		tasks, err = buildScoutBuildFlow(a, &warnings)
 	case "compare-judge":
@@ -638,6 +642,73 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 		Task:         acceptPrompt,
 	})
 	return tasks, nil
+}
+
+func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
+	ownerID, err := flowTaskID(a.Prefix, "owner")
+	if err != nil {
+		return nil, err
+	}
+	ownerRole, ownerRO, err := resolveFlowRole("accept", "architect", false, a.Roles["accept"], a.AvailRoles, warn)
+	if err != nil {
+		return nil, err
+	}
+	childRole, _, err := resolveFlowRole("impl", "worker", false, a.Roles["impl"], a.AvailRoles, warn)
+	if err != nil {
+		return nil, err
+	}
+	maxChildren := 6
+	if len(a.Slices) > maxChildren {
+		maxChildren = len(a.Slices)
+	}
+	childRes := a.StepResources["impl"]
+	childResHint := ""
+	if childRes.CPU > 0 {
+		childResHint += fmt.Sprintf(`, "cpu": %g`, childRes.CPU)
+	}
+	if childRes.MemoryMiB > 0 {
+		childResHint += fmt.Sprintf(`, "memory_mib": %d`, childRes.MemoryMiB)
+	}
+	if childRes.TimeoutSeconds > 0 {
+		childResHint += fmt.Sprintf(`, "timeout_seconds": %d`, childRes.TimeoutSeconds)
+	}
+	roleField := ""
+	if childRole != "" {
+		roleField = fmt.Sprintf(`"role": %q, `, childRole)
+	}
+	var sliceHint strings.Builder
+	if len(a.Slices) > 0 {
+		sliceHint.WriteString("\nSuggested independent work items (delegate or absorb directly as appropriate):\n")
+		for i, sl := range a.Slices {
+			id := sl.ID
+			if id == "" {
+				id = fmt.Sprintf("slice-%d", i+1)
+			}
+			fmt.Fprintf(&sliceHint, "- %s: %s\n", id, sl.Task)
+		}
+	}
+	prompt := fmt.Sprintf(
+		"## Delegation Target\n"+
+			"- For genuinely independent subsystems, you may batch-delegate up to %d children via `swarm plan --file /tmp/children.json` with `{\"tasks\": [{\"id\": ..., %s\"skip_checks\": true%s, \"task\": ...}]}`.\n"+
+			"- If requirements are small or tightly coupled in the same shared files, implement them directly in `/workspace` without spawning children.\n"+
+			"- When delegating, include the relevant original requirements verbatim (never drop invariants) and keep final cross-boundary integration and requirement-by-requirement verification in `/workspace`.\n%s\n%s",
+		maxChildren, roleField, childResHint, sliceHint.String(), a.Task,
+	)
+	return []BatchTaskSpec{
+		{
+			ID:          ownerID,
+			Title:       titleOf("Own & deliver: " + a.Task),
+			Role:        ownerRole,
+			Stage:       "accept",
+			Track:       a.Prefix,
+			Hold:        a.Gate,
+			ReadOnly:    ownerRO,
+			MaxChildren: new(maxChildren),
+			From:        slices.Clone(a.From),
+			Ref:         slices.Clone(a.Ref),
+			Task:        prompt,
+		},
+	}, nil
 }
 
 func buildScoutBuildFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {

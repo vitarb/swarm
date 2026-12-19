@@ -195,6 +195,65 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 			t.Errorf("accept prompt missing %q:\n%s", want, promptView.Text)
 		}
 	}
+
+	// 6. Built-in implement-concurrent flow: launches a single writable owner at t=0
+	// with MaxChildren >= 6, worker role hint, and optional slice hints.
+	concPrev, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow: "implement-concurrent",
+		Task: "Deliver multi-subsystem feature",
+		Roles: map[string]string{
+			"impl":   "worker",
+			"accept": "architect",
+		},
+		StepResources: map[string]FlowResources{
+			"impl":   {CPU: 4, MemoryMiB: 8192},
+			"accept": {CPU: 6, MemoryMiB: 12288},
+		},
+		Preview: true,
+	})
+	if err != nil {
+		t.Fatalf("implement-concurrent preview: %v", err)
+	}
+	if len(concPrev.Tasks) != 1 || concPrev.Tasks[0].Stage != "accept" || concPrev.Tasks[0].ReadOnly || concPrev.Tasks[0].CPU != 6 {
+		t.Fatalf("unexpected implement-concurrent preview: %+v", concPrev.Tasks)
+	}
+	concLaunch, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow: "implement-concurrent",
+		Task: "Deliver multi-subsystem feature",
+		Roles: map[string]string{
+			"impl":   "worker",
+			"accept": "architect",
+		},
+		StepResources: map[string]FlowResources{
+			"impl": {CPU: 4, MemoryMiB: 8192},
+		},
+		Slices: []FlowSlice{
+			{ID: "s1", Task: "Subsystem one"},
+			{ID: "s2", Task: "Subsystem two"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("implement-concurrent launch: %v", err)
+	}
+	if len(concLaunch.Agents) != 1 {
+		t.Fatalf("implement-concurrent launched %d agents, want 1", len(concLaunch.Agents))
+	}
+	concPrompt, err := lead.Inspect(e.ctx, InspectRequest{ID: concLaunch.Agents[0].ID, View: ViewPrompt})
+	if err != nil {
+		t.Fatalf("Inspect implement-concurrent prompt: %v", err)
+	}
+	for _, want := range []string{
+		`swarm plan --file /tmp/children.json`,
+		`"role": "worker"`,
+		`"cpu": 4`,
+		`"memory_mib": 8192`,
+		"Subsystem one",
+		"Deliver multi-subsystem feature",
+	} {
+		if !strings.Contains(concPrompt.Text, want) {
+			t.Errorf("implement-concurrent prompt missing %q:\n%s", want, concPrompt.Text)
+		}
+	}
 }
 
 func TestApplyRejectsConcurrentAttemptReplacementBeforeWritingCheckout(t *testing.T) {

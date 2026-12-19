@@ -45,4 +45,12 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 	if _, err := Load(Options{ProjectFile: proj}); err != nil {
 		t.Fatalf("valid implement-accept preset failed: %v", err)
 	}
+
+	cspec, ok := BuiltInFlowByName("implement-concurrent")
+	if !ok {
+		t.Fatal("implement-concurrent missing from BuiltInFlowSpecs")
+	}
+	if cspec.DefaultGate || cspec.ScratchOK {
+		t.Fatalf("implement-concurrent flags = (gate=%v, scratch=%v), want (false, false)", cspec.DefaultGate, cspec.ScratchOK)
+	}
 }

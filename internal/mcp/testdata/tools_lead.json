@@ -411,13 +411,13 @@
     },
     {
       "name": "spawn_flow",
-      "description": "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
+      "description": "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, implement-concurrent, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "flow": {
             "type": "string",
-            "description": "Built-in flow (plan-review, implement-review, implement-accept, scout-build, compare-judge) or [flows.<name>] preset."
+            "description": "Built-in flow (plan-review, implement-review, implement-accept, implement-concurrent, scout-build, compare-judge) or [flows.<name>] preset."
           },
           "task": {
             "type": "string",
@@ -429,7 +429,7 @@
           },
           "slices": {
             "type": "array",
-            "description": "Optional parallel slices (builders in implement-review/implement-accept/scout-build, reviewers in plan-review, options in compare-judge).",
+            "description": "Optional parallel slices (builders in implement-review/implement-accept/scout-build, suggested items in implement-concurrent, reviewers in plan-review, options in compare-judge).",
             "items": {
               "type": "object",
               "properties": {
@@ -519,7 +519,7 @@
           },
           "gate": {
             "type": "boolean",
-            "description": "Override the flow's default gate setting (default true for plan-review/implement-review/scout-build; false for implement-accept/compare-judge)."
+            "description": "Override the flow's default gate setting (default true for plan-review/implement-review/scout-build; false for implement-accept/implement-concurrent/compare-judge)."
           },
           "from": {
             "type": "array",

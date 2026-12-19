@@ -79,6 +79,14 @@ var BuiltInFlowSpecs = []BuiltInFlowSpec{
 		DefaultGate: false,
 	},
 	{
+		Name:        "implement-concurrent",
+		ShortPrefix: "own",
+		Description: "Writable frontier owner starts at t=0, delegates independent slices to workers (or works solo), pulls incrementally, and owns final acceptance",
+		Steps:       []string{"impl", "accept"},
+		ScratchOK:   false,
+		DefaultGate: false,
+	},
+	{
 		Name:        "scout-build",
 		ShortPrefix: "scout",
 		Description: "Read-only scout -> gated build (single or parallel slices + integrate) -> review -> gated fix",
@@ -97,7 +105,7 @@ var BuiltInFlowSpecs = []BuiltInFlowSpec{
 }
 
 // BuiltInFlows lists the canonical built-in DAG flow names.
-var BuiltInFlows = []string{"plan-review", "implement-review", "implement-accept", "scout-build", "compare-judge"}
+var BuiltInFlows = []string{"plan-review", "implement-review", "implement-accept", "implement-concurrent", "scout-build", "compare-judge"}
 
 // BuiltInFlowByName returns the static spec for a canonical built-in flow.
 func BuiltInFlowByName(name string) (BuiltInFlowSpec, bool) {
