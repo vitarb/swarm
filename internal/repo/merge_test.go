@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -153,8 +154,49 @@ func TestStartCommit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(skipped) != 1 || skipped[0].Index != 1 || skipped[0].Commit != p2.Commit || !slices.Equal(skipped[0].Paths, []string{"shared.txt"}) {
-			t.Fatalf("skipped = %+v, want [index=1 p2 on shared.txt]", skipped)
+		if len(skipped) != 1 || skipped[0].Index != 1 || skipped[0].Commit != p2.Commit || skipped[0].MergeBase != base || !slices.Equal(skipped[0].Paths, []string{"shared.txt"}) {
+			t.Fatalf("skipped = %+v, want [index=1 p2 mb=base on shared.txt]", skipped)
+		}
+		// DiffPaths + WritePatchPaths literal pathspec & empty-path invariants.
+		paths, err := s.DiffPaths(ctx, skipped[0].MergeBase, p2.Commit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(paths, []string{"engine.txt", "shared.txt"}) {
+			t.Fatalf("DiffPaths = %v, want [engine.txt shared.txt]", paths)
+		}
+		var emptyBuf bytes.Buffer
+		if _, n, err := s.WritePatchPaths(ctx, skipped[0].MergeBase, p2.Commit, nil, &emptyBuf); err != nil || n != 0 || emptyBuf.Len() != 0 {
+			t.Fatalf("empty WritePatchPaths wrote %d bytes (err=%v), want 0", n, err)
+		}
+		var cleanBuf bytes.Buffer
+		if _, n, err := s.WritePatchPaths(ctx, skipped[0].MergeBase, p2.Commit, []string{"engine.txt"}, &cleanBuf); err != nil || n == 0 {
+			t.Fatalf("clean WritePatchPaths failed: n=%d err=%v", n, err)
+		}
+		if strings.Contains(cleanBuf.String(), "shared.txt") || !strings.Contains(cleanBuf.String(), "engine.txt") {
+			t.Fatalf("clean patch leaked conflicted file or missed clean file:\n%s", cleanBuf.String())
+		}
+		work := t.TempDir()
+		if err := s.Checkout(ctx, got, work, CheckoutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		cleanPatchFile := filepath.Join(t.TempDir(), "clean.patch")
+		if err := os.WriteFile(cleanPatchFile, cleanBuf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if !CheckPatchApply(ctx, work, cleanPatchFile) {
+			t.Fatalf("CheckPatchApply returned false for valid clean.patch")
+		}
+		var confBuf bytes.Buffer
+		if _, n, err := s.WritePatchPaths(ctx, skipped[0].MergeBase, p2.Commit, []string{"shared.txt"}, &confBuf); err != nil || n == 0 {
+			t.Fatalf("conflict WritePatchPaths failed: n=%d err=%v", n, err)
+		}
+		confPatchFile := filepath.Join(t.TempDir(), "conflicts.patch")
+		if err := os.WriteFile(confPatchFile, confBuf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if CheckPatchApply(ctx, work, confPatchFile) {
+			t.Fatalf("CheckPatchApply unexpectedly succeeded on conflicting patch")
 		}
 		files := treeFiles(t, s, got)
 		if files["core.txt"] != "100644 core\n" || files["ui.txt"] != "100644 ui\n" || files["engine.txt"] != "" {

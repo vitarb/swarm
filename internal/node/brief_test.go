@@ -289,6 +289,30 @@ func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
 		t.Errorf("4-input fused accept brief exceeded 150 words (%d):\n%s", words, got4)
 	}
 
+	// 4-slice fused accept with _index.json, _conflicts/manifest.json, and AutoChecks stays <= 150 words.
+	acc4Idx := acc4
+	acc4Idx.AutoChecks = []api.CheckRef{
+		{Name: "unit", Command: "go test ./...", Required: true},
+		{Name: "lint", Command: "go vet ./...", Required: false},
+	}
+	got4Idx := briefWithOptions(acc4Idx, []demotedInput{
+		{Task: "f3-version", Paths: []string{"mux.go", "chi.go"}},
+		{Task: "f4-priority", Paths: []string{"mux.go", "tree.go", "context.go", "extra.go"}},
+	}, briefOptions{hasSwarmBase: true, hasIndex: true, hasConflictsManifest: true})
+	for _, want := range []string{
+		"/inputs/_index.json",
+		"/inputs/_conflicts/manifest.json",
+		"Batch independent reads/searches in parallel",
+		"post-run auto-checks: unit, lint (opt)",
+	} {
+		if !strings.Contains(got4Idx, want) {
+			t.Errorf("Iter3 4-input brief missing %q:\n%s", want, got4Idx)
+		}
+	}
+	if words := len(strings.Fields(got4Idx)); words > 150 {
+		t.Errorf("Iter3 4-input brief exceeded 150 words (%d):\n%s", words, got4Idx)
+	}
+
 	// 6-slice fused accept (all 6 merged, with 2-commit git orientation).
 	from6, ins6 := mkInputs("s1-core", "s2-raft", "s3-transport", "s4-cluster", "s5-watch", "s6-tests")
 	acc6 := api.Assignment{
@@ -298,7 +322,7 @@ func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
 		From:      from6,
 		Inputs:    ins6,
 	}
-	got6 := briefWithOptions(acc6, nil, briefOptions{hasSwarmBase: true})
+	got6 := briefWithOptions(acc6, nil, briefOptions{hasSwarmBase: true, hasIndex: true})
 	if words := len(strings.Fields(got6)); words > 150 {
 		t.Errorf("6-input fused accept brief exceeded 150 words (%d):\n%s", words, got6)
 	}

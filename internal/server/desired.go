@@ -46,6 +46,15 @@ func assignment(run *model.Run, a *model.Attempt) api.Assignment {
 		Run: run.ID, Attempt: a.ID, N: a.N, Epoch: a.Epoch, Task: spec,
 		Base: base, Workspace: run.Spec.Workspace,
 	}
+	if eligibleForAutoChecks(run, spec) {
+		for _, c := range run.Spec.Checks {
+			asg.AutoChecks = append(asg.AutoChecks, api.CheckRef{
+				Name:     c.Name,
+				Command:  c.Command,
+				Required: c.Required,
+			})
+		}
+	}
 	for _, in := range a.From {
 		ref := api.ResultRef{Task: in.Task, Attempt: in.Attempt}
 		if p := run.Attempt(in.Attempt).Result.Patch; p != nil {

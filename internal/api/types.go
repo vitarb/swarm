@@ -240,19 +240,27 @@ type PeerRef struct {
 	ReadOnly bool         `json:"read_only,omitempty"`
 }
 
+// CheckRef describes a run-level automatic check scheduled after a writable agent finishes.
+type CheckRef struct {
+	Name     string `json:"name"`
+	Command  string `json:"command,omitempty"`
+	Required bool   `json:"required,omitempty"`
+}
+
 // Assignment is everything a node needs to run one attempt.
 type Assignment struct {
-	Run       model.RunID     `json:"run"`
-	Attempt   model.AttemptID `json:"attempt"`
-	N         int             `json:"n"`
-	Epoch     uint64          `json:"epoch"` // node epoch the placement was made for
-	Task      model.TaskSpec  `json:"task"`
-	Base      model.Base      `json:"base"`
-	Workspace model.Workspace `json:"workspace"`
-	From      []ResultRef     `json:"from,omitempty"`       // merged in this order to make the start tree
-	Inputs    []PublishedRef  `json:"inputs,omitempty"`     // mounted under /inputs/<task>/
-	Peers     []PeerRef       `json:"peers,omitempty"`      // active same-wave siblings at placement time (capped at 16)
-	PeerCount int             `json:"peer_count,omitempty"` // total active siblings before cap
+	Run        model.RunID     `json:"run"`
+	Attempt    model.AttemptID `json:"attempt"`
+	N          int             `json:"n"`
+	Epoch      uint64          `json:"epoch"` // node epoch the placement was made for
+	Task       model.TaskSpec  `json:"task"`
+	Base       model.Base      `json:"base"`
+	Workspace  model.Workspace `json:"workspace"`
+	From       []ResultRef     `json:"from,omitempty"`        // merged in this order to make the start tree
+	Inputs     []PublishedRef  `json:"inputs,omitempty"`      // mounted under /inputs/<task>/
+	Peers      []PeerRef       `json:"peers,omitempty"`       // active same-wave siblings at placement time (capped at 16)
+	PeerCount  int             `json:"peer_count,omitempty"`  // total active siblings before cap
+	AutoChecks []CheckRef      `json:"auto_checks,omitempty"` // run-level checks scheduled automatically after this agent finishes
 	// PrevAttempt is the 1-based number of the prior attempt whose partial
 	// outputs are mounted under /inputs/_prev/; 0 on a first attempt.
 	PrevAttempt int `json:"prev_attempt,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,6 +71,72 @@ func (s *Store) WritePatch(ctx context.Context, fromTree, toTree model.GitHash, 
 		return "", 0, err
 	}
 	return s.writePatch(ctx, fromTree, toTree, w)
+}
+
+// DiffPaths returns all sorted, deduplicated changed paths between two commits
+// or trees using uncapped, NUL-delimited `--no-renames --name-only -z` output
+// (preserving both rename endpoints and deletions).
+func (s *Store) DiffPaths(ctx context.Context, from, to model.GitHash) ([]string, error) {
+	if err := validHashes(from, to); err != nil {
+		return nil, err
+	}
+	if from == to {
+		return nil, nil
+	}
+	out, err := s.git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", string(from), string(to)).output(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range splitZ(out) {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths), nil
+}
+
+// WritePatchPaths streams a binary, full-index diff restricted strictly to
+// literal pathspecs in paths. An empty paths slice always produces 0 bytes
+// (never the entire diff).
+func (s *Store) WritePatchPaths(ctx context.Context, from, to model.GitHash, paths []string, w io.Writer) (model.Digest, int64, error) {
+	if err := validHashes(from, to); err != nil {
+		return "", 0, err
+	}
+	h := sha256.New()
+	count := &countWriter{}
+	if from != to && len(paths) > 0 {
+		args := make([]string, 0, 9+len(paths))
+		args = append(args, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-renames", "--binary", "--full-index", string(from), string(to), "--")
+		args = append(args, paths...)
+		g := s.git(args...)
+		if w == nil {
+			w = io.Discard
+		}
+		g.stdout = io.MultiWriter(w, h, count)
+		if err := g.run(ctx); err != nil {
+			return "", 0, err
+		}
+	}
+	return model.Digest(hex.EncodeToString(h.Sum(nil))), count.n, nil
+}
+
+// CheckPatchApply reports whether patchFile applies cleanly to workDir via
+// `git apply --check` without modifying any files.
+func CheckPatchApply(ctx context.Context, workDir, patchFile string) bool {
+	if workDir == "" || patchFile == "" {
+		return false
+	}
+	g := gitCmd{
+		chdir: workDir,
+		env:   []string{"GIT_CEILING_DIRECTORIES=" + filepath.Dir(workDir)},
+		args:  []string{"apply", "--check", patchFile},
+	}
+	return g.run(ctx) == nil
 }
 
 // writePatch streams `git diff --binary --full-index` from one tree to

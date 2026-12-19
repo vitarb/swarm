@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,7 +83,12 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 					}
 				}
 			}
-			demoted = append(demoted, demotedInput{Task: taskID, Paths: ce.Paths})
+			demoted = append(demoted, demotedInput{
+				Task:      taskID,
+				Commit:    ce.Commit,
+				MergeBase: ce.MergeBase,
+				Paths:     ce.Paths,
+			})
 			demotedIDs = append(demotedIDs, taskID)
 		}
 	} else {
@@ -126,6 +133,33 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 			return runtime.Unit{}, err
 		}
 	}
+	// Download all upstream and diff inputs BEFORE building _conflicts/,
+	// _index.json, and the brief so manifests and guidance only advertise
+	// files that actually mounted.
+	mountedByTask := map[model.TaskID][]string{}
+	for _, in := range as.Inputs {
+		for _, f := range in.Files {
+			dst, ok := inputPath(d, in.Task, f.Path)
+			if !ok {
+				a.log.Warn("skipping a published input with an unsafe path", "task", in.Task, "path", f.Path)
+				continue
+			}
+			if err := a.download(ctx, f.Digest, dst); err != nil {
+				return runtime.Unit{}, fmt.Errorf("downloading %s published by %s: %w", f.Path, in.Task, err)
+			}
+			mountedByTask[in.Task] = append(mountedByTask[in.Task], f.Path)
+		}
+	}
+	for _, f := range as.Task.DiffInputs {
+		dst, ok := diffInputPath(d, f.Path)
+		if !ok {
+			a.log.Warn("skipping a diff input with an unsafe path", "path", f.Path)
+			continue
+		}
+		if err := a.download(ctx, f.Digest, dst); err != nil {
+			return runtime.Unit{}, fmt.Errorf("downloading diff input %s: %w", f.Path, err)
+		}
+	}
 	// Optional _prev salvage happens BEFORE the brief: the brief may only
 	// name files that actually mounted, and a missing, corrupt or otherwise
 	// unusable salvage file is skipped with a warning instead of failing the
@@ -141,36 +175,23 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 		asMounted.PrevPublished = nil
 	}
 	hasSwarmBase := as.Workspace.GitBaseline && !as.Workspace.Scratch && hasMergedFrom && startTree != as.Base.Tree
+	var hasConflictsManifest, hasIndex bool
 	if as.Task.Kind == model.KindAgent {
+		if len(demoted) > 0 {
+			hasConflictsManifest = a.materializeConflicts(ctx, store, d, as, demoted)
+		}
+		if len(as.From) >= 2 || (as.Task.Stage == "accept" && len(as.From) >= 1) {
+			hasIndex = a.materializeInputIndex(ctx, store, d, as, demoted, mountedByTask, hasSwarmBase, hasConflictsManifest)
+		}
 		prompt = append([]byte(briefWithOptions(asMounted, demoted, briefOptions{
-			hasSwarmBase:       hasSwarmBase,
-			prevPatchApplyable: salvaged.patchApplyable,
+			hasSwarmBase:         hasSwarmBase,
+			prevPatchApplyable:   salvaged.patchApplyable,
+			hasIndex:             hasIndex,
+			hasConflictsManifest: hasConflictsManifest,
 		})), prompt...)
 	}
 	if err := os.WriteFile(d.Prompt(), prompt, 0o600); err != nil {
 		return runtime.Unit{}, err
-	}
-	for _, in := range as.Inputs {
-		for _, f := range in.Files {
-			dst, ok := inputPath(d, in.Task, f.Path)
-			if !ok {
-				a.log.Warn("skipping a published input with an unsafe path", "task", in.Task, "path", f.Path)
-				continue
-			}
-			if err := a.download(ctx, f.Digest, dst); err != nil {
-				return runtime.Unit{}, fmt.Errorf("downloading %s published by %s: %w", f.Path, in.Task, err)
-			}
-		}
-	}
-	for _, f := range as.Task.DiffInputs {
-		dst, ok := diffInputPath(d, f.Path)
-		if !ok {
-			a.log.Warn("skipping a diff input with an unsafe path", "path", f.Path)
-			continue
-		}
-		if err := a.download(ctx, f.Digest, dst); err != nil {
-			return runtime.Unit{}, fmt.Errorf("downloading diff input %s: %w", f.Path, err)
-		}
 	}
 
 	job, unit, err := a.prepare(ctx, deps)
@@ -435,4 +456,235 @@ func (a *attempt) deps() deps {
 		}
 	}
 	return d
+}
+
+// conflictManifest is written to /inputs/_conflicts/manifest.json when one or
+// more From inputs conflict under --from-conflict=ref. "_conflicts" starts
+// with '_' so it can never collide with a valid model.TaskID.
+type conflictManifest struct {
+	ByPath map[string][]string `json:"by_path"`
+	Slices []conflictSlice     `json:"slices"`
+	Note   string              `json:"note,omitempty"`
+}
+
+type conflictSlice struct {
+	Task                string   `json:"task"`
+	ConflictedPaths     []string `json:"conflicted_paths"`
+	CleanPaths          []string `json:"clean_paths,omitempty"`
+	ConflictPatch       string   `json:"conflict_patch,omitempty"`
+	CleanPatch          string   `json:"clean_patch,omitempty"`
+	CleanPatchApplyable bool     `json:"clean_patch_applyable,omitempty"`
+	FullPatch           string   `json:"full_patch"`
+}
+
+// inputIndex is written to /inputs/_index.json for downstream agent tasks so
+// agents have one compact, authoritative map of merged vs. demoted inputs,
+// changed/shared paths, and mounted specs/reports.
+type inputIndex struct {
+	BaseDiff          string            `json:"base_diff,omitempty"`
+	ConflictsManifest string            `json:"conflicts_manifest,omitempty"`
+	SharedPaths       []string          `json:"shared_paths,omitempty"`
+	Inputs            []inputIndexEntry `json:"inputs"`
+}
+
+type inputIndexEntry struct {
+	Task            string   `json:"task"`
+	Status          string   `json:"status"` // "merged" | "demoted"
+	ChangedPaths    []string `json:"changed_paths,omitempty"`
+	ConflictedPaths []string `json:"conflicted_paths,omitempty"`
+	Prompt          string   `json:"prompt,omitempty"`
+	Result          string   `json:"result,omitempty"`
+	Published       []string `json:"published,omitempty"`
+}
+
+func (a *attempt) materializeConflicts(ctx context.Context, store *repo.Store, d spool.Dir, as api.Assignment, demoted []demotedInput) bool {
+	root := filepath.Join(d.Inputs(), "_conflicts")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		a.log.Warn("cannot create /inputs/_conflicts", "err", err)
+		return false
+	}
+	manifest := conflictManifest{
+		ByPath: map[string][]string{},
+		Slices: make([]conflictSlice, 0, len(demoted)),
+	}
+	if len(demoted) > 1 {
+		manifest.Note = "clean_patch_applyable was verified against the initial materialized workspace; recheck with git apply --check after applying another demoted slice."
+	}
+
+	writePathPatch := func(from, to model.GitHash, paths []string, dst string) bool {
+		if len(paths) == 0 || !from.Valid() || !to.Valid() {
+			return false
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			a.log.Warn("cannot create conflict slice dir", "dst", dst, "err", err)
+			return false
+		}
+		f, err := os.Create(dst)
+		if err != nil {
+			a.log.Warn("cannot create focused patch", "dst", dst, "err", err)
+			return false
+		}
+		_, n, err := store.WritePatchPaths(ctx, from, to, paths, f)
+		cerr := f.Close()
+		if err != nil || cerr != nil || n == 0 {
+			_ = os.Remove(dst)
+			if err != nil {
+				a.log.Warn("failed generating focused patch", "dst", dst, "err", err)
+			}
+			return false
+		}
+		return true
+	}
+
+	for _, dm := range demoted {
+		mb := dm.MergeBase
+		if !mb.Valid() {
+			mb = as.Base.Commit
+		}
+		confPaths := slices.Clone(dm.Paths)
+		slices.Sort(confPaths)
+		confPaths = slices.Compact(confPaths)
+		confSet := make(map[string]bool, len(confPaths))
+		for _, p := range confPaths {
+			confSet[p] = true
+			manifest.ByPath[p] = append(manifest.ByPath[p], string(dm.Task))
+		}
+
+		var cleanPaths []string
+		if dm.Commit.Valid() && mb.Valid() {
+			allPaths, err := store.DiffPaths(ctx, mb, dm.Commit)
+			if err != nil {
+				a.log.Warn("failed enumerating demoted slice paths", "task", dm.Task, "err", err)
+			} else {
+				for _, p := range allPaths {
+					if !confSet[p] {
+						cleanPaths = append(cleanPaths, p)
+					}
+				}
+			}
+		}
+
+		entry := conflictSlice{
+			Task:            string(dm.Task),
+			ConflictedPaths: confPaths,
+			CleanPaths:      cleanPaths,
+			FullPatch:       path.Join("/inputs", string(dm.Task), diffFile),
+		}
+		sliceDir := filepath.Join(root, string(dm.Task))
+		confDisk := filepath.Join(sliceDir, "conflicts.patch")
+		if writePathPatch(mb, dm.Commit, confPaths, confDisk) {
+			entry.ConflictPatch = path.Join("/inputs/_conflicts", string(dm.Task), "conflicts.patch")
+		}
+		cleanDisk := filepath.Join(sliceDir, "clean.patch")
+		if writePathPatch(mb, dm.Commit, cleanPaths, cleanDisk) {
+			entry.CleanPatch = path.Join("/inputs/_conflicts", string(dm.Task), "clean.patch")
+			entry.CleanPatchApplyable = repo.CheckPatchApply(ctx, d.Work(), cleanDisk)
+		}
+		manifest.Slices = append(manifest.Slices, entry)
+	}
+	for p, ids := range manifest.ByPath {
+		slices.Sort(ids)
+		manifest.ByPath[p] = slices.Compact(ids)
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return false
+	}
+	if err := os.WriteFile(filepath.Join(root, "manifest.json"), append(data, '\n'), 0o644); err != nil {
+		a.log.Warn("failed writing /inputs/_conflicts/manifest.json", "err", err)
+		return false
+	}
+	return true
+}
+
+func (a *attempt) materializeInputIndex(
+	ctx context.Context,
+	store *repo.Store,
+	d spool.Dir,
+	as api.Assignment,
+	demoted []demotedInput,
+	mountedByTask map[model.TaskID][]string,
+	hasSwarmBase bool,
+	hasConflictsManifest bool,
+) bool {
+	demotedByTask := make(map[model.TaskID]demotedInput, len(demoted))
+	for _, dm := range demoted {
+		demotedByTask[dm.Task] = dm
+	}
+	idx := inputIndex{
+		Inputs: make([]inputIndexEntry, 0, len(as.From)),
+	}
+	if hasSwarmBase {
+		idx.BaseDiff = "git diff swarm-base..HEAD"
+	}
+	if hasConflictsManifest {
+		idx.ConflictsManifest = "/inputs/_conflicts/manifest.json"
+	}
+
+	pathTouchCount := map[string]int{}
+	for _, f := range as.From {
+		dm, isDemoted := demotedByTask[f.Task]
+		status := "merged"
+		baseRef := as.Base.Commit
+		if isDemoted {
+			status = "demoted"
+			if dm.MergeBase.Valid() {
+				baseRef = dm.MergeBase
+			}
+		}
+		var changed []string
+		if f.Commit.Valid() && baseRef.Valid() {
+			if ps, err := store.DiffPaths(ctx, baseRef, f.Commit); err == nil {
+				changed = ps
+			}
+		}
+		seen := map[string]bool{}
+		for _, p := range changed {
+			if !seen[p] {
+				seen[p] = true
+				pathTouchCount[p]++
+			}
+		}
+		entry := inputIndexEntry{
+			Task:         string(f.Task),
+			Status:       status,
+			ChangedPaths: changed,
+		}
+		if isDemoted && len(dm.Paths) > 0 {
+			cp := slices.Clone(dm.Paths)
+			slices.Sort(cp)
+			entry.ConflictedPaths = slices.Compact(cp)
+		}
+		for _, rel := range mountedByTask[f.Task] {
+			switch rel {
+			case "prompt.md":
+				entry.Prompt = path.Join("/inputs", string(f.Task), rel)
+			case resultFile:
+				entry.Result = path.Join("/inputs", string(f.Task), rel)
+			case diffFile:
+				// Intentionally omitted from the primary overview to discourage redundant re-reads
+				// of already-merged diffs; /inputs/<id>/diff.patch remains mounted on disk.
+			default:
+				entry.Published = append(entry.Published, path.Join("/inputs", string(f.Task), rel))
+			}
+		}
+		slices.Sort(entry.Published)
+		idx.Inputs = append(idx.Inputs, entry)
+	}
+	for p, n := range pathTouchCount {
+		if n >= 2 {
+			idx.SharedPaths = append(idx.SharedPaths, p)
+		}
+	}
+	slices.Sort(idx.SharedPaths)
+
+	data, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return false
+	}
+	if err := os.WriteFile(filepath.Join(d.Inputs(), "_index.json"), append(data, '\n'), 0o644); err != nil {
+		a.log.Warn("failed writing /inputs/_index.json", "err", err)
+		return false
+	}
+	return true
 }

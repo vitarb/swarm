@@ -160,3 +160,55 @@ func TestInputFiles(t *testing.T) {
 		t.Errorf("inputFilesWithSpec = %v, want %v", gotWithPrompt, wantWithPrompt)
 	}
 }
+
+func TestAssignmentAutoChecksEligibility(t *testing.T) {
+	checks := []model.CheckSpec{
+		{Name: "unit", Command: "go test ./...", Required: true},
+		{Name: "lint", Command: "golangci-lint run", Required: false},
+	}
+	baseRun := func(scratch bool) *model.Run {
+		r := &model.Run{
+			ID: "r1",
+			Spec: model.RunSpec{
+				Workspace: model.Workspace{Scratch: scratch},
+				Checks:    checks,
+			},
+			Tasks: map[model.TaskID]*model.Task{},
+		}
+		return r
+	}
+	makeAtt := func(r *model.Run, id model.TaskID, spec model.TaskSpec) *model.Attempt {
+		spec.ID = id
+		att := &model.Attempt{ID: model.AttemptID("r1-" + string(id)), Task: id, N: 1, SpecRev: 1}
+		r.Tasks[id] = &model.Task{Spec: spec, SpecRev: 1, Attempts: []*model.Attempt{att}}
+		return att
+	}
+
+	r := baseRun(false)
+	// Eligible writable agent gets both required and optional checks.
+	aElig := makeAtt(r, "accept", model.TaskSpec{Kind: model.KindAgent, Stage: "accept"})
+	got := assignment(r, aElig)
+	if len(got.AutoChecks) != 2 || got.AutoChecks[0].Name != "unit" || !got.AutoChecks[0].Required || got.AutoChecks[1].Name != "lint" || got.AutoChecks[1].Required {
+		t.Fatalf("eligible agent AutoChecks = %+v, want [unit(req), lint(opt)]", got.AutoChecks)
+	}
+	// ReadOnly, SkipChecks, and KindCheck must NOT receive AutoChecks.
+	for _, tc := range []struct {
+		id   model.TaskID
+		spec model.TaskSpec
+	}{
+		{"ro", model.TaskSpec{Kind: model.KindAgent, ReadOnly: true}},
+		{"builder", model.TaskSpec{Kind: model.KindAgent, SkipChecks: true}},
+		{"chk", model.TaskSpec{Kind: model.KindCheck, Check: "unit"}},
+	} {
+		att := makeAtt(r, tc.id, tc.spec)
+		if ac := assignment(r, att).AutoChecks; len(ac) != 0 {
+			t.Errorf("%s unexpectedly got AutoChecks = %+v", tc.id, ac)
+		}
+	}
+	// Scratch runs must NOT receive AutoChecks.
+	rs := baseRun(true)
+	aScratch := makeAtt(rs, "accept", model.TaskSpec{Kind: model.KindAgent})
+	if ac := assignment(rs, aScratch).AutoChecks; len(ac) != 0 {
+		t.Errorf("scratch run unexpectedly got AutoChecks = %+v", ac)
+	}
+}

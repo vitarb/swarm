@@ -61,13 +61,18 @@ func (p *Progress) apply(ev Event) {
 	case !ev.UsageDelta:
 		p.Usage.Merge(ev.Usage)
 	case ev.UsageID != "":
-		// Counted once per message: the earlier report of it is replaced.
+		// Counted once per message: merge sparse corrections into the prior
+		// step usage before replacing so a late single-field update (e.g.,
+		// thinking_tokens) does not erase previously reported billable fields.
 		if p.spent == nil {
 			p.spent = map[string]Usage{}
 		}
-		p.Usage.sub(p.spent[ev.UsageID])
-		p.Usage.Add(ev.Usage)
-		p.spent[ev.UsageID] = *ev.Usage
+		prev := p.spent[ev.UsageID]
+		next := prev
+		next.Merge(ev.Usage)
+		p.Usage.sub(prev)
+		p.Usage.Add(&next)
+		p.spent[ev.UsageID] = next
 	default:
 		p.Usage.Add(ev.Usage)
 	}

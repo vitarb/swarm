@@ -21,13 +21,17 @@ const (
 // demotedInput records a From input that conflicted during --from-conflict=ref
 // materialization and was left under /inputs/<task>/ instead of /workspace.
 type demotedInput struct {
-	Task  model.TaskID
-	Paths []string
+	Task      model.TaskID
+	Commit    model.GitHash
+	MergeBase model.GitHash
+	Paths     []string
 }
 
 type briefOptions struct {
-	hasSwarmBase       bool
-	prevPatchApplyable bool
+	hasSwarmBase         bool
+	prevPatchApplyable   bool
+	hasIndex             bool
+	hasConflictsManifest bool
 }
 
 // brief is what an agent reads before its task: who it is, where its
@@ -119,6 +123,12 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	combinedFromDiffs := false
 	switch {
 	case len(built) == 0:
+	case hasSwarmBase && opts.hasIndex:
+		line(`/workspace merges %s; see /inputs/_index.json for paths/specs (skip merged diff.patch unless checking attribution).`, agents(built))
+		combinedFromDiffs = true
+	case !hasSwarmBase && opts.hasIndex:
+		line(`/workspace merges %s; see /inputs/_index.json and /inputs/<id>/{result.md,diff.patch}.`, agents(built))
+		combinedFromDiffs = true
 	case hasSwarmBase && len(built) == 1:
 		// Authoritative view is git diff swarm-base..HEAD; avoid nudging agents
 		// to re-read merged patches on top of the live diff.
@@ -150,15 +160,25 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	}
 	if len(demoted) == 1 {
 		d := demoted[0]
-		line(`Agent %q conflicted in [%s] and was NOT merged; reconcile all its changes (incl. clean files) from /inputs/%s/diff.patch and /inputs/%s/result.md.`,
-			d.Task, formatConflictPaths(d.Paths), d.Task, d.Task)
+		if opts.hasConflictsManifest {
+			line(`Agent %q conflicted in [%s] and was NOT merged; reconcile all changes (incl. clean files) via /inputs/_conflicts/manifest.json.`,
+				d.Task, formatConflictPaths(d.Paths))
+		} else {
+			line(`Agent %q conflicted in [%s] and was NOT merged; reconcile all its changes (incl. clean files) from /inputs/%s/diff.patch and /inputs/%s/result.md.`,
+				d.Task, formatConflictPaths(d.Paths), d.Task, d.Task)
+		}
 	} else if len(demoted) > 1 {
 		entries := make([]string, len(demoted))
 		for i, d := range demoted {
 			entries[i] = fmt.Sprintf("%q [%s]", d.Task, formatConflictPaths(d.Paths))
 		}
-		line(`Unmerged conflicts (reconcile all changes, incl. clean files, from /inputs/<id>/{diff.patch,result.md}): %s.`,
-			strings.Join(entries, "; "))
+		if opts.hasConflictsManifest {
+			line(`Unmerged conflicts (reconcile all changes, incl. clean files, via /inputs/_conflicts/manifest.json): %s.`,
+				strings.Join(entries, "; "))
+		} else {
+			line(`Unmerged conflicts (reconcile all changes, incl. clean files, from /inputs/<id>/{diff.patch,result.md}): %s.`,
+				strings.Join(entries, "; "))
+		}
 	}
 	if len(as.Task.DiffInputs) > 0 {
 		diffPaths := make([]string, 0, len(as.Task.DiffInputs))
@@ -231,11 +251,19 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	}
 	switch {
 	case as.Task.ReadOnly:
-		line(`Keep chatter terse and end with a concise findings report.`)
+		if opts.hasIndex {
+			line(`Keep chatter terse; batch independent reads/searches in parallel and end with a concise findings report.`)
+		} else {
+			line(`Keep chatter terse and end with a concise findings report.`)
+		}
 	case as.Task.SkipChecks:
 		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; report changes, files, verification.`)
+	case as.Task.Stage == "accept" && len(as.AutoChecks) > 0:
+		line(`Batch independent reads/searches in parallel; audit requirements, fix root causes, run targeted regressions (post-run auto-checks: %s), stop background servers, report concisely.`, formatAutoChecks(as.AutoChecks))
 	case as.Task.Stage == "accept":
-		line(`Keep chatter terse; audit requirements, fix root causes, run focused tests while editing and full verification once on the final tree (repeat on failure/races), stop background servers, report concisely.`)
+		line(`Batch independent reads/searches in parallel; audit requirements, fix root causes, run focused tests while editing and full verification once on the final tree, stop background servers, report concisely.`)
+	case len(as.AutoChecks) > 0:
+		line(`Keep chatter terse; run targeted regressions with short timeouts (post-run auto-checks: %s), stop background servers; end with a short report: changes, files, verification.`, formatAutoChecks(as.AutoChecks))
 	default:
 		line(`Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.`)
 	}
@@ -323,6 +351,24 @@ func formatConflictPaths(paths []string) string {
 	}
 	s := strings.Join(out, ", ")
 	if extra := len(paths) - shown; extra > 0 {
+		s += fmt.Sprintf(" +%d more", extra)
+	}
+	return s
+}
+
+func formatAutoChecks(checks []api.CheckRef) string {
+	const limit = 4
+	shown := min(len(checks), limit)
+	parts := make([]string, shown)
+	for i := range shown {
+		label := sanitizeDisplay(checks[i].Name)
+		if !checks[i].Required {
+			label += " (opt)"
+		}
+		parts[i] = label
+	}
+	s := strings.Join(parts, ", ")
+	if extra := len(checks) - shown; extra > 0 {
 		s += fmt.Sprintf(" +%d more", extra)
 	}
 	return s

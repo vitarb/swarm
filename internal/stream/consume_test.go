@@ -223,12 +223,51 @@ func TestAgyUsageWithoutResultCountsEachStepOnce(t *testing.T) {
 		InputTokens:     Count{14484, true},
 		OutputTokens:    Count{910, true},
 		CacheReadTokens: Count{14781, true},
+		ReasoningTokens: Count{748, true},
 	}
 	if out.TurnCount != 3 || out.ToolCalls != 2 {
 		t.Errorf("replayed AgY step: got %d turns and %d calls", out.TurnCount, out.ToolCalls)
 	}
 	if out.Usage != want {
 		t.Errorf("interrupted agy usage = %+v, want %+v (30,175 total processed)", out.Usage, want)
+	}
+}
+
+func TestAgyThinkingTokensSparseCorrectionAndZeroVsAbsent(t *testing.T) {
+	step := func(id int, u m) string {
+		s := m{"step_index": id, "step_type": "agent_response", "state": "DONE"}
+		if u != nil {
+			s["usage"] = u
+		}
+		return line(m{"event": "step_update", "step_update": s})
+	}
+	// 1. Sparse thinking_tokens correction on step 1 must preserve earlier input/output/cache_read.
+	// 2. Step 2 with explicit thinking_tokens=0 keeps ReasoningTokens.Set=true.
+	input := step(1, m{"input_tokens": 100, "output_tokens": 40, "cache_read_tokens": 500}) +
+		step(1, m{"thinking_tokens": 15}) +
+		step(2, m{"input_tokens": 20, "output_tokens": 10, "thinking_tokens": 0})
+	_, out := consume(t, "agy", 0, input, Hooks{})
+	want := Usage{
+		InputTokens:     Count{120, true},
+		OutputTokens:    Count{50, true},
+		CacheReadTokens: Count{500, true},
+		ReasoningTokens: Count{15, true},
+	}
+	if out.TurnCount != 2 {
+		t.Fatalf("got %d turns, want 2", out.TurnCount)
+	}
+	if out.Usage != want {
+		t.Fatalf("usage = %+v, want %+v", out.Usage, want)
+	}
+
+	// 3. Explicit 0 on all steps preserves Set=true, N=0; absent keeps Set=false.
+	_, zeroOut := consume(t, "agy", 0, step(1, m{"input_tokens": 10, "thinking_tokens": 0}), Hooks{})
+	if !zeroOut.Usage.ReasoningTokens.Set || zeroOut.Usage.ReasoningTokens.N != 0 {
+		t.Fatalf("explicit zero thinking_tokens lost: %+v", zeroOut.Usage.ReasoningTokens)
+	}
+	_, absentOut := consume(t, "agy", 0, step(1, m{"input_tokens": 10}), Hooks{})
+	if absentOut.Usage.ReasoningTokens.Set {
+		t.Fatalf("absent thinking_tokens should remain unset: %+v", absentOut.Usage.ReasoningTokens)
 	}
 }
 

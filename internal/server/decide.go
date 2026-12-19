@@ -113,6 +113,17 @@ func settled(run *model.Run, t *model.Task) bool {
 	return !owed
 }
 
+// eligibleForAutoChecks reports whether a task spec qualifies for automatic
+// run-level post-completion checks. Shared between checksRule (scheduling) and
+// assignment (surfacing verification ownership to eligible agents).
+func eligibleForAutoChecks(run *model.Run, spec model.TaskSpec) bool {
+	return !run.Spec.Workspace.Scratch &&
+		spec.Kind == model.KindAgent &&
+		!spec.ReadOnly &&
+		!spec.SkipChecks &&
+		len(run.Spec.Checks) > 0
+}
+
 // Rule 3. Every done agent task gets one run-owned task per check of the run.
 // required only decides whether a failure blocks applying, which is the
 // client's to judge from the run spec.
@@ -123,7 +134,7 @@ func checksRule(run *model.Run) []model.Body {
 	var out []model.Body
 	for _, id := range run.Order {
 		t := run.Tasks[id]
-		if t.Spec.Kind != model.KindAgent || t.Spec.ReadOnly || t.Spec.SkipChecks || t.State != model.StateDone {
+		if t.State != model.StateDone || !eligibleForAutoChecks(run, t.Spec) {
 			continue
 		}
 		var checkBase *model.Base

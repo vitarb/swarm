@@ -204,6 +204,7 @@ func agyUsage(usage object) *Usage {
 		OutputTokens:     pick("output_tokens", "outputTokens"),
 		CacheReadTokens:  pick("cache_read_tokens", "cacheReadTokens"),
 		CacheWriteTokens: pick("cache_write_tokens", "cacheWriteTokens"),
+		ReasoningTokens:  pick("thinking_tokens", "thinkingTokens"),
 	})
 }
 
