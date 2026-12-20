@@ -53,8 +53,18 @@ func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[strin
 
 // PlaceWithLeases runs Place while enforcing durable fleet reservations.
 func PlaceWithLeases(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[string]int, leases []api.Lease) Plan {
+	return PlaceWithOptions(wants, holds, nodes, maxConcurrent, leases, PlaceOptions{})
+}
+
+// PlaceWithOptions runs the scheduler with leases, GPU mutual exclusion, and
+// optional decomposed ETA scoring (mode = "" | "shadow" | "rank_fit" | "wait").
+func PlaceWithOptions(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[string]int, leases []api.Lease, opts PlaceOptions) Plan {
 	plan := Plan{Missed: map[model.AttemptID]Miss{}}
-	ld := newLoadWithLeases(holds, leases)
+	activeHolds := slices.Clone(holds)
+	claimedBlockers := map[int]bool{}
+	probedThisPass := map[nodeModel]bool{}
+	schedMode := opts.Policy.Scheduler.Mode
+	ld := newLoadWithLeases(activeHolds, leases)
 	// Busy slots may already include our own agents. Take the larger
 	// number once, then account for every new placement in this pass.
 	for _, n := range nodes {
@@ -177,13 +187,73 @@ func PlaceWithLeases(wants []Want, holds []Holding, nodes []Offer, maxConcurrent
 			}
 			continue
 		}
-		picked := bestCandidate(w, fitCands, ld)
+		legacyPicked := bestCandidate(w, fitCands, ld)
+		picked := legacyPicked
+		var etaEv *etaEvaluation
+		if schedMode == "shadow" || schedMode == "rank_fit" || schedMode == "wait" {
+			ev := evaluateETA(w, onlineCands, fitCands, legacyPicked, activeHolds, claimedBlockers, leases, nodes, maxConcurrent, ld, opts, probedThisPass)
+			etaEv = &ev
+			if schedMode == "wait" && ev.shouldWait {
+				// Reserve the soon-to-release blocker(s) so later wants in this
+				// pass cannot double-count the same releasing slot.
+				for _, idx := range ev.waitReleased {
+					claimedBlockers[idx] = true
+				}
+				plan.Missed[w.Attempt] = Miss{
+					Reason:  ev.waitReason,
+					Starved: false, // genuine voluntary deferral with online fallback
+				}
+				continue
+			}
+			if schedMode == "rank_fit" || schedMode == "wait" {
+				picked = ev.bestFit.cand
+				if ev.bestFit.probed {
+					pm := picked.concrete
+					if pm == "" {
+						pm = w.Model
+					}
+					probedThisPass[nodeModel{picked.node.ID, pm}] = true
+				}
+			}
+		}
 		placedModel := ""
 		if picked.concrete != "" && picked.concrete != w.Model {
 			placedModel = picked.concrete
 		}
 		ev := buildPlacementEvidence(w, nodes, feasible, onlineCands, picked, ld)
-		ld.add(Holding{Run: w.Run, Node: picked.node.ID, Harness: w.Harness, Model: picked.concrete, Res: w.Res})
+		if etaEv != nil && ev != nil {
+			if schedMode == "shadow" {
+				ev.ChosenPredictedS = etaEv.chosenScore.etaS
+				if etaEv.shouldWait {
+					ev.ShadowAction = "wait"
+					ev.ShadowNode = etaEv.waitTarget.node.ID
+					ev.ShadowModel = etaEv.waitTarget.concrete
+					ev.ShadowPredictedS = etaEv.waitTotalETAS
+				} else {
+					ev.ShadowAction = "place"
+					ev.ShadowNode = etaEv.bestFit.cand.node.ID
+					ev.ShadowModel = etaEv.bestFit.cand.concrete
+					ev.ShadowPredictedS = etaEv.bestFit.etaS
+				}
+			} else {
+				ev.ChosenPredictedS = etaEv.bestFit.etaS
+				ev.ShadowAction = "place"
+				ev.ShadowNode = etaEv.bestFit.cand.node.ID
+				ev.ShadowModel = etaEv.bestFit.cand.concrete
+				ev.ShadowPredictedS = etaEv.bestFit.etaS
+				if picked.node.ID != legacyPicked.node.ID || picked.concrete != legacyPicked.concrete {
+					ev.Reason = "eta_rank"
+					ev.Summary = fmt.Sprintf("eta_rank on %s (%.0fs vs %.0fs on %s)",
+						picked.node.ID, etaEv.bestFit.etaS, etaEv.chosenScore.etaS, legacyPicked.node.ID)
+				}
+			}
+		}
+		newHold := Holding{
+			Run: w.Run, Attempt: w.Attempt, Node: picked.node.ID, Harness: w.Harness,
+			Model: picked.concrete, Res: w.Res, Placed: opts.Now, WorkloadClass: w.WorkloadClass,
+		}
+		ld.add(newHold)
+		activeHolds = append(activeHolds, newHold)
 		plan.Placed = append(plan.Placed, Placement{
 			Run: w.Run, Attempt: w.Attempt, Node: picked.node.ID, Epoch: picked.node.Info.Epoch, Model: placedModel,
 			Evidence: ev,

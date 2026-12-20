@@ -137,7 +137,12 @@ func planRun(run *model.Run, cl *Cluster, now time.Time) Plan {
 		}
 	}
 	live := func(n *NodeState) bool { return n.Live(now, cl.Timing.Lease) }
-	return PlaceWithLeases(queue, holds, offers(cl.Nodes, now, live), cl.MaxConcurrent, cl.Leases)
+	return PlaceWithOptions(queue, holds, offers(cl.Nodes, now, live), cl.MaxConcurrent, cl.Leases, PlaceOptions{
+		Policy:    cl.Policy,
+		Telemetry: cl.Telemetry,
+		Now:       now,
+		Since:     cl.Since,
+	})
 }
 
 // Rule 5. A created attempt that has been starved without a break for

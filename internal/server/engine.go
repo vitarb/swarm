@@ -470,6 +470,8 @@ func (e *Engine) cluster(now time.Time) *Cluster {
 	}
 	cl := NewCluster(runs, e.nodes, e.cfg, e.since, now)
 	cl.Leases = e.activeLeasesLocked(now)
+	cl.Policy = e.policy
+	cl.Telemetry = buildETATelemetry(e.obs)
 	return cl
 }
 

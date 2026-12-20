@@ -98,34 +98,46 @@ type Cluster struct {
 	// LastProgress retains cumulative telemetry for active/lost attempts
 	// independently of node presence so synthetic failures preserve partial usage.
 	LastProgress map[model.AttemptID]api.Progress
+	// Policy holds the active immutable server operational policy snapshot.
+	Policy PolicySnapshot
+	// Telemetry holds an immutable pre-aggregated observation snapshot for ETA
+	// scoring (shadow, rank_fit, or wait). Nil disables ETA scoring.
+	Telemetry *etaTelemetry
 }
 
 // Holding is an attempt that occupies a node.
 type Holding struct {
-	Run     model.RunID
-	Node    model.NodeID
-	Harness string // empty for checks: they take no harness slot
-	Model   string // empty for checks or default model
-	Res     model.Resources
-	Waiting bool // reported as waiting: holds memory only
+	Run           model.RunID
+	Attempt       model.AttemptID
+	Node          model.NodeID
+	Harness       string // empty for checks: they take no harness slot
+	Model         string // empty for checks or default model
+	Res           model.Resources
+	Waiting       bool      // reported as waiting: holds memory only (and local GPU affinity)
+	Placed        time.Time // when this attempt was placed
+	Started       time.Time // when this attempt began executing
+	WorkloadClass string    // pre-scheduling workload classification
 }
 
 // Want is a created attempt waiting for a node.
 type Want struct {
-	Run         model.RunID
-	Task        model.TaskID
-	Attempt     model.AttemptID
-	Declared    time.Time // the task's declaration: older goes first
-	Order       int       // declaration index within the run, to break ties
-	Harness     string    // empty for checks
-	Model       string    // the task's single model request, empty for harness default or Models
-	Models      []string  // ordered model preference list (mutually exclusive with Model)
-	Res         model.Resources
-	Placement   model.Placement
-	Pin         model.NodeID          // origin node when the run uses deps = bind
-	Near        model.NodeID          // node of the first from predecessor's winning attempt
-	Avoid       map[model.NodeID]bool // nodes where an earlier attempt was lost or failed with infra error; used only when no other node could take it
-	MaxParallel int                   // the run's policy.max_parallel
+	Run           model.RunID
+	Task          model.TaskID
+	Attempt       model.AttemptID
+	Declared      time.Time // the task's declaration: older goes first
+	Created       time.Time // this attempt's creation time (used for voluntary wait age, clamped by Cluster.Since)
+	Order         int       // declaration index within the run, to break ties
+	Harness       string    // empty for checks
+	Model         string    // the task's single model request, empty for harness default or Models
+	Models        []string  // ordered model preference list (mutually exclusive with Model)
+	Res           model.Resources
+	Placement     model.Placement
+	Pin           model.NodeID          // origin node when the run uses deps = bind
+	Near          model.NodeID          // node of the first from predecessor's winning attempt
+	Avoid         map[model.NodeID]bool // nodes where an earlier attempt was lost or failed with infra error; used only when no other node could take it
+	MaxParallel   int                   // the run's policy.max_parallel
+	WorkloadClass string                // pre-scheduling workload class (code_leaf, review_ro, accept, ...)
+	TimeoutClass  string                // pre-scheduling timeout bucket (short, medium, long, extended)
 }
 
 // NewCluster assembles the view Decide takes from every run and node.
@@ -161,8 +173,10 @@ func (cl *Cluster) holdings(run *model.Run, now time.Time) []Holding {
 				modelName = a.ResolvedModel(spec)
 			}
 			out = append(out, Holding{
-				Run: run.ID, Node: a.Node, Harness: harnessOf(&spec), Model: modelName,
+				Run: run.ID, Attempt: a.ID, Node: a.Node, Harness: harnessOf(&spec), Model: modelName,
 				Res: spec.Resources, Waiting: live && reported && rep.Waiting,
+				Placed: a.Placed, Started: a.Started,
+				WorkloadClass: classifyWorkload(spec, run.Spec.Workspace.Scratch),
 			})
 		}
 	}
@@ -187,11 +201,21 @@ func wants(run *model.Run) []Want {
 }
 
 func wantFor(run *model.Run, t *model.Task, order int, attempt model.AttemptID) Want {
+	spec := t.Spec
+	var created time.Time
+	if attempt != "" {
+		if a := t.Current(); a != nil && a.ID == attempt {
+			spec = t.SpecAt(a.SpecRev)
+			created = a.Created
+		}
+	}
 	return Want{
-		Run: run.ID, Task: t.Spec.ID, Attempt: attempt, Declared: t.Declared, Order: order,
-		Harness: harnessOf(&t.Spec), Model: t.Spec.Model, Models: t.Spec.Models, Res: t.Spec.Resources, Placement: t.Spec.Placement,
+		Run: run.ID, Task: t.Spec.ID, Attempt: attempt, Declared: t.Declared, Created: created, Order: order,
+		Harness: harnessOf(&spec), Model: spec.Model, Models: spec.Models, Res: spec.Resources, Placement: spec.Placement,
 		Pin: originPin(run), Near: nearNode(run, t), Avoid: failedNodes(t),
-		MaxParallel: run.Spec.Policy.MaxParallel,
+		MaxParallel:   run.Spec.Policy.MaxParallel,
+		WorkloadClass: classifyWorkload(spec, run.Spec.Workspace.Scratch),
+		TimeoutClass:  classifyTimeout(spec.Resources.TimeoutSeconds),
 	}
 }
 
