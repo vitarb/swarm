@@ -249,6 +249,9 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 			line(`Spawn up to %d %s via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.`, n, noun)
 		}
 	}
+	if sec := as.Task.Resources.TimeoutSeconds; sec > 0 && sec <= 300 {
+		line(`Task limit %ds. Publish useful output early.`, sec)
+	}
 	switch {
 	case as.Task.ReadOnly:
 		if opts.hasIndex {

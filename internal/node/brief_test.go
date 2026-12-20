@@ -419,3 +419,31 @@ func TestBriefEscapesUnicodeControlsInPrevNames(t *testing.T) {
 		t.Fatalf("retry brief passed a raw control rune through:\n%q", got)
 	}
 }
+
+func TestBriefShortDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		sec  int
+		want string
+	}{
+		{0, ""},
+		{1, "Task limit 1s. Publish useful output early."},
+		{20, "Task limit 20s. Publish useful output early."},
+		{300, "Task limit 300s. Publish useful output early."},
+		{301, ""},
+	} {
+		as := api.Assignment{Task: model.TaskSpec{ID: "p1", Resources: model.Resources{TimeoutSeconds: tc.sec}}}
+		got := brief(as)
+		if tc.want == "" {
+			if strings.Contains(got, "Task limit ") {
+				t.Fatalf("timeout=%d should not emit deadline line:\n%s", tc.sec, got)
+			}
+		} else {
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("timeout=%d missing %q:\n%s", tc.sec, tc.want, got)
+			}
+			if words := len(strings.Fields(got)); words > 150 {
+				t.Fatalf("timeout=%d exceeded 150-word cap (%d):\n%s", tc.sec, words, got)
+			}
+		}
+	}
+}
