@@ -5,7 +5,6 @@
 package store
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -44,6 +43,13 @@ type Store interface {
 	// DeleteNode removes the node's record. It is not an error to delete a
 	// node that was never stored.
 	DeleteNode(id model.NodeID) error
+	// Leases returns durable fleet reservation records by lease id, with copies
+	// of the stored bytes.
+	Leases() (map[string][]byte, error)
+	// SaveLease persists one lease record, replacing any earlier one.
+	SaveLease(id string, data []byte) error
+	// DeleteLease removes one lease record. Deleting a missing id is a no-op.
+	DeleteLease(id string) error
 	// Compact reclaims file space freed by deletes.
 	Compact() error
 	Close() error
@@ -62,8 +68,8 @@ func checkAppend(run model.RunID, e model.Event, last uint64) error {
 	if run == "" {
 		return fmt.Errorf("%w: empty run id", model.ErrInvalid)
 	}
-	if bytes.Equal([]byte(run), bucketNodes) {
-		return fmt.Errorf("%w: %q is reserved by the store", model.ErrInvalid, bucketNodes)
+	if isMetaBucket([]byte(run)) {
+		return fmt.Errorf("%w: %q is reserved by the store", model.ErrInvalid, run)
 	}
 	if last == 0 && e.Seq > 1 {
 		return fmt.Errorf("%w: run %s", ErrNotFound, run)

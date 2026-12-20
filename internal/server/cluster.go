@@ -84,6 +84,7 @@ type Cluster struct {
 	Nodes         map[model.NodeID]*NodeState
 	Holdings      []Holding
 	Queue         []Want
+	Leases        []api.Lease
 	MaxConcurrent map[string]int
 	Timing        Timing
 	// Since is when the server started. Timeouts never count time before it,

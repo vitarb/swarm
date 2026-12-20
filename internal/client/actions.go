@@ -195,6 +195,9 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		} else {
 			res.Fleet = fleetInfos(nodes)
 		}
+		if ls, lerr := s.api.Leases(ctx); lerr == nil && len(ls) > 0 {
+			res.Leases = ls
+		}
 		if w := s.clientDriftWarning(); w != "" {
 			res.Warnings = append(res.Warnings, w)
 		}

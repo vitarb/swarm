@@ -78,6 +78,7 @@ var commands = []command{
 	{"pull", "pull ID: merge a finished child's changes into your workspace (inside an agent)", runPull},
 	{"runs", "list the session's runs [--all] | --stats [--repo R] [--since D]", runRuns},
 	{"runs close", "close an open run [RUN] [--reason ...] [--force]", runRunsClose},
+	{"lease", "manage fleet inference/node reservations: lease acquire|list|renew|release", runLease},
 	{"nodes", "list the nodes [--models]", runNodes},
 	{"nodes add", "add another machine: nodes add [USER@HOST] [--listen ADDR] [--url URL] [--ttl 10m] [--uses 1]", runNodesAdd},
 	{"nodes revoke", "revoke a node's scoped token and forget it: nodes revoke NODE", runNodesRevoke},

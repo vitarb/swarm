@@ -48,6 +48,7 @@ const (
 	WildRun     = "run"
 	WildTask    = "task"
 	WildMember  = "member"
+	WildLease   = "lease"
 )
 
 // Query parameters. Long-polls take `wait` in whole seconds; the server may
@@ -122,6 +123,13 @@ var (
 	// Actions.
 	RouteMessages = Route{"POST", "/v1/runs/{run}/messages"} // MessageRequest → MessageResponse
 	RouteApplied  = Route{"POST", "/v1/runs/{run}/applied"}  // AppliedRequest → SeqResponse
+
+	// Fleet reservations (leases).
+	RouteLeaseAcquire = Route{"POST", "/v1/leases"}               // AcquireLeaseRequest → Lease
+	RouteLeases       = Route{"GET", "/v1/leases"}                // → []Lease
+	RouteLeaseRenew   = Route{"POST", "/v1/leases/{lease}/renew"} // RenewLeaseRequest → Lease
+	RouteLeaseBind    = Route{"POST", "/v1/leases/{lease}/bind"}  // BindLeaseRequest → Lease
+	RouteLeaseRelease = Route{"DELETE", "/v1/leases/{lease}"}     // → 204/empty
 )
 
 // Routes lists every route, so the server can check it serves them all.
@@ -135,4 +143,5 @@ var Routes = []Route{
 	RouteMemberJoin, RouteMemberLeave, RouteStats,
 	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskRetry,
 	RouteMessages, RouteApplied,
+	RouteLeaseAcquire, RouteLeases, RouteLeaseRenew, RouteLeaseBind, RouteLeaseRelease,
 }

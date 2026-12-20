@@ -246,6 +246,7 @@ func runFlow(c *cli, args []string) int {
 	fs.IntVar(&r.MaxTasks, "max-tasks", 0, "maximum agents in a newly created run")
 	fs.BoolVar(&r.NewRun, "new-run", false, "explicitly start a fresh run")
 	fs.StringVar(&r.Run, "run", "", "target a specific open run id")
+	fs.StringVar(&r.Lease, "lease", "", "bind a pre-acquired fleet lease id to the run before declaring tasks")
 	fs.StringVar(&r.Workspace, "workspace", "", "pass \"none\" for scratch flows (plan-review, compare-judge)")
 	fs.StringVar(&r.Key, "key", "", "optional idempotency key")
 

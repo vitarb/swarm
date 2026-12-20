@@ -283,6 +283,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		Run:       r.Run,
 		MaxTasks:  r.MaxTasks,
 		Workspace: r.Workspace,
+		Lease:     r.Lease,
 		Key:       r.Key,
 		Tasks:     tasks,
 	})

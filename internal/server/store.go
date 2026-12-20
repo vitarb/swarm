@@ -24,4 +24,8 @@ type Store interface {
 	// SaveNode and DeleteNode persist and remove one node's record.
 	SaveNode(id model.NodeID, data []byte) error
 	DeleteNode(id model.NodeID) error
+	// Leases, SaveLease, and DeleteLease persist fleet-wide reservations.
+	Leases() (map[string][]byte, error)
+	SaveLease(id string, data []byte) error
+	DeleteLease(id string) error
 }

@@ -69,6 +69,12 @@ func (s *Server) mux() http.Handler {
 
 		api.RouteMessages: {s.post, policyAttemptOrAdmin},
 		api.RouteApplied:  {s.applied, policyAdminOnly},
+
+		api.RouteLeaseAcquire: {s.acquireLease, policyAdminOnly},
+		api.RouteLeases:       {s.listLeases, policyAdminOnly},
+		api.RouteLeaseRenew:   {s.renewLease, policyAdminOnly},
+		api.RouteLeaseBind:    {s.bindLease, policyAdminOnly},
+		api.RouteLeaseRelease: {s.releaseLease, policyAdminOnly},
 	}
 	mux := http.NewServeMux()
 	for _, rt := range api.Routes {

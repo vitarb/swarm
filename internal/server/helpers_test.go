@@ -76,13 +76,15 @@ func errCode(err error) string {
 // memStore keeps events as JSON, like a real store, so that a reload goes
 // through the same decoding.
 type memStore struct {
-	mu     sync.Mutex
-	order  []model.RunID
-	events map[model.RunID][][]byte
-	keys   map[model.RunID]map[string]uint64
-	nodes  map[model.NodeID][]byte
-	fail   error // when set, appends fail once allow is used up
-	allow  int
+	mu       sync.Mutex
+	order    []model.RunID
+	events   map[model.RunID][][]byte
+	keys     map[model.RunID]map[string]uint64
+	nodes    map[model.NodeID][]byte
+	leases   map[string][]byte
+	leaseErr error
+	fail     error // when set, appends fail once allow is used up
+	allow    int
 	// nodeErr, when set, makes DeleteNode fail: retention keeps the node
 	// until a later sweep succeeds.
 	nodeErr error
@@ -93,7 +95,12 @@ type memStore struct {
 }
 
 func newMemStore() *memStore {
-	return &memStore{events: map[model.RunID][][]byte{}, keys: map[model.RunID]map[string]uint64{}, nodes: map[model.NodeID][]byte{}}
+	return &memStore{
+		events: map[model.RunID][][]byte{},
+		keys:   map[model.RunID]map[string]uint64{},
+		nodes:  map[model.NodeID][]byte{},
+		leases: map[string][]byte{},
+	}
 }
 
 func (s *memStore) Runs() ([]model.RunID, error) {
@@ -253,6 +260,36 @@ func (s *memStore) DeleteNode(id model.NodeID) error {
 		return s.nodeErr
 	}
 	delete(s.nodes, id)
+	return nil
+}
+
+func (s *memStore) Leases() (map[string][]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string][]byte, len(s.leases))
+	for id, data := range s.leases {
+		out[id] = bytes.Clone(data)
+	}
+	return out, nil
+}
+
+func (s *memStore) SaveLease(id string, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.leaseErr != nil {
+		return s.leaseErr
+	}
+	s.leases[id] = bytes.Clone(data)
+	return nil
+}
+
+func (s *memStore) DeleteLease(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.leaseErr != nil {
+		return s.leaseErr
+	}
+	delete(s.leases, id)
 	return nil
 }
 

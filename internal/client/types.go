@@ -272,6 +272,7 @@ type StatusResult struct {
 	Flows             []FlowInfo           `json:"flows,omitempty"`
 	Fleet             []FleetNode          `json:"fleet,omitempty"`
 	FleetError        string               `json:"fleet_error,omitempty"`
+	Leases            []api.Lease          `json:"leases,omitempty"`
 	Budget            *BudgetInfo          `json:"budget,omitempty"`
 	Warnings          []string             `json:"warnings,omitempty"`
 }
@@ -286,6 +287,7 @@ type SpawnRequest struct {
 	Run       string `json:"run,omitempty"`       // target a specific open run
 	MaxTasks  int    `json:"max_tasks,omitempty"` // run agent cap when creating a new run
 	Workspace string `json:"workspace,omitempty"` // "" (repo checkout) or "none" (scratch run outside git)
+	Lease     string `json:"lease,omitempty"`     // optional pre-acquired lease ID to bind before declaring tasks
 
 	Task     string `json:"task"`               // the agent's whole assignment
 	ID       string `json:"id,omitempty"`       // its name in this session; generated when empty
@@ -361,6 +363,7 @@ type SpawnBatchRequest struct {
 	Run       string          `json:"run,omitempty"`
 	MaxTasks  int             `json:"max_tasks,omitempty"`
 	Workspace string          `json:"workspace,omitempty"`
+	Lease     string          `json:"lease,omitempty"`
 	Key       string          `json:"key,omitempty"`
 	Tasks     []BatchTaskSpec `json:"tasks"`
 }
@@ -416,6 +419,7 @@ type SpawnFlowRequest struct {
 	MaxTasks       int                      `json:"max_tasks,omitempty"`
 	NewRun         bool                     `json:"new_run,omitempty"`
 	Run            string                   `json:"run,omitempty"`
+	Lease          string                   `json:"lease,omitempty"`
 	Key            string                   `json:"key,omitempty"`
 }
 

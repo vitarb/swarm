@@ -51,6 +51,7 @@ type Engine struct {
 	attempts map[model.AttemptID]model.RunID
 	runKeys  map[string]model.RunID // CreateRun keys of open runs
 	nodes    map[model.NodeID]*NodeState
+	leases   map[string]api.Lease
 	conns    map[model.NodeID]*conn
 	appended bool      // an event was applied since the last commit
 	swept    time.Time // last retention sweep
@@ -93,7 +94,7 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 	e := &Engine{
 		st: st, cfg: cfg.withDefaults(), now: now, since: now(), log: cfg.Log, decider: Decide,
 		runs: map[model.RunID]*runState{}, skipped: map[model.RunID]bool{}, attempts: map[model.AttemptID]model.RunID{},
-		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, conns: map[model.NodeID]*conn{},
+		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, leases: map[string]api.Lease{}, conns: map[model.NodeID]*conn{},
 		feeds: feeds{m: map[model.RunID]*feed{}}, quit: make(chan struct{}),
 	}
 	ids, err := st.Runs()
@@ -116,6 +117,9 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 		return cmp.Or(a.run.Created.Compare(b.run.Created), cmp.Compare(a.id, b.id))
 	})
 	if err := e.restoreNodes(); err != nil {
+		return nil, err
+	}
+	if err := e.restoreLeases(); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
@@ -307,6 +311,7 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 		}
 	case *model.RunClosed:
 		maps.DeleteFunc(e.runKeys, func(_ string, id model.RunID) bool { return id == rs.id })
+		e.releaseRunLeasesLocked(rs.id)
 	case *model.AttemptCreated:
 		e.attempts[b.Attempt] = rs.id
 	case *model.AttemptFinished:
@@ -320,6 +325,7 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 // commit finishes every write: reconcile to a fixed point, publish what
 // changed, wake nodes whose desired state may have changed.
 func (e *Engine) commit() {
+	e.pruneExpiredLeasesLocked(e.now())
 	e.settle()
 	now := e.now()
 	e.syncNodeLiveness(now)
@@ -438,7 +444,9 @@ func (e *Engine) cluster(now time.Time) *Cluster {
 			runs = append(runs, rs.run)
 		}
 	}
-	return NewCluster(runs, e.nodes, e.cfg, e.since, now)
+	cl := NewCluster(runs, e.nodes, e.cfg, e.since, now)
+	cl.Leases = e.activeLeasesLocked(now)
+	return cl
 }
 
 // quiet reports whether no rule can fire in the run any more: it is closed,

@@ -18,6 +18,7 @@ type Memory struct {
 	mu     sync.Mutex
 	runs   map[model.RunID]*memRun
 	nodes  map[model.NodeID][]byte
+	leases map[string][]byte
 	closed bool
 }
 
@@ -27,7 +28,7 @@ type memRun struct {
 }
 
 func NewMemory() *Memory {
-	return &Memory{runs: map[model.RunID]*memRun{}, nodes: map[model.NodeID][]byte{}}
+	return &Memory{runs: map[model.RunID]*memRun{}, nodes: map[model.NodeID][]byte{}, leases: map[string][]byte{}}
 }
 
 func (m *Memory) Runs() ([]model.RunID, error) {
@@ -191,5 +192,38 @@ func (m *Memory) DeleteNode(id model.NodeID) error {
 		return ErrClosed
 	}
 	delete(m.nodes, id)
+	return nil
+}
+
+func (m *Memory) Leases() (map[string][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrClosed
+	}
+	out := make(map[string][]byte, len(m.leases))
+	for id, data := range m.leases {
+		out[id] = bytes.Clone(data)
+	}
+	return out, nil
+}
+
+func (m *Memory) SaveLease(id string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	m.leases[id] = bytes.Clone(data)
+	return nil
+}
+
+func (m *Memory) DeleteLease(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	delete(m.leases, id)
 	return nil
 }

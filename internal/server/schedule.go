@@ -47,8 +47,13 @@ type Plan struct {
 // given what holds them now. A want that does not fit is skipped and later
 // ones may still be placed (backfill).
 func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[string]int) Plan {
+	return PlaceWithLeases(wants, holds, nodes, maxConcurrent, nil)
+}
+
+// PlaceWithLeases runs Place while enforcing durable fleet reservations.
+func PlaceWithLeases(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[string]int, leases []api.Lease) Plan {
 	plan := Plan{Missed: map[model.AttemptID]Miss{}}
-	ld := newLoad(holds)
+	ld := newLoadWithLeases(holds, leases)
 	// Busy slots may already include our own agents. Take the larger
 	// number once, then account for every new placement in this pass.
 	for _, n := range nodes {
@@ -101,8 +106,12 @@ func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[strin
 				return n.Updating && !n.UpdateStalled && ld.tasks[n.ID] == 0 && ld.waiting[n.ID] == 0
 			})
 			reason := ld.capacityReason(onlineNodes, onlineCands, w)
+			leaseBlocked := false
 			if updating && !slices.ContainsFunc(onlineNodes, func(n Offer) bool { return !n.Updating }) {
 				reason = "waiting for " + nodeNames(onlineNodes) + " to finish updating"
+			} else if lReason := ld.leaseBlockReason(onlineCands, w); lReason != "" {
+				reason = lReason
+				leaseBlocked = true
 			} else if mReason := ld.modelCapReason(onlineCands, w); mReason != "" {
 				reason = mReason
 			}
@@ -123,7 +132,7 @@ func Place(wants []Want, holds []Holding, nodes []Offer, maxConcurrent map[strin
 			}
 			plan.Missed[w.Attempt] = Miss{
 				Reason:  reason,
-				Starved: !ld.busy(onlineNodes) && !idleUpdating,
+				Starved: !ld.busy(onlineNodes) && !idleUpdating && !leaseBlocked,
 			}
 			continue
 		}
@@ -285,15 +294,26 @@ func boolInt(b bool) int {
 // load is what the attempts on each node reserve. A waiting attempt reserves
 // memory only: no CPU, node slot, run slot, harness slot or model slot.
 type load struct {
-	cpu         map[model.NodeID]float64
-	mem         map[model.NodeID]int
-	tasks       map[model.NodeID]int
-	waiting     map[model.NodeID]int
-	runs        map[model.RunID]int
-	harness     map[string]int
-	nodeHarness map[nodeHarnessKey]int
-	models      map[nodeModel]int // warm inference slot accounting (Pi + external busy)
-	nodeModel   map[nodeModel]int // Swarm executing attempts per exact selector (node.model.<sel>.max_concurrent)
+	cpu            map[model.NodeID]float64
+	mem            map[model.NodeID]int
+	tasks          map[model.NodeID]int
+	waiting        map[model.NodeID]int
+	runs           map[model.RunID]int
+	harness        map[string]int
+	nodeHarness    map[nodeHarnessKey]int
+	models         map[nodeModel]int    // warm inference slot accounting (Pi + external busy)
+	nodeModel      map[nodeModel]int    // Swarm executing attempts per exact selector (node.model.<sel>.max_concurrent)
+	runNodeModel   map[runNodeModel]int // executing attempts per (run, node, concrete_model)
+	exclusiveNodes map[model.NodeID]api.Lease
+	extReserved    map[nodeModel]int
+	runReserved    map[runNodeModel]int
+	modelLeases    map[nodeModel][]api.Lease
+}
+
+type runNodeModel struct {
+	run   model.RunID
+	node  model.NodeID
+	model string
 }
 
 // nodeHarnessKey counts the executing attempts of one harness on one node,
@@ -309,13 +329,35 @@ type nodeModel struct {
 }
 
 func newLoad(holds []Holding) *load {
+	return newLoadWithLeases(holds, nil)
+}
+
+func newLoadWithLeases(holds []Holding, leases []api.Lease) *load {
 	ld := &load{
 		cpu: map[model.NodeID]float64{}, mem: map[model.NodeID]int{}, tasks: map[model.NodeID]int{},
 		waiting: map[model.NodeID]int{}, runs: map[model.RunID]int{}, harness: map[string]int{},
 		nodeHarness: map[nodeHarnessKey]int{}, models: map[nodeModel]int{}, nodeModel: map[nodeModel]int{},
+		runNodeModel: map[runNodeModel]int{}, exclusiveNodes: map[model.NodeID]api.Lease{},
+		extReserved: map[nodeModel]int{}, runReserved: map[runNodeModel]int{}, modelLeases: map[nodeModel][]api.Lease{},
 	}
 	for _, h := range holds {
 		ld.add(h)
+	}
+	for _, l := range leases {
+		if l.ExclusiveNode {
+			ld.exclusiveNodes[l.Node] = l
+			continue
+		}
+		if l.Model == "" || l.Slots <= 0 {
+			continue
+		}
+		nm := nodeModel{l.Node, l.Model}
+		ld.modelLeases[nm] = append(ld.modelLeases[nm], l)
+		if l.Run == "" {
+			ld.extReserved[nm] += l.Slots
+		} else {
+			ld.runReserved[runNodeModel{l.Run, l.Node, l.Model}] += l.Slots
+		}
 	}
 	return ld
 }
@@ -338,7 +380,57 @@ func (ld *load) add(h Holding) {
 	}
 	if h.Model != "" {
 		ld.nodeModel[nodeModel{h.Node, h.Model}]++
+		ld.runNodeModel[runNodeModel{h.Run, h.Node, h.Model}]++
 	}
+}
+
+// committedModelSlots computes E + sum_r max(A_r, R_r) on (node, concrete).
+func (ld *load) committedModelSlots(node model.NodeID, concrete string) int {
+	nm := nodeModel{node, concrete}
+	total := ld.extReserved[nm]
+	runs := map[model.RunID]struct{}{}
+	for k := range ld.runNodeModel {
+		if k.node == node && k.model == concrete {
+			runs[k.run] = struct{}{}
+		}
+	}
+	for k := range ld.runReserved {
+		if k.node == node && k.model == concrete {
+			runs[k.run] = struct{}{}
+		}
+	}
+	for r := range runs {
+		k := runNodeModel{r, node, concrete}
+		total += max(ld.runNodeModel[k], ld.runReserved[k])
+	}
+	return total
+}
+
+// projectedCommittedModelSlots computes E + sum_r max(A'_r, R_r) if addRun
+// adds one executing attempt on (node, concrete).
+func (ld *load) projectedCommittedModelSlots(node model.NodeID, concrete string, addRun model.RunID) int {
+	nm := nodeModel{node, concrete}
+	total := ld.extReserved[nm]
+	runs := map[model.RunID]struct{}{addRun: {}}
+	for k := range ld.runNodeModel {
+		if k.node == node && k.model == concrete {
+			runs[k.run] = struct{}{}
+		}
+	}
+	for k := range ld.runReserved {
+		if k.node == node && k.model == concrete {
+			runs[k.run] = struct{}{}
+		}
+	}
+	for r := range runs {
+		k := runNodeModel{r, node, concrete}
+		a := ld.runNodeModel[k]
+		if r == addRun {
+			a++
+		}
+		total += max(a, ld.runReserved[k])
+	}
+	return total
 }
 
 func (ld *load) capped(w Want, maxConcurrent map[string]int) string {
@@ -355,13 +447,76 @@ func (ld *load) capped(w Want, maxConcurrent map[string]int) string {
 // is never overcommitted; CPU may be, up to the node's factor; max_tasks 0
 // means no slot limit, and so does a harness or model max_concurrent of 0.
 func (ld *load) fitsConcrete(n Offer, w Want, concrete string) bool {
+	if _, locked := ld.exclusiveNodes[n.ID]; locked {
+		return false
+	}
 	if !ld.fitsCapacity(n, w) {
 		return false
 	}
-	if limit := n.Info.ModelLimits[concrete]; concrete != "" && limit > 0 && ld.nodeModel[nodeModel{n.ID, concrete}] >= limit {
-		return false
+	if concrete != "" {
+		limit := n.Info.ModelLimits[concrete]
+		if limit == 0 && len(ld.modelLeases[nodeModel{n.ID, concrete}]) > 0 {
+			limit = n.Info.MaxTasks
+		}
+		if limit > 0 {
+			if len(ld.modelLeases[nodeModel{n.ID, concrete}]) > 0 {
+				if ld.projectedCommittedModelSlots(n.ID, concrete, w.Run) > limit {
+					return false
+				}
+			} else if ld.nodeModel[nodeModel{n.ID, concrete}] >= limit {
+				return false
+			}
+		}
 	}
 	return true
+}
+
+func (ld *load) leaseBlockReason(cands []candidate, w Want) string {
+	var parts []string
+	seen := map[string]bool{}
+	for _, c := range cands {
+		if c.node.Updating {
+			continue
+		}
+		if l, locked := ld.exclusiveNodes[c.node.ID]; locked {
+			msg := fmt.Sprintf("node %s locked by lease %s", c.node.ID, l.ID)
+			if l.Holder != "" {
+				msg += fmt.Sprintf(" (%s)", l.Holder)
+			}
+			if !seen[msg] {
+				seen[msg] = true
+				parts = append(parts, msg)
+			}
+			continue
+		}
+		if !ld.fitsCapacity(c.node, w) || c.concrete == "" {
+			continue
+		}
+		nm := nodeModel{c.node.ID, c.concrete}
+		ls := ld.modelLeases[nm]
+		if len(ls) == 0 {
+			continue
+		}
+		limit := c.node.Info.ModelLimits[c.concrete]
+		if limit == 0 {
+			limit = c.node.Info.MaxTasks
+		}
+		if limit > 0 && ld.projectedCommittedModelSlots(c.node.ID, c.concrete, w.Run) > limit && ld.nodeModel[nm] < limit {
+			l := ls[0]
+			msg := fmt.Sprintf("model %s on %s reserved by lease %s", c.concrete, c.node.ID, l.ID)
+			if l.Holder != "" {
+				msg += fmt.Sprintf(" (%s)", l.Holder)
+			}
+			if !seen[msg] {
+				seen[msg] = true
+				parts = append(parts, msg)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "waiting: " + strings.Join(parts, "; ")
 }
 
 func (ld *load) fitsCapacity(n Offer, w Want) bool {

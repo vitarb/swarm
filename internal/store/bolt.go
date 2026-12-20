@@ -23,8 +23,13 @@ var (
 	bucketEvents = []byte("events") // 8-byte big-endian seq → JSON event
 	bucketKeys   = []byte("keys")   // idempotency key → 8-byte big-endian seq
 
-	bucketNodes = []byte("_nodes")
+	bucketNodes  = []byte("_nodes")
+	bucketLeases = []byte("_leases")
 )
+
+func isMetaBucket(name []byte) bool {
+	return bytes.Equal(name, bucketNodes) || bytes.Equal(name, bucketLeases)
+}
 
 const (
 	fileMode = 0o600
@@ -87,7 +92,7 @@ func (s *Bolt) Runs() ([]model.RunID, error) {
 	var ids []model.RunID
 	err := s.view(func(tx *bolt.Tx) error {
 		return tx.ForEach(func(name []byte, _ *bolt.Bucket) error {
-			if !bytes.Equal(name, bucketNodes) {
+			if !isMetaBucket(name) {
 				ids = append(ids, model.RunID(name))
 			}
 			return nil
@@ -110,8 +115,8 @@ func (s *Bolt) AppendBatch(run model.RunID, events []model.Event) ([]uint64, []b
 	if len(events) == 0 {
 		return nil, nil, nil
 	}
-	if bytes.Equal([]byte(run), bucketNodes) {
-		return nil, nil, checkAppend(run, model.Event{}, 0) // never touch the node bucket
+	if isMetaBucket([]byte(run)) {
+		return nil, nil, checkAppend(run, model.Event{}, 0) // never touch reserved metadata buckets
 	}
 	// Encode outside the transaction: bbolt allows one writer at a time.
 	data := make([][]byte, len(events))
@@ -185,7 +190,7 @@ func (s *Bolt) Events(run model.RunID, after uint64) ([]model.Event, error) {
 	var out []model.Event
 	err := s.view(func(tx *bolt.Tx) error {
 		rb := tx.Bucket([]byte(run))
-		if bytes.Equal([]byte(run), bucketNodes) || rb == nil {
+		if isMetaBucket([]byte(run)) || rb == nil {
 			return fmt.Errorf("%w: %s", ErrNotFound, run)
 		}
 		c := rb.Bucket(bucketEvents).Cursor()
@@ -205,7 +210,7 @@ func (s *Bolt) Events(run model.RunID, after uint64) ([]model.Event, error) {
 }
 
 func (s *Bolt) Delete(run model.RunID) error {
-	if bytes.Equal([]byte(run), bucketNodes) {
+	if isMetaBucket([]byte(run)) {
 		return fmt.Errorf("%w: %s", ErrNotFound, run)
 	}
 	return s.update(func(tx *bolt.Tx) error {
@@ -334,5 +339,43 @@ func (s *Bolt) DeleteNode(id model.NodeID) error {
 			return nil
 		}
 		return nb.Delete([]byte(id))
+	})
+}
+
+func (s *Bolt) Leases() (map[string][]byte, error) {
+	out := map[string][]byte{}
+	err := s.view(func(tx *bolt.Tx) error {
+		lb := tx.Bucket(bucketLeases)
+		if lb == nil {
+			return nil
+		}
+		return lb.ForEach(func(k, v []byte) error {
+			out[string(k)] = bytes.Clone(v)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Bolt) SaveLease(id string, data []byte) error {
+	return s.update(func(tx *bolt.Tx) error {
+		lb, err := tx.CreateBucketIfNotExists(bucketLeases)
+		if err != nil {
+			return err
+		}
+		return lb.Put([]byte(id), data)
+	})
+}
+
+func (s *Bolt) DeleteLease(id string) error {
+	return s.update(func(tx *bolt.Tx) error {
+		lb := tx.Bucket(bucketLeases)
+		if lb == nil {
+			return nil
+		}
+		return lb.Delete([]byte(id))
 	})
 }

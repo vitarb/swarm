@@ -139,6 +139,7 @@ type runSelectOpts struct {
 	Run          string
 	MaxTasks     int
 	Workspace    string   // "" or "none"
+	Lease        string   // optional pre-acquired lease ID to bind before declaring tasks
 	ExternalFrom []string // external from dependencies
 	ExternalRef  []string // external ref dependencies
 	NeedSnapshot bool     // true if at least one declared task has len(From) == 0
@@ -165,6 +166,11 @@ func (s *Session) selectOrCreateRun(ctx context.Context, views []*api.RunView, o
 	if v := target.view; v != nil {
 		if err := s.checkBindCheckout(v, opts.ReadOnly(v.Run.Spec.Roles)); err != nil {
 			return runSelection{}, err
+		}
+		if opts.Lease != "" {
+			if _, err := s.api.BindLease(ctx, opts.Lease, v.Run.ID); err != nil {
+				return runSelection{}, s.serverErr(err)
+			}
 		}
 		selection, err := s.attachCheckpointBase(ctx, v, s.attempt == nil && opts.NeedSnapshot)
 		selection.autoAttach = target.autoAttach
@@ -219,6 +225,11 @@ func (s *Session) selectOrCreateRun(ctx context.Context, views []*api.RunView, o
 	v, err := s.api.Run(ctx, resp.Run, 0, 0)
 	if err != nil {
 		return runSelection{}, s.serverErr(err)
+	}
+	if opts.Lease != "" {
+		if _, err := s.api.BindLease(ctx, opts.Lease, v.Run.ID); err != nil {
+			return runSelection{}, s.serverErr(err)
+		}
 	}
 	s.setView(v)
 	if m := v.Run.Members[primaryID]; m != nil && m.Left == nil && m.ClientID == cid {

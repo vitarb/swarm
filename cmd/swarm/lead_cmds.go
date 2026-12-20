@@ -33,6 +33,7 @@ func runSpawn(c *cli, args []string) int {
 	fs.BoolVar(&r.Isolated, "isolated", false, "opt out of sibling peers discovery and broadcast notes")
 	fs.BoolVar(&r.Hold, "hold", false, "hold at a gate until released with `swarm update ID --release`")
 	fs.StringVar(&r.Key, "key", "", "optional server idempotency key")
+	fs.StringVar(&r.Lease, "lease", "", "bind a pre-acquired fleet lease id to the run before declaring tasks")
 	fs.StringVar(&r.Harness, "harness", "", "claude, codex, agy or pi (default: from role or swarm.toml)")
 	fs.StringVar(&r.Model, "model", "", "model for the harness")
 	fs.StringVar(&r.Effort, "effort", "", "reasoning effort")
@@ -99,6 +100,7 @@ func runPlan(c *cli, args []string) int {
 	newRun := fs.Bool("new-run", false, "start a fresh run (overrides JSON)")
 	runID := fs.String("run", "", "target a specific open run id (overrides JSON)")
 	maxTasks := fs.Int("max-tasks", 0, "maximum agents in a newly created run (overrides JSON)")
+	leaseID := fs.String("lease", "", "bind a pre-acquired fleet lease id to the run before declaring tasks (overrides JSON)")
 	workspace := fs.String("workspace", "", "pass \"none\" for a repo-less scratch run (overrides JSON)")
 
 	pos, set, code, ok := c.parseMixedSet(fs, args, 0, 1)
@@ -128,6 +130,9 @@ func runPlan(c *cli, args []string) int {
 	}
 	if set["max-tasks"] {
 		r.MaxTasks = *maxTasks
+	}
+	if set["lease"] {
+		r.Lease = *leaseID
 	}
 	if set["workspace"] {
 		r.Workspace = *workspace

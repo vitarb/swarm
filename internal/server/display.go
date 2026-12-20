@@ -35,8 +35,9 @@ func (d *displayOffer) id() string {
 func (e *Engine) idleModel(now time.Time, history bool) (*conn, api.InferenceModel) {
 	// Never compete for a full node. Prefer a confirmed idle model to a
 	// machine that can only check its slots at the point of dispatch.
-	held := e.cluster(now).Holdings
-	ld := newLoad(held)
+	cl := e.cluster(now)
+	held := cl.Holdings
+	ld := newLoadWithLeases(held, cl.Leases)
 	var chosen *conn
 	var best api.InferenceModel
 	for _, n := range sortedNodes(e.nodes) {
@@ -44,6 +45,9 @@ func (e *Engine) idleModel(now time.Time, history bool) (*conn, api.InferenceMod
 		if !n.Reported || !n.Live(now, e.cfg.Lease) || n.Draining || n.Updating || len(n.Info.Problems) > 0 ||
 			n.Info.MaxTasks > 0 && ld.tasks[n.ID] >= n.Info.MaxTasks ||
 			c == nil || c.display != nil && now.Before(c.display.until) {
+			continue
+		}
+		if _, locked := ld.exclusiveNodes[n.ID]; locked {
 			continue
 		}
 		pi := n.Info.Harnesses["pi"]
@@ -54,7 +58,7 @@ func (e *Engine) idleModel(now time.Time, history bool) (*conn, api.InferenceMod
 			if !slices.Contains(pi.Models, m.Model) || !m.CanSummarize() || history && !m.SupportsHistory {
 				continue
 			}
-			if piReserved(held, n.ID, m.Model) {
+			if piReserved(held, cl.Leases, n.ID, m.Model) {
 				continue
 			}
 			if chosen == nil || best.Busy < m.Busy {
@@ -67,7 +71,12 @@ func (e *Engine) idleModel(now time.Time, history bool) (*conn, api.InferenceMod
 
 // An agent can be between model calls without being idle. Its worker
 // also enforces this reservation at dispatch and when a wait ends.
-func piReserved(held []Holding, node model.NodeID, selector string) bool {
+func piReserved(held []Holding, leases []api.Lease, node model.NodeID, selector string) bool {
+	if slices.ContainsFunc(leases, func(l api.Lease) bool {
+		return l.Node == node && (l.ExclusiveNode || api.PiUsesModel(selector, l.Model))
+	}) {
+		return true
+	}
 	return slices.ContainsFunc(held, func(h Holding) bool {
 		return !h.Waiting && h.Node == node && h.Harness == "pi" && api.PiUsesModel(selector, h.Model)
 	})
@@ -92,7 +101,8 @@ func (e *Engine) offerDisplay(n *NodeState, resp *api.PollResponse) {
 	} else {
 		selector = job.summary.request.Model
 	}
-	if piReserved(e.cluster(now).Holdings, n.ID, selector) {
+	cl := e.cluster(now)
+	if piReserved(cl.Holdings, cl.Leases, n.ID, selector) {
 		c.display = nil
 		return
 	}
