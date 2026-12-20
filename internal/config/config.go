@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"iter"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/vitarb/swarm/internal/model"
@@ -35,11 +37,12 @@ type Config struct {
 	Policy    Policy                `toml:"policy"`
 	Placement Placement             `toml:"placement"`
 
-	leaves   map[string]leaf   // effective value and origin of every set key
-	checks   map[string]Origin // each [checks.<name>] table and the layer that introduced it
-	roles    map[string]Origin // each [roles.<name>] table and the layer that introduced it
-	flows    map[string]Origin // each [flows.<name>] table and the layer that introduced it
-	stateDir string
+	leaves       map[string]leaf   // effective value and origin of every set key
+	checks       map[string]Origin // each [checks.<name>] table and the layer that introduced it
+	roles        map[string]Origin // each [roles.<name>] table and the layer that introduced it
+	flows        map[string]Origin // each [flows.<name>] table and the layer that introduced it
+	serverModels map[string]Origin // each [server.models.<key>] table and the layer that introduced it
+	stateDir     string
 }
 
 // BuiltInFlowSpec defines static metadata for one canonical built-in DAG flow.
@@ -129,6 +132,31 @@ type Server struct {
 	Node           bool                    `toml:"node"`
 	RequireAuth    bool                    `toml:"require_auth"`
 	Harness        ByHarness[HarnessLimit] `toml:"harness"`
+	Models         map[string]ModelProfile `toml:"models"`
+	Scheduler      SchedulerConfig         `toml:"scheduler"`
+}
+
+// ModelProfile declares the operational 4-axis profile (quality, speed tier,
+// billing/cost) for one canonical "<harness>:<selector>" model identity.
+// Live capacity is always derived from fleet state rather than duplicated here.
+type ModelProfile struct {
+	QualityTier string   `toml:"quality_tier"` // standard | strong | frontier | apex
+	SpeedTier   string   `toml:"speed_tier"`   // slow | medium | fast | very_fast
+	Billing     string   `toml:"billing"`      // local | subscription | metered | unknown
+	CostTier    string   `toml:"cost_tier"`    // free | low | frontier | apex
+	FreshInput  *float64 `toml:"fresh_input"`  // USD per 1M uncached input tokens (metered)
+	CacheRead   *float64 `toml:"cache_read"`   // USD per 1M cache read tokens (metered)
+	CacheWrite  *float64 `toml:"cache_write"`  // USD per 1M cache write tokens (metered)
+	Output      *float64 `toml:"output"`       // USD per 1M output tokens (metered)
+	Source      string   `toml:"source"`       // tariff provenance label
+	AsOf        string   `toml:"as_of"`        // quoted ISO date YYYY-MM-DD
+}
+
+// SchedulerConfig controls optional ETA scoring and bounded voluntary waiting.
+type SchedulerConfig struct {
+	Mode           string  `toml:"mode"`             // shadow | rank_fit | wait
+	MaxWaitSeconds int     `toml:"max_wait_seconds"` // policy cap on voluntary deferral
+	ETAMargin      float64 `toml:"eta_margin"`       // global-minimum uncertainty band (>= 1.0)
 }
 
 type HarnessLimit struct {
@@ -152,7 +180,10 @@ type Node struct {
 }
 
 type ModelLimit struct {
-	MaxConcurrent int `toml:"max_concurrent"`
+	MaxConcurrent    int      `toml:"max_concurrent"`
+	SpeedTier        string   `toml:"speed_tier"`
+	GPUSlots         []string `toml:"gpu_slots"`
+	GPUUnconstrained bool     `toml:"gpu_unconstrained"`
 }
 
 type NodeHarness struct {
@@ -325,11 +356,12 @@ func Load(opts Options) (*Config, error) {
 		env = func(string) string { return "" }
 	}
 	c := &Config{
-		leaves:   map[string]leaf{},
-		checks:   map[string]Origin{},
-		roles:    map[string]Origin{},
-		flows:    map[string]Origin{},
-		stateDir: StateDir(env),
+		leaves:       map[string]leaf{},
+		checks:       map[string]Origin{},
+		roles:        map[string]Origin{},
+		flows:        map[string]Origin{},
+		serverModels: map[string]Origin{},
+		stateDir:     StateDir(env),
 	}
 
 	if err := c.merge(Origin{Layer: LayerDefault}, defaultTOML); err != nil {
@@ -363,6 +395,9 @@ func Load(opts Options) (*Config, error) {
 
 	c.populate()
 	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.validateServerPolicy(); err != nil {
 		return nil, err
 	}
 	if err := c.validateNodeHarness(); err != nil {
@@ -404,14 +439,154 @@ func (c *Config) validateNodeHarness() error {
 		}
 	}
 	for _, selector := range slices.Sorted(maps.Keys(c.Node.Model)) {
-		key := joinKey([]string{"node", "model", selector, "max_concurrent"})
+		ml := c.Node.Model[selector]
+		baseKey := joinKey([]string{"node", "model", selector})
 		if strings.TrimSpace(selector) == "" {
-			return fmt.Errorf("%s: %s: model selector must not be empty",
-				c.leaves[key].origin.where(), key)
+			return fmt.Errorf("%s: model selector must not be empty", baseKey)
 		}
-		if c.Node.Model[selector].MaxConcurrent < 0 {
+		if ml.MaxConcurrent < 0 {
+			key := joinKey([]string{"node", "model", selector, "max_concurrent"})
 			return fmt.Errorf("%s: %s: must not be negative",
 				c.leaves[key].origin.where(), key)
+		}
+		if ml.SpeedTier != "" && !ValidSpeedTier(ml.SpeedTier) {
+			key := joinKey([]string{"node", "model", selector, "speed_tier"})
+			return fmt.Errorf("%s: %s: %q must be one of slow, medium, fast, very_fast",
+				c.leaves[key].origin.where(), key, ml.SpeedTier)
+		}
+		if ml.GPUUnconstrained && len(ml.GPUSlots) > 0 {
+			return fmt.Errorf("%s: cannot set both gpu_slots and gpu_unconstrained = true", baseKey)
+		}
+		for _, slot := range ml.GPUSlots {
+			s := strings.TrimSpace(slot)
+			if s == "" || strings.IndexFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+				return fmt.Errorf("%s: invalid gpu_slots entry %q", baseKey, slot)
+			}
+		}
+	}
+	// Detect contradictory alias-derived speed_tier or gpu_slots overrides on the same concrete target.
+	type aliasOverride struct {
+		alias string
+		speed string
+		slots []string
+		uncon bool
+	}
+	byTarget := map[string]aliasOverride{}
+	for _, h := range c.Node.Harness.All() {
+		for _, alias := range slices.Sorted(maps.Keys(h.Aliases)) {
+			ml, ok := c.Node.Model[alias]
+			if !ok || (ml.SpeedTier == "" && len(ml.GPUSlots) == 0 && !ml.GPUUnconstrained) {
+				continue
+			}
+			target := h.Aliases[alias]
+			// If an exact override exists on target, it deterministically wins.
+			if exact, hasExact := c.Node.Model[target]; hasExact && (exact.SpeedTier != "" || len(exact.GPUSlots) > 0 || exact.GPUUnconstrained) {
+				continue
+			}
+			normSlots := slices.Clone(ml.GPUSlots)
+			slices.Sort(normSlots)
+			if prev, exists := byTarget[target]; exists {
+				if prev.speed != ml.SpeedTier || prev.uncon != ml.GPUUnconstrained || !slices.Equal(prev.slots, normSlots) {
+					return fmt.Errorf("node.model: aliases %q and %q both map to %q with conflicting speed_tier/gpu_slots; set an explicit override on %q",
+						prev.alias, alias, target, target)
+				}
+			} else {
+				byTarget[target] = aliasOverride{alias: alias, speed: ml.SpeedTier, slots: normSlots, uncon: ml.GPUUnconstrained}
+			}
+		}
+	}
+	return nil
+}
+
+// ValidQualityTier reports whether s is a valid operational quality tier.
+func ValidQualityTier(s string) bool {
+	return s == "standard" || s == "strong" || s == "frontier" || s == "apex"
+}
+
+// ValidSpeedTier reports whether s is a valid coarse speed tier.
+func ValidSpeedTier(s string) bool {
+	return s == "slow" || s == "medium" || s == "fast" || s == "very_fast"
+}
+
+// ValidBilling reports whether s is a valid operational billing category.
+func ValidBilling(s string) bool {
+	return s == "local" || s == "subscription" || s == "metered" || s == "unknown"
+}
+
+// ValidCostTier reports whether s is a valid ordinal cost/quota tier.
+func ValidCostTier(s string) bool {
+	return s == "free" || s == "low" || s == "frontier" || s == "apex"
+}
+
+// ValidSchedulerMode reports whether s is a valid scheduler ETA mode.
+func ValidSchedulerMode(s string) bool {
+	return s == "shadow" || s == "rank_fit" || s == "wait"
+}
+
+func (c *Config) validateServerPolicy() error {
+	sc := c.Server.Scheduler
+	if sc.Mode != "" && !ValidSchedulerMode(sc.Mode) {
+		key := "server.scheduler.mode"
+		return fmt.Errorf("%s: %s: %q must be one of shadow, rank_fit, wait", c.leaves[key].origin.where(), key, sc.Mode)
+	}
+	if sc.MaxWaitSeconds < 0 {
+		key := "server.scheduler.max_wait_seconds"
+		return fmt.Errorf("%s: %s: must not be negative", c.leaves[key].origin.where(), key)
+	}
+	if sc.ETAMargin != 0 && (math.IsNaN(sc.ETAMargin) || math.IsInf(sc.ETAMargin, 0) || sc.ETAMargin < 1.0) {
+		key := "server.scheduler.eta_margin"
+		return fmt.Errorf("%s: %s: must be finite and >= 1.0", c.leaves[key].origin.where(), key)
+	}
+	for _, keyName := range slices.Sorted(maps.Keys(c.serverModels)) {
+		origin := c.serverModels[keyName]
+		tblKey := joinKey([]string{"server", "models", keyName})
+		h, sel, ok := strings.Cut(keyName, ":")
+		if !ok || !slices.Contains([]string{"claude", "codex", "agy", "pi"}, h) || strings.TrimSpace(sel) == "" ||
+			strings.IndexFunc(sel, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return fmt.Errorf("%s: [%s]: key must be \"<harness>:<canonical_selector>\" with harness in claude, codex, agy, pi", origin.where(), tblKey)
+		}
+		p, exists := c.Server.Models[keyName]
+		if !exists || (p.QualityTier == "" && p.SpeedTier == "" && p.Billing == "" && p.CostTier == "" &&
+			p.FreshInput == nil && p.CacheRead == nil && p.CacheWrite == nil && p.Output == nil && p.Source == "" && p.AsOf == "") {
+			return fmt.Errorf("%s: [%s]: model profile table must not be empty", origin.where(), tblKey)
+		}
+		if p.QualityTier != "" && !ValidQualityTier(p.QualityTier) {
+			return fmt.Errorf("%s: [%s].quality_tier: %q must be one of standard, strong, frontier, apex", origin.where(), tblKey, p.QualityTier)
+		}
+		if p.SpeedTier != "" && !ValidSpeedTier(p.SpeedTier) {
+			return fmt.Errorf("%s: [%s].speed_tier: %q must be one of slow, medium, fast, very_fast", origin.where(), tblKey, p.SpeedTier)
+		}
+		if p.Billing != "" && !ValidBilling(p.Billing) {
+			return fmt.Errorf("%s: [%s].billing: %q must be one of local, subscription, metered, unknown", origin.where(), tblKey, p.Billing)
+		}
+		if p.CostTier != "" && !ValidCostTier(p.CostTier) {
+			return fmt.Errorf("%s: [%s].cost_tier: %q must be one of free, low, frontier, apex", origin.where(), tblKey, p.CostTier)
+		}
+		hasRate := false
+		for _, rate := range []struct {
+			name string
+			val  *float64
+		}{
+			{"fresh_input", p.FreshInput},
+			{"cache_read", p.CacheRead},
+			{"cache_write", p.CacheWrite},
+			{"output", p.Output},
+		} {
+			if rate.val == nil {
+				continue
+			}
+			hasRate = true
+			if math.IsNaN(*rate.val) || math.IsInf(*rate.val, 0) || *rate.val < 0 {
+				return fmt.Errorf("%s: [%s].%s: must be finite and >= 0", origin.where(), tblKey, rate.name)
+			}
+		}
+		if p.Billing == "local" && hasRate {
+			return fmt.Errorf("%s: [%s]: local models have $0 marginal operational cost; omit USD token rates (keep benchmark normalization in swarm-benchmarks)", origin.where(), tblKey)
+		}
+		if p.AsOf != "" {
+			if _, err := time.Parse("2006-01-02", p.AsOf); err != nil {
+				return fmt.Errorf("%s: [%s].as_of: %q must be an ISO date YYYY-MM-DD", origin.where(), tblKey, p.AsOf)
+			}
 		}
 	}
 	return nil

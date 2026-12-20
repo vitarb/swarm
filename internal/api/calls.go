@@ -198,6 +198,21 @@ func (c *Client) Stats(ctx context.Context, repo string, since time.Time) (*Stat
 	return fetch[StatsResponse](ctx, c, RouteStats, RouteStats.Expand(), q, 0, nil)
 }
 
+func (c *Client) Economics(ctx context.Context, run model.RunID, repoKey string) (*EconomicsResponse, error) {
+	q := url.Values{}
+	if run != "" {
+		q.Set(ParamRun, string(run))
+	}
+	if repoKey != "" {
+		q.Set(ParamRepoKey, repoKey)
+	}
+	return fetch[EconomicsResponse](ctx, c, RouteEconomics, RouteEconomics.Expand(), q, 0, nil)
+}
+
+func (c *Client) ReloadConfig(ctx context.Context) (*ConfigReloadResponse, error) {
+	return fetch[ConfigReloadResponse](ctx, c, RouteConfigReload, RouteConfigReload.Expand(), nil, 0, nil)
+}
+
 // ---- Tasks ----
 
 func (c *Client) Declare(ctx context.Context, run model.RunID, req DeclareRequest) (*DeclareResponse, error) {

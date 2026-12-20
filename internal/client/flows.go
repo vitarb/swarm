@@ -244,6 +244,10 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	resolved := resolveFlowSpecs(&targetSpec, tasks)
 	warnings := append([]string{}, roleWarnings...)
 	warnings = append(warnings, crossFamilyWarnings(resolved)...)
+	if nodes, nerr := s.api.Nodes(ctx); nerr == nil && len(nodes) > 0 {
+		leases, _ := s.api.Leases(ctx)
+		warnings = append(warnings, gpuFlowWarnings(resolved, nodes, leases, r.Lease, model.RunID(targetRunID))...)
+	}
 
 	budgetKnown := target != nil || targetSpec.Policy.MaxTasks > 0
 	potentialChildren := 0
@@ -1318,4 +1322,196 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+type flowCandidate struct {
+	node  model.NodeID
+	model string
+	topo  map[string]api.ModelTopology
+}
+
+// gpuFlowWarnings inspects resolved DAG tasks against live fleet topology and
+// leases, distinguishing sequential model switching (plus lease blocking) from
+// unavoidable parallel GPU conflicts.
+func gpuFlowWarnings(specs []model.TaskSpec, nodes []api.NodeView, leases []api.Lease, intendedLease string, targetRun model.RunID) []string {
+	if len(specs) == 0 || len(nodes) == 0 {
+		return nil
+	}
+	// Resolve feasible local candidates per task.
+	candsByTask := make([][]flowCandidate, len(specs))
+	idToIdx := make(map[model.TaskID]int, len(specs))
+	for i, sp := range specs {
+		idToIdx[sp.ID] = i
+		candsByTask[i] = resolveFlowTaskCandidates(sp, nodes)
+	}
+	// Build transitive reachability over From, Ref, and OptionalRef.
+	reach := make([][]bool, len(specs))
+	for i := range specs {
+		reach[i] = make([]bool, len(specs))
+	}
+	for i, sp := range specs {
+		for _, dep := range slices.Concat(sp.From, sp.Ref, sp.OptionalRef) {
+			if j, ok := idToIdx[dep]; ok {
+				reach[j][i] = true
+			}
+		}
+	}
+	for k := range specs {
+		for i := range specs {
+			if !reach[i][k] {
+				continue
+			}
+			for j := range specs {
+				if reach[k][j] {
+					reach[i][j] = true
+				}
+			}
+		}
+	}
+
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+
+	// Simulate intended/active run leases to flag downstream GPU blocking.
+	var activeRunLeases []api.Lease
+	for _, l := range leases {
+		if l.ExclusiveNode {
+			continue
+		}
+		if (intendedLease != "" && l.ID == intendedLease) || (targetRun != "" && l.Run == targetRun) {
+			activeRunLeases = append(activeRunLeases, l)
+		}
+	}
+	for i, sp := range specs {
+		cands := candsByTask[i]
+		if len(cands) == 0 {
+			continue
+		}
+		for _, l := range activeRunLeases {
+			allBlocked := true
+			for _, c := range cands {
+				if c.node != l.Node || !api.ModelsConflictGPU(c.topo, c.model, l.Model) {
+					allBlocked = false
+					break
+				}
+			}
+			if allBlocked {
+				add(fmt.Sprintf("lease conflict: lease %s on %s (%s) blocks task %s (%s) on shared %s unless released before that stage",
+					l.ID, l.Node, l.Model, sp.ID, cands[0].model, api.SharedGPULabel(cands[0].topo, cands[0].model, l.Model)))
+			}
+		}
+	}
+
+	// Check pairs of tasks for sequential model switches vs unavoidable parallel conflicts.
+	for i := 0; i < len(specs); i++ {
+		ci := candsByTask[i]
+		if len(ci) == 0 {
+			continue
+		}
+		for j := i + 1; j < len(specs); j++ {
+			cj := candsByTask[j]
+			if len(cj) == 0 {
+				continue
+			}
+			// Check whether ANY compatible simultaneous (non-conflicting) pair exists.
+			compatible := false
+			var sampleA, sampleB flowCandidate
+			for _, a := range ci {
+				for _, b := range cj {
+					if a.node != b.node || !api.ModelsConflictGPU(a.topo, a.model, b.model) {
+						compatible = true
+						break
+					}
+					if sampleA.node == "" {
+						sampleA, sampleB = a, b
+					}
+				}
+				if compatible {
+					break
+				}
+			}
+			if compatible || sampleA.node == "" {
+				continue
+			}
+			gpuLbl := api.SharedGPULabel(sampleA.topo, sampleA.model, sampleB.model)
+			switch {
+			case reach[i][j]:
+				add(fmt.Sprintf("GPU switch required: sequential stages %s (%s) -> %s (%s) use mutually exclusive models on %s (%s)",
+					specs[i].ID, sampleA.model, specs[j].ID, sampleB.model, sampleA.node, gpuLbl))
+			case reach[j][i]:
+				add(fmt.Sprintf("GPU switch required: sequential stages %s (%s) -> %s (%s) use mutually exclusive models on %s (%s)",
+					specs[j].ID, sampleB.model, specs[i].ID, sampleA.model, sampleA.node, gpuLbl))
+			default:
+				add(fmt.Sprintf("GPU conflict: parallel tasks %s (%s) and %s (%s) have no compatible simultaneous placement on %s (%s) and will serialize or need retargeting",
+					specs[i].ID, sampleA.model, specs[j].ID, sampleB.model, sampleA.node, gpuLbl))
+			}
+		}
+	}
+	return out
+}
+
+func resolveFlowTaskCandidates(sp model.TaskSpec, nodes []api.NodeView) []flowCandidate {
+	if sp.Kind != model.KindAgent || sp.Harness != "pi" {
+		return nil
+	}
+	var wants []string
+	if len(sp.Models) > 0 {
+		wants = sp.Models
+	} else if sp.Model != "" {
+		wants = []string{sp.Model}
+	}
+	if len(wants) == 0 {
+		return nil
+	}
+	var out []flowCandidate
+	for _, n := range nodes {
+		if n.State != api.NodeReady || len(n.Info.ModelTopology) == 0 {
+			continue
+		}
+		if sp.Placement.Node != "" && n.ID != sp.Placement.Node {
+			continue
+		}
+		labelsOK := true
+		for k, v := range sp.Placement.Labels {
+			if n.Info.Labels[k] != v {
+				labelsOK = false
+				break
+			}
+		}
+		if !labelsOK {
+			continue
+		}
+		hs := n.Info.Harnesses["pi"]
+		if !hs.Installed || !hs.Ready {
+			continue
+		}
+		for _, want := range wants {
+			concrete := want
+			if target, ok := hs.Aliases[want]; ok {
+				concrete = target
+			} else if !strings.Contains(want, "/") {
+				var matches []string
+				for _, m := range hs.Models {
+					if strings.HasSuffix(m, "/"+want) {
+						matches = append(matches, m)
+					}
+				}
+				if len(matches) == 1 {
+					concrete = matches[0]
+				} else {
+					continue
+				}
+			}
+			if _, hasTopo := n.Info.ModelTopology[concrete]; hasTopo {
+				out = append(out, flowCandidate{node: n.ID, model: concrete, topo: n.Info.ModelTopology})
+			}
+		}
+	}
+	return out
 }

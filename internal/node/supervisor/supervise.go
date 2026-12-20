@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
@@ -47,6 +48,8 @@ type run struct {
 	tracker    *stream.Tracker
 	outcome    stream.Outcome
 	toolErrors int
+	jobStarted time.Time
+	agentMS    *int64
 	stderr     *lineSink
 }
 
@@ -144,7 +147,10 @@ func (r *run) execute(ctx context.Context) error {
 	ready, exit, terminated, err := r.setup(ctx)
 	if err == nil && ready {
 		r.prog.update(true, begin)
+		r.jobStarted = r.lim.now()
 		exit, terminated, err = r.runJob(ctx, readOut, readErr)
+		ms := max(int64(0), r.lim.now().Sub(r.jobStarted).Milliseconds())
+		r.agentMS = &ms
 	}
 	close(stopTick)
 	if sampler != nil {

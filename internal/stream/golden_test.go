@@ -115,7 +115,18 @@ func replayFixture(t *testing.T, dir, name, harness string, maxLineBytes int) go
 	if harness == "codex" {
 		got.Tracker.TurnCompleted = &tr.TurnCompleted
 	}
-	got.Outcome = goldenOutcome(out)
+	got.Outcome = goldenOutcome{
+		FinalText:     out.FinalText,
+		ResultIsError: out.ResultIsError,
+		LastErrorMsg:  out.LastErrorMsg,
+		Usage:         out.Usage,
+		TurnCount:     out.TurnCount,
+		ToolCalls:     out.ToolCalls,
+		FirstEventMS:  out.FirstEventMS,
+		LastToolName:  out.LastToolName,
+		Phase:         out.Phase,
+		LastAction:    out.LastAction,
+	}
 	final, err := tr.Validate("events.jsonl")
 	switch {
 	case err == nil:

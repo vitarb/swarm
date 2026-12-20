@@ -24,7 +24,8 @@ func (piDriver) Parse(line []byte) []Event {
 	case "tool_execution_start":
 		tool := or(str(obj, "toolName"), str(obj, "name"), "tool")
 		file, code := extractCodePreview(tool, obj["args"])
-		return []Event{{Kind: KindToolStart, ToolName: tool, Summary: compactArgPreview(tool, obj["args"]), File: file, Code: code, RawType: typ}}
+		callID := or(str(obj, "toolCallId"), str(obj, "tool_call_id"), str(obj, "id"))
+		return []Event{{Kind: KindToolStart, ToolName: tool, ToolCallID: callID, Summary: compactArgPreview(tool, obj["args"]), File: file, Code: code, RawType: typ}}
 	case "tool_execution_end":
 		return []Event{piToolEnd(obj)}
 	case "message_end":
@@ -48,7 +49,9 @@ func piToolEnd(obj object) Event {
 		}
 		detail = runePrefix(strings.TrimSpace(detail), 300)
 	}
-	return toolEndEvent(tool, isErr, detail, "tool_execution_end")
+	ev := toolEndEvent(tool, isErr, detail, "tool_execution_end")
+	ev.ToolCallID = or(str(obj, "toolCallId"), str(obj, "tool_call_id"), str(obj, "id"))
+	return ev
 }
 
 func piMessageEnd(msg object) []Event {

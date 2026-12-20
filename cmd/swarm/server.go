@@ -74,6 +74,18 @@ func serve(c *cli, log *slog.Logger, listen string, noNode bool) error {
 	engine := server.Config{
 		Retention:     time.Duration(cfg.Server.RetentionHours) * time.Hour,
 		MaxConcurrent: map[string]int{},
+		Models:        configServerModels(cfg),
+		Scheduler:     configSchedulerPolicy(cfg),
+		ReloadPolicy: func() (server.PolicySnapshot, error) {
+			fresh, err := config.Load(config.Options{Env: c.env})
+			if err != nil {
+				return server.PolicySnapshot{}, err
+			}
+			return server.PolicySnapshot{
+				Models:    configServerModels(fresh),
+				Scheduler: configSchedulerPolicy(fresh),
+			}, nil
+		},
 	}
 	for h, lim := range cfg.Server.Harness.All() {
 		if lim.MaxConcurrent > 0 {
@@ -88,6 +100,25 @@ func serve(c *cli, log *slog.Logger, listen string, noNode bool) error {
 	if err != nil {
 		return err
 	}
+	// Reload machine-only [server.models] and [server.scheduler] on SIGHUP.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				res, rerr := srv.ReloadPolicy()
+				if rerr != nil {
+					log.Error("SIGHUP config reload failed (retaining previous policy)", "err", rerr)
+				} else {
+					log.Info("SIGHUP config reloaded", "policy_rev", res.PolicyRev, "models", res.ModelsCount, "scheduler_mode", res.Scheduler.Mode)
+				}
+			}
+		}
+	}()
 	ls, local, err := listenAll(listen)
 	if err != nil {
 		srv.Close()
@@ -116,6 +147,39 @@ func serve(c *cli, log *slog.Logger, listen string, noNode bool) error {
 	}
 	log.Info("swarm server listening", "url", "http://"+ls[0].Addr().String(), "local", local, "state", state, "version", version)
 	return srv.Serve(ctx, ls...)
+}
+
+func configServerModels(cfg *config.Config) map[string]api.ModelProfile {
+	if cfg == nil || len(cfg.Server.Models) == 0 {
+		return nil
+	}
+	out := make(map[string]api.ModelProfile, len(cfg.Server.Models))
+	for k, v := range cfg.Server.Models {
+		out[k] = api.ModelProfile{
+			QualityTier: v.QualityTier,
+			SpeedTier:   v.SpeedTier,
+			Billing:     v.Billing,
+			CostTier:    v.CostTier,
+			FreshInput:  v.FreshInput,
+			CacheRead:   v.CacheRead,
+			CacheWrite:  v.CacheWrite,
+			Output:      v.Output,
+			Source:      v.Source,
+			AsOf:        v.AsOf,
+		}
+	}
+	return out
+}
+
+func configSchedulerPolicy(cfg *config.Config) api.SchedulerPolicy {
+	if cfg == nil {
+		return api.SchedulerPolicy{Mode: "shadow", MaxWaitSeconds: 45, ETAMargin: 1.25}
+	}
+	return api.SchedulerPolicy{
+		Mode:           cfg.Server.Scheduler.Mode,
+		MaxWaitSeconds: cfg.Server.Scheduler.MaxWaitSeconds,
+		ETAMargin:      cfg.Server.Scheduler.ETAMargin,
+	}
 }
 
 // listenAll listens on addr and, when that is one specific address other

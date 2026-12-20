@@ -58,7 +58,14 @@ func (e *Engine) idleModel(now time.Time, history bool) (*conn, api.InferenceMod
 			if !slices.Contains(pi.Models, m.Model) || !m.CanSummarize() || history && !m.SupportsHistory {
 				continue
 			}
-			if piReserved(held, cl.Leases, n.ID, m.Model) {
+			if piReserved(n.Info, held, cl.Leases, n.ID, m.Model) {
+				continue
+			}
+			// Never run a background display job while a conflicting GPU model is active/loading/ready.
+			if slices.ContainsFunc(n.Inference, func(other api.InferenceModel) bool {
+				return modelsConflictGPU(n.Info, m.Model, other.Model) &&
+					(other.State == api.ModelLoading || other.State == api.ModelReady)
+			}) {
 				continue
 			}
 			if chosen == nil || best.Busy < m.Busy {
@@ -70,15 +77,22 @@ func (e *Engine) idleModel(now time.Time, history bool) (*conn, api.InferenceMod
 }
 
 // An agent can be between model calls without being idle. Its worker
-// also enforces this reservation at dispatch and when a wait ends.
-func piReserved(held []Holding, leases []api.Lease, node model.NodeID, selector string) bool {
+// also enforces this reservation at dispatch and when a wait ends. Waiting
+// parents still reserve GPU exclusivity against conflicting models.
+func piReserved(info api.NodeInfo, held []Holding, leases []api.Lease, node model.NodeID, selector string) bool {
 	if slices.ContainsFunc(leases, func(l api.Lease) bool {
-		return l.Node == node && (l.ExclusiveNode || api.PiUsesModel(selector, l.Model))
+		return l.Node == node && (l.ExclusiveNode || api.PiUsesModel(selector, l.Model) || modelsConflictGPU(info, selector, l.Model))
 	}) {
 		return true
 	}
 	return slices.ContainsFunc(held, func(h Holding) bool {
-		return !h.Waiting && h.Node == node && h.Harness == "pi" && api.PiUsesModel(selector, h.Model)
+		if h.Node != node || h.Harness != "pi" {
+			return false
+		}
+		if modelsConflictGPU(info, selector, h.Model) {
+			return true // both executing and waiting attempts protect conflicting GPU models
+		}
+		return !h.Waiting && api.PiUsesModel(selector, h.Model)
 	})
 }
 
@@ -102,7 +116,7 @@ func (e *Engine) offerDisplay(n *NodeState, resp *api.PollResponse) {
 		selector = job.summary.request.Model
 	}
 	cl := e.cluster(now)
-	if piReserved(cl.Holdings, cl.Leases, n.ID, selector) {
+	if piReserved(n.Info, cl.Holdings, cl.Leases, n.ID, selector) {
 		c.display = nil
 		return
 	}

@@ -47,6 +47,7 @@ var commands = []command{
 	{"version", "print the version", runVersion},
 	{"config show", "print the effective configuration [--origin] [--project DIR] [--set key=value]...", runConfigShow},
 	{"config check", "check the configuration [--project DIR]", runConfigCheck},
+	{"config reload", "reload server [server.models] and [server.scheduler] without restarting [--json]", runConfigReload},
 	{"server", "run the server [--listen ADDR] [--no-node]", runServer},
 	{"server stop", "stop this machine's server; agents keep running", runServerStop},
 	{"node", "run this machine's node agent against [client] server", runNode},

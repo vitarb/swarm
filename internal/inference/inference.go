@@ -27,6 +27,79 @@ import (
 type endpoint struct {
 	selector, origin, backend, alias, file string
 	idleSeconds                            int64
+	topology                               api.ModelTopology
+}
+
+// DiscoverTopology returns the local-model GPU exclusivity topology for every
+// direct local Pi loopback selector on this host, matching local-model's
+// backend.py lock semantics: missing gpu_slots, empty [], or ["all"] all imply
+// a global exclusive GPU lock (Wildcard: true). Unmatched or ambiguous local
+// profiles are marked Unknown: true so the scheduler treats them conservatively.
+func DiscoverTopology(getenv func(string) string) map[string]api.ModelTopology {
+	eps := endpoints(getenv)
+	if len(eps) == 0 {
+		return nil
+	}
+	out := make(map[string]api.ModelTopology, len(eps))
+	for _, e := range eps {
+		out[e.selector] = e.topology
+	}
+	return out
+}
+
+// normalizeLocalModelSlots matches local-model/backend.py: missing, empty, or
+// containing "all"/"*" maps to a wildcard exclusive GPU lock; supports both
+// TOML string arrays (["0","1"]) and comma-separated strings ("0,1").
+func normalizeLocalModelSlots(raw any) api.ModelTopology {
+	if raw == nil {
+		return api.ModelTopology{Wildcard: true, Source: "local-model"}
+	}
+	var toks []string
+	switch v := raw.(type) {
+	case string:
+		for _, part := range strings.Split(v, ",") {
+			if s := strings.TrimSpace(part); s != "" {
+				toks = append(toks, s)
+			}
+		}
+	case []any:
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return api.ModelTopology{Unknown: true, Source: "malformed"}
+			}
+			for _, part := range strings.Split(s, ",") {
+				if t := strings.TrimSpace(part); t != "" {
+					toks = append(toks, t)
+				}
+			}
+		}
+	case []string:
+		for _, item := range v {
+			for _, part := range strings.Split(item, ",") {
+				if t := strings.TrimSpace(part); t != "" {
+					toks = append(toks, t)
+				}
+			}
+		}
+	default:
+		return api.ModelTopology{Unknown: true, Source: "malformed"}
+	}
+	if len(toks) == 0 {
+		return api.ModelTopology{Wildcard: true, Source: "local-model"}
+	}
+	var slots []string
+	for _, t := range toks {
+		low := strings.ToLower(t)
+		if low == "all" || low == "*" {
+			return api.ModelTopology{Wildcard: true, Source: "local-model"}
+		}
+		if !slices.Contains(slots, t) {
+			slots = append(slots, t)
+		}
+	}
+	slices.Sort(slots)
+	return api.ModelTopology{Slots: slots, Source: "local-model"}
 }
 
 // Pi supplies the inventory. Require a matching direct local-model profile
@@ -44,7 +117,11 @@ func endpoints(getenv func(string) string) []endpoint {
 	byName := make(map[string]*endpoint)
 	count := make(map[string]int)
 	for _, name := range slices.Sorted(maps.Keys(models)) {
-		out = append(out, endpoint{selector: name, origin: models[name]})
+		out = append(out, endpoint{
+			selector: name,
+			origin:   models[name],
+			topology: api.ModelTopology{Unknown: true, Source: "unmatched"},
+		})
 		byName[name] = &out[len(out)-1]
 		count[models[name]]++
 	}
@@ -66,6 +143,7 @@ func endpoints(getenv func(string) string) []endpoint {
 			Backend, Provider, Host, Model string
 			Port                           int
 			Aliases                        []string `toml:"api_aliases"`
+			GPUSlots                       any      `toml:"gpu_slots"`
 			Server                         struct {
 				Sleep  int64 `toml:"idle-sleep"`
 				Unload int64 `toml:"idle-unload"`
@@ -84,9 +162,11 @@ func endpoints(getenv func(string) string) []endpoint {
 		}
 		if e.alias != "" {
 			e.backend = "" // ambiguous profiles
+			e.topology = api.ModelTopology{Unknown: true, Source: "ambiguous"}
 			continue
 		}
 		e.backend, e.alias, e.file = p.Backend, p.Aliases[0], p.Model
+		e.topology = normalizeLocalModelSlots(p.GPUSlots)
 		for _, idle := range []int64{p.Server.Sleep, p.Server.Unload, p.Server.Llama} {
 			if idle > 0 && (e.idleSeconds == 0 || idle < e.idleSeconds) {
 				e.idleSeconds = idle

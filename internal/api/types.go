@@ -87,26 +87,39 @@ type HarnessStatus struct {
 	MaxConcurrent int `json:"max_concurrent,omitempty"`
 }
 
+// ModelTopology describes a concrete local model's GPU-slot exclusivity on a node.
+// Published at node registration so scheduling and leases enforce mutual exclusion
+// independently of transient inference residency probes.
+type ModelTopology struct {
+	Slots         []string `json:"slots,omitempty"`         // normalized sorted GPU slot IDs (e.g. ["1"] or ["0","1"])
+	Wildcard      bool     `json:"wildcard,omitempty"`      // exclusive lock across all GPUs on the node (local-model default / "all")
+	Unconstrained bool     `json:"unconstrained,omitempty"` // explicitly opted out of GPU exclusivity via [node.model]
+	Unknown       bool     `json:"unknown,omitempty"`       // unmatched/ambiguous/malformed local profile; treat conservatively
+	Source        string   `json:"source,omitempty"`        // "local-model", "config", or "ambiguous"
+}
+
 // NodeInfo is a node's self-description, sent at registration.
 type NodeInfo struct {
-	Protocol      int                      `json:"protocol"`
-	Version       string                   `json:"version"`                  // swarm build
-	BinarySHA     string                   `json:"binary_sha,omitempty"`     // sha256 of the running binary
-	AutoUpdate    bool                     `json:"auto_update,omitempty"`    // node will self-update to a newer server binary
-	UpdatedMarker string                   `json:"updated_marker,omitempty"` // SWARM_NODE_UPDATED loop guard from last exec
-	Epoch         uint64                   `json:"epoch"`                    // bumped every time the agent starts
-	PollSeq       uint64                   `json:"poll_seq,omitempty"`       // monotonic per epoch; fences delayed polls across re-registration
-	Labels        map[string]string        `json:"labels,omitempty"`
-	OS            string                   `json:"os"`
-	Arch          string                   `json:"arch"`
-	CPU           float64                  `json:"cpu"`        // cores offered
-	MemoryMiB     int                      `json:"memory_mib"` // memory offered
-	CPUOvercommit float64                  `json:"cpu_overcommit"`
-	MaxTasks      int                      `json:"max_tasks"`
-	Priority      int                      `json:"priority,omitempty"` // scheduling preference weight; higher preferred within a residency tier
-	Harnesses     map[string]HarnessStatus `json:"harnesses"`
-	ModelLimits   map[string]int           `json:"model_limits,omitempty"`
-	Problems      []string                 `json:"problems,omitempty"` // failed host prerequisites
+	Protocol        int                      `json:"protocol"`
+	Version         string                   `json:"version"`                  // swarm build
+	BinarySHA       string                   `json:"binary_sha,omitempty"`     // sha256 of the running binary
+	AutoUpdate      bool                     `json:"auto_update,omitempty"`    // node will self-update to a newer server binary
+	UpdatedMarker   string                   `json:"updated_marker,omitempty"` // SWARM_NODE_UPDATED loop guard from last exec
+	Epoch           uint64                   `json:"epoch"`                    // bumped every time the agent starts
+	PollSeq         uint64                   `json:"poll_seq,omitempty"`       // monotonic per epoch; fences delayed polls across re-registration
+	Labels          map[string]string        `json:"labels,omitempty"`
+	OS              string                   `json:"os"`
+	Arch            string                   `json:"arch"`
+	CPU             float64                  `json:"cpu"`        // cores offered
+	MemoryMiB       int                      `json:"memory_mib"` // memory offered
+	CPUOvercommit   float64                  `json:"cpu_overcommit"`
+	MaxTasks        int                      `json:"max_tasks"`
+	Priority        int                      `json:"priority,omitempty"` // scheduling preference weight; higher preferred within a residency tier
+	Harnesses       map[string]HarnessStatus `json:"harnesses"`
+	ModelLimits     map[string]int           `json:"model_limits,omitempty"`
+	ModelSpeedTiers map[string]string        `json:"model_speed_tiers,omitempty"` // per-node speed_tier overrides keyed by canonical selector
+	ModelTopology   map[string]ModelTopology `json:"model_topology,omitempty"`    // effective GPU exclusivity topology keyed by canonical selector
+	Problems        []string                 `json:"problems,omitempty"`          // failed host prerequisites
 }
 
 // BinaryInfo describes an executable the server can hand out on RouteBinary.

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/repo"
 )
@@ -153,11 +154,21 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 			})
 		}
 	} else {
-		if focused != nil && focused.Run.Status == model.StatusOpen && cur.JoinedRun == focused.Run.ID && len(focused.Run.Spec.Roles) > 0 {
-			res.Roles = roleInfos(focused.Run.Spec.Roles)
+		var effectiveRoles map[string]model.RoleSpec
+		var focusedRunID model.RunID
+		if focused != nil && focused.Run.Status == model.StatusOpen && len(focused.Run.Spec.Roles) > 0 {
+			focusedRunID = focused.Run.ID
+			effectiveRoles = focused.Run.Spec.Roles
+			if cfg != nil {
+				if drifted := roleDiffNames(effectiveRoles, cfg.RunSpec().Roles); len(drifted) > 0 {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("open run %s uses frozen roles from creation; current config differs for: %s",
+						focused.Run.ID, strings.Join(drifted, ", ")))
+				}
+			}
 		} else if cfg != nil {
-			res.Roles = roleInfos(cfg.RunSpec().Roles)
+			effectiveRoles = cfg.RunSpec().Roles
 		}
+		res.Roles = roleInfos(effectiveRoles)
 		res.Flows = flowInfos(cfg)
 
 		// Lightweight server-cached discovery for same-repo runs and cluster occupancy.
@@ -189,11 +200,23 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 			}
 		}
 
+		var econ *api.EconomicsResponse
+		if ec, eerr := s.api.Economics(ctx, focusedRunID, s.repoKey); eerr == nil && ec != nil {
+			econ = ec
+			res.PolicyRev = ec.PolicyRev
+			if ec.ReplayCoverage.SkippedRuns > 0 {
+				cov := ec.ReplayCoverage
+				res.ReplayCoverage = &cov
+			}
+		}
 		nodes, err := s.api.Nodes(ctx)
 		if err != nil {
 			res.FleetError = s.serverErr(err).Error()
 		} else {
-			res.Fleet = fleetInfos(nodes)
+			res.Fleet = fleetInfosWithEconomics(nodes, econ)
+		}
+		if econ != nil && len(res.Roles) > 0 {
+			enrichRolesWithEconomics(res.Roles, nodes, econ, cfg)
 		}
 		if ls, lerr := s.api.Leases(ctx); lerr == nil && len(ls) > 0 {
 			res.Leases = ls
@@ -331,8 +354,19 @@ func roleInfos(roles map[string]model.RoleSpec) []RoleInfo {
 }
 
 func fleetInfos(nodes []api.NodeView) []FleetNode {
+	return fleetInfosWithEconomics(nodes, nil)
+}
+
+func fleetInfosWithEconomics(nodes []api.NodeView, econ *api.EconomicsResponse) []FleetNode {
 	if len(nodes) == 0 {
 		return nil
+	}
+	type candKey struct{ node, model string }
+	econByNodeModel := map[candKey]api.CandidateEconomics{}
+	if econ != nil {
+		for _, c := range econ.Candidates {
+			econByNodeModel[candKey{c.Node, c.Model}] = c
+		}
 	}
 	sorted := slices.Clone(nodes)
 	slices.SortFunc(sorted, func(a, b api.NodeView) int {
@@ -367,13 +401,20 @@ func fleetInfos(nodes []api.NodeView) []FleetNode {
 				continue
 			}
 			fm := FleetModel{
-				Model:  inf.Model,
-				State:  inf.State,
-				Slots:  inf.Slots,
-				Queued: inf.Queued,
+				Model:       inf.Model,
+				State:       inf.State,
+				Slots:       inf.Slots,
+				Busy:        inf.Busy,
+				BusyUnknown: inf.Busy == -1,
+				Queued:      inf.Queued,
 			}
-			if inf.Busy > 0 {
-				fm.Busy = inf.Busy
+			if topo, ok := n.Info.ModelTopology[inf.Model]; ok {
+				fm.GPUSlots = slices.Clone(topo.Slots)
+				fm.GPUWildcard = topo.Wildcard
+				fm.GPUUnknown = topo.Unknown
+			}
+			if ce, ok := econByNodeModel[candKey{string(n.ID), inf.Model}]; ok {
+				fm.ParkedBlockers = slices.Clone(ce.Capacity.ParkedBlockers)
 			}
 			fn.Inference = append(fn.Inference, fm)
 		}
@@ -395,6 +436,126 @@ func fleetInfos(nodes []api.NodeView) []FleetNode {
 		out = append(out, fn)
 	}
 	return out
+}
+
+func roleDiffNames(frozen, current map[string]model.RoleSpec) []string {
+	var diff []string
+	seen := map[string]bool{}
+	for name, cur := range current {
+		fr, ok := frozen[name]
+		if !ok || fr.Harness != cur.Harness || fr.Model != cur.Model || !slices.Equal(fr.Models, cur.Models) || fr.Effort != cur.Effort {
+			seen[name] = true
+			diff = append(diff, name)
+		}
+	}
+	for name := range frozen {
+		if _, ok := current[name]; !ok && !seen[name] {
+			diff = append(diff, name)
+		}
+	}
+	slices.Sort(diff)
+	return diff
+}
+
+func enrichRolesWithEconomics(roles []RoleInfo, nodes []api.NodeView, econ *api.EconomicsResponse, cfg *config.Config) {
+	if econ == nil {
+		return
+	}
+	type ck struct{ node, harness, model string }
+	byKey := make(map[ck]api.CandidateEconomics, len(econ.Candidates))
+	for _, c := range econ.Candidates {
+		byKey[ck{c.Node, c.Harness, c.Model}] = c
+	}
+	defaultHarness := ""
+	if cfg != nil {
+		defaultHarness = cfg.Defaults.Harness
+	}
+	for i := range roles {
+		r := &roles[i]
+		h := r.Harness
+		if h == "" {
+			h = defaultHarness
+		}
+		if h == "" {
+			continue
+		}
+		var reqModels []string
+		if len(r.Models) > 0 {
+			reqModels = r.Models
+		} else if r.Model != "" {
+			reqModels = []string{r.Model}
+		}
+		added := map[ck]bool{}
+		addCand := func(c api.CandidateEconomics) {
+			k := ck{c.Node, c.Harness, c.Model}
+			if added[k] {
+				return
+			}
+			added[k] = true
+			r.Candidates = append(r.Candidates, RoleCandidateInfo{
+				Node:                  c.Node,
+				Harness:               c.Harness,
+				Model:                 c.Model,
+				Locality:              c.Locality,
+				QualityTier:           c.QualityTier,
+				SpeedTier:             c.SpeedTier,
+				SpeedTierSource:       c.SpeedTierSource,
+				Billing:               c.Billing,
+				CostTier:              c.CostTier,
+				BasketUSD:             c.BasketUSD,
+				Availability:          c.Capacity.Availability,
+				EffectiveFreeSlots:    c.Capacity.EffectiveFreeSlots,
+				TotalSlots:            c.Capacity.TotalSlots,
+				InferenceState:        c.Capacity.InferenceState,
+				InferenceBusy:         c.Capacity.InferenceBusy,
+				ParkedBlockers:        slices.Clone(c.Capacity.ParkedBlockers),
+				Samples:               c.Samples,
+				Calibration:           c.Calibration,
+				MedianWallS:           c.MedianWallS,
+				EffectiveOutTokS:      c.EffectiveOutTokS,
+				TimeoutRate:           c.TimeoutRate,
+				RequiredCheckPassRate: c.RequiredCheckPassRate,
+				RequiredCheckCoverage: c.RequiredCheckCoverage,
+			})
+		}
+		if h != "pi" {
+			for _, m := range reqModels {
+				if c, ok := byKey[ck{"cloud", h, m}]; ok {
+					addCand(c)
+				}
+			}
+			continue
+		}
+		// Resolve Pi aliases/selectors per live node.
+		for _, n := range nodes {
+			if r.Node != "" && string(n.ID) != r.Node {
+				continue
+			}
+			hs := n.Info.Harnesses[h]
+			if !hs.Installed {
+				continue
+			}
+			for _, want := range reqModels {
+				concrete := want
+				if target, ok := hs.Aliases[want]; ok {
+					concrete = target
+				} else if !strings.Contains(want, "/") {
+					var matches []string
+					for _, adv := range hs.Models {
+						if strings.HasSuffix(adv, "/"+want) {
+							matches = append(matches, adv)
+						}
+					}
+					if len(matches) == 1 {
+						concrete = matches[0]
+					}
+				}
+				if c, ok := byKey[ck{string(n.ID), h, concrete}]; ok {
+					addCand(c)
+				}
+			}
+		}
+	}
 }
 
 func (s *Session) budgetInfo(run *model.Run) *BudgetInfo {

@@ -260,8 +260,52 @@ func (e *Engine) AcquireLease(req api.AcquireLeaseRequest) (api.Lease, error) {
 			return api.Lease{}, err
 		}
 		for _, existing := range e.leases {
-			if existing.Node == req.Node && existing.ExclusiveNode {
+			if existing.Node != req.Node {
+				continue
+			}
+			if existing.ExclusiveNode {
 				return api.Lease{}, conflict("node %s is locked by exclusive_node lease %s", req.Node, existing.ID)
+			}
+			if modelsConflictGPU(n.Info, concrete, existing.Model) {
+				return api.Lease{}, conflict("%s on %s already reserved by conflicting lease %s (%s)",
+					sharedGPULabel(n.Info, concrete, existing.Model), req.Node, existing.ID, existing.Model)
+			}
+		}
+		// Reject conflicting GPU work across executing/placed/waiting attempts,
+		// live-reported lost attempts, active display jobs, and active external inference.
+		cl := e.cluster(now)
+		for _, h := range cl.Holdings {
+			if h.Node == req.Node && modelsConflictGPU(n.Info, concrete, h.Model) {
+				kind := "active attempt"
+				if h.Waiting {
+					kind = "waiting parent"
+				}
+				return api.Lease{}, conflict("%s on %s is held by %s on %s",
+					sharedGPULabel(n.Info, concrete, h.Model), req.Node, kind, h.Model)
+			}
+		}
+		if c := e.conns[req.Node]; c != nil && c.display != nil && now.Before(c.display.until) {
+			dispModel := ""
+			if c.display.title != nil {
+				dispModel = c.display.title.Model
+			} else if c.display.summary != nil {
+				dispModel = c.display.summary.request.Model
+			}
+			if modelsConflictGPU(n.Info, concrete, dispModel) {
+				if c.display.acked {
+					return api.Lease{}, conflict("%s on %s is busy with background display job on %s",
+						sharedGPULabel(n.Info, concrete, dispModel), req.Node, dispModel)
+				}
+				c.display = nil // unacked ephemeral offer yields immediately to a real lease
+			}
+		}
+		for _, inf := range n.Inference {
+			if !modelsConflictGPU(n.Info, concrete, inf.Model) {
+				continue
+			}
+			if inf.State == api.ModelLoading || (inf.State == api.ModelReady && (inf.Busy > 0 || inf.Queued > 0 || inf.Busy == -1)) {
+				return api.Lease{}, conflict("%s on %s is busy with external inference on %s (%s)",
+					sharedGPULabel(n.Info, concrete, inf.Model), req.Node, inf.Model, inf.State)
 			}
 		}
 		lease.Model = concrete
@@ -270,7 +314,6 @@ func (e *Engine) AcquireLease(req api.AcquireLeaseRequest) (api.Lease, error) {
 		// Verify committed capacity: E + sum_r max(A_r, R_r) <= C.
 		capLimit := leaseCapacityLimit(n.Info, concrete)
 		if capLimit > 0 {
-			cl := e.cluster(now)
 			ld := newLoadWithLeases(cl.Holdings, append(e.activeLeasesLocked(now), lease))
 			committed := ld.committedModelSlots(req.Node, concrete)
 			if committed > capLimit {

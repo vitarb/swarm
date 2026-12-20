@@ -53,6 +53,9 @@ type Engine struct {
 	nodes    map[model.NodeID]*NodeState
 	leases   map[string]api.Lease
 	conns    map[model.NodeID]*conn
+	obs      *obsStore
+	policy   PolicySnapshot
+	loading  bool
 	appended bool      // an event was applied since the last commit
 	swept    time.Time // last retention sweep
 
@@ -95,7 +98,15 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 		st: st, cfg: cfg.withDefaults(), now: now, since: now(), log: cfg.Log, decider: Decide,
 		runs: map[model.RunID]*runState{}, skipped: map[model.RunID]bool{}, attempts: map[model.AttemptID]model.RunID{},
 		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, leases: map[string]api.Lease{}, conns: map[model.NodeID]*conn{},
-		feeds: feeds{m: map[model.RunID]*feed{}}, quit: make(chan struct{}),
+		obs: newObsStore(),
+		policy: PolicySnapshot{
+			Models:    maps.Clone(cfg.Models),
+			Scheduler: normalizeSchedulerPolicy(cfg.Scheduler),
+			Rev:       1,
+			LoadedAt:  now(),
+		},
+		loading: true,
+		feeds:   feeds{m: map[model.RunID]*feed{}}, quit: make(chan struct{}),
 	}
 	ids, err := st.Runs()
 	if e.log == nil {
@@ -116,6 +127,8 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 	slices.SortFunc(e.order, func(a, b *runState) int {
 		return cmp.Or(a.run.Created.Compare(b.run.Created), cmp.Compare(a.id, b.id))
 	})
+	e.obs.rebuild(e.order)
+	e.loading = false
 	if err := e.restoreNodes(); err != nil {
 		return nil, err
 	}
@@ -317,6 +330,9 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 	case *model.AttemptFinished:
 		delete(rs.lastProgress, b.Attempt)
 		rs.closePhase(b.Attempt, ev.Time)
+		if !e.loading {
+			e.obs.recordFinished(rs, ev, b, e.policy.Rev)
+		}
 	case *model.AttemptLost:
 		rs.closePhase(b.Attempt, ev.Time)
 	}

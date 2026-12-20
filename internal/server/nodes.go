@@ -390,7 +390,13 @@ func (e *Engine) hasUntriedNode(run *model.Run, t *model.Task, failed model.Node
 	now := e.now()
 	live := func(n *NodeState) bool { return n.Live(now, e.cfg.timing().Lease) }
 	feasible, _ := filter(w, offers(e.nodes, now, live))
-	return len(untried(w, feasible)) > 0
+	online, _ := assessOnlineCandidates(w, feasible)
+	for _, c := range online {
+		if !w.Avoid[c.node.ID] {
+			return true
+		}
+	}
+	return false
 }
 
 // recorded is the highest seq up to which the node's records are applied. It

@@ -274,9 +274,9 @@ func (a *attempt) setWaiting(delta int) {
 	if changed {
 		// The last wait ended. Give the parent its model back before it
 		// sends another request, without waiting for a round trip.
-		if before && a.usesSummaryModel() {
+		if before {
 			a.n.mu.Lock()
-			if slot := a.n.inference; slot != nil && a.n.attempts[a.id] == a {
+			if slot := a.n.inference; slot != nil && a.n.attempts[a.id] == a && a.usesSummaryModelLocked() {
 				slot.cancel()
 			}
 			a.n.mu.Unlock()

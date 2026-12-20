@@ -181,18 +181,47 @@ type JoinRunResult struct {
 	OverlapsTruncated bool                 `json:"overlaps_truncated,omitempty"`
 }
 
-// RoleInfo describes one configured [roles.<name>] preset.
+// RoleCandidateInfo exposes server-computed 4-axis operational economics and
+// live run-aware capacity for one concrete candidate backing a role.
+type RoleCandidateInfo struct {
+	Node                  string   `json:"node"`
+	Harness               string   `json:"harness"`
+	Model                 string   `json:"model"`
+	Locality              string   `json:"locality,omitempty"`
+	QualityTier           string   `json:"quality_tier,omitempty"`
+	SpeedTier             string   `json:"speed_tier,omitempty"`
+	SpeedTierSource       string   `json:"speed_tier_source,omitempty"`
+	Billing               string   `json:"billing,omitempty"`
+	CostTier              string   `json:"cost_tier,omitempty"`
+	BasketUSD             *float64 `json:"basket_usd,omitempty"`
+	Availability          string   `json:"availability"`
+	EffectiveFreeSlots    *int     `json:"effective_free_slots,omitempty"`
+	TotalSlots            *int     `json:"total_slots,omitempty"`
+	InferenceState        string   `json:"inference_state,omitempty"`
+	InferenceBusy         *int     `json:"inference_busy,omitempty"`
+	ParkedBlockers        []string `json:"parked_blockers,omitempty"`
+	Samples               int      `json:"samples,omitempty"`
+	Calibration           string   `json:"calibration,omitempty"`
+	MedianWallS           float64  `json:"median_wall_s,omitempty"`
+	EffectiveOutTokS      float64  `json:"effective_out_tok_s,omitempty"`
+	TimeoutRate           float64  `json:"timeout_rate,omitempty"`
+	RequiredCheckPassRate *float64 `json:"required_check_pass_rate,omitempty"`
+	RequiredCheckCoverage int      `json:"required_check_coverage,omitempty"`
+}
+
+// RoleInfo describes one configured [roles.<name>] preset plus live candidate economics.
 type RoleInfo struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description,omitempty"`
-	Harness     string            `json:"harness,omitempty"`
-	Model       string            `json:"model,omitempty"`
-	Models      []string          `json:"models,omitempty"`
-	Effort      string            `json:"effort,omitempty"`
-	ReadOnly    *bool             `json:"read_only,omitempty"`
-	MaxChildren *int              `json:"max_children,omitempty"`
-	Node        string            `json:"node,omitempty"`
-	Labels      map[string]string `json:"labels,omitempty"`
+	Name        string              `json:"name"`
+	Description string              `json:"description,omitempty"`
+	Harness     string              `json:"harness,omitempty"`
+	Model       string              `json:"model,omitempty"`
+	Models      []string            `json:"models,omitempty"`
+	Effort      string              `json:"effort,omitempty"`
+	ReadOnly    *bool               `json:"read_only,omitempty"`
+	MaxChildren *int                `json:"max_children,omitempty"`
+	Node        string              `json:"node,omitempty"`
+	Labels      map[string]string   `json:"labels,omitempty"`
+	Candidates  []RoleCandidateInfo `json:"candidates,omitempty"`
 }
 
 // FleetHarness describes one harness offered by a node.
@@ -204,13 +233,18 @@ type FleetHarness struct {
 	Detail        string            `json:"detail,omitempty"`
 }
 
-// FleetModel summarizes live local inference residency for one model on a node.
+// FleetModel summarizes live local inference residency and GPU exclusivity for one model on a node.
 type FleetModel struct {
-	Model  string `json:"model"`
-	State  string `json:"state"`
-	Slots  int    `json:"slots,omitempty"`
-	Busy   int    `json:"busy,omitempty"`
-	Queued int    `json:"queued,omitempty"`
+	Model          string   `json:"model"`
+	State          string   `json:"state"`
+	Slots          int      `json:"slots,omitempty"`
+	Busy           int      `json:"busy,omitempty"`
+	BusyUnknown    bool     `json:"busy_unknown,omitempty"`
+	Queued         int      `json:"queued,omitempty"`
+	ParkedBlockers []string `json:"parked_blockers,omitempty"`
+	GPUSlots       []string `json:"gpu_slots,omitempty"`
+	GPUWildcard    bool     `json:"gpu_wildcard,omitempty"`
+	GPUUnknown     bool     `json:"gpu_unknown,omitempty"`
 }
 
 // FleetNode summarizes one registered node's capacity and model/harness limits.
@@ -275,6 +309,8 @@ type StatusResult struct {
 	Fleet             []FleetNode          `json:"fleet,omitempty"`
 	FleetError        string               `json:"fleet_error,omitempty"`
 	Leases            []api.Lease          `json:"leases,omitempty"`
+	PolicyRev         uint64               `json:"policy_rev,omitempty"`
+	ReplayCoverage    *api.ReplayCoverage  `json:"replay_coverage,omitempty"`
 	Budget            *BudgetInfo          `json:"budget,omitempty"`
 	Warnings          []string             `json:"warnings,omitempty"`
 }

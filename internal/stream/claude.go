@@ -86,14 +86,15 @@ func (d *claudeDriver) assistant(msg object) []Event {
 
 func (d *claudeDriver) toolUse(block object) Event {
 	name := or(str(block, "name"), "tool")
-	if id := str(block, "id"); id != "" {
+	id := str(block, "id")
+	if id != "" {
 		if len(d.toolNames) > 512 {
 			clear(d.toolNames) // bounds memory if results never arrive
 		}
 		d.toolNames[id] = name
 	}
 	file, code := extractCodePreview(name, block["input"])
-	return Event{Kind: KindToolStart, ToolName: name, Summary: compactArgPreview(name, block["input"]), File: file, Code: code}
+	return Event{Kind: KindToolStart, ToolName: name, ToolCallID: id, Summary: compactArgPreview(name, block["input"]), File: file, Code: code}
 }
 
 // user turns tool_result blocks into tool_end events.
@@ -126,7 +127,7 @@ func (d *claudeDriver) toolResult(block object) Event {
 		summary = label + " failed"
 	}
 	return Event{
-		Kind: KindToolEnd, ToolName: name, IsError: isErr,
+		Kind: KindToolEnd, ToolName: name, ToolCallID: id, IsError: isErr,
 		Summary: summary, Text: runePrefix(detail, 300), RawType: "user",
 	}
 }

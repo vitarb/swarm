@@ -1,11 +1,17 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/vitarb/swarm/internal/client"
 	"github.com/vitarb/swarm/internal/config"
 )
 
@@ -63,5 +69,35 @@ func runConfigCheck(c *cli, args []string) int {
 		return exitError
 	}
 	fmt.Fprintln(c.stdout, "ok")
+	return exitOK
+}
+
+func runConfigReload(c *cli, args []string) int {
+	fs := c.flags("config reload")
+	asJSON := fs.Bool("json", false, "print the reload response as JSON")
+	if code, ok := c.parse(fs, args); !ok {
+		return code
+	}
+	cfg, err := config.Load(config.Options{Env: c.env})
+	if err != nil {
+		return c.fail(err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	resp, err := client.ReloadServerConfig(ctx, cfg, c.env)
+	if err != nil {
+		return c.fail(err)
+	}
+	if *asJSON {
+		enc := json.NewEncoder(c.stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(resp)
+		return exitOK
+	}
+	fmt.Fprintf(c.stdout, "reloaded policy rev %d (%d model profile(s), scheduler=%s)\n",
+		resp.PolicyRev, resp.ModelsCount, resp.Scheduler.Mode)
+	if resp.Note != "" {
+		fmt.Fprintln(c.stdout, resp.Note)
+	}
 	return exitOK
 }

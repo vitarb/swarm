@@ -20,6 +20,14 @@ type Progress struct {
 	Usage        Usage
 
 	spent map[string]Usage // the latest spend of each message, by UsageID
+
+	// Identity-aware union tracking of active tool spans. Parallel calls never
+	// double-count wall time, and KindThinking/KindMessage never close open spans.
+	activeTools    map[string]time.Time
+	anonTools      []time.Time
+	toolUnionStart time.Time
+	toolDuration   time.Duration
+	toolIncomplete bool
 }
 
 // NewProgress starts the progress of a harness launched at started.
@@ -32,8 +40,64 @@ func NewProgress(harness string, started time.Time) *Progress {
 	}
 }
 
-// apply folds one event into the progress.
-func (p *Progress) apply(ev Event) {
+func (p *Progress) markTimingIncomplete() {
+	p.toolIncomplete = true
+}
+
+func (p *Progress) hasActiveTools() bool {
+	return len(p.activeTools) > 0 || len(p.anonTools) > 0
+}
+
+func (p *Progress) startToolSpan(id string, ts time.Time) {
+	wasActive := p.hasActiveTools()
+	if id != "" {
+		if p.activeTools == nil {
+			p.activeTools = map[string]time.Time{}
+		}
+		if _, dup := p.activeTools[id]; dup {
+			p.toolIncomplete = true
+		} else {
+			p.activeTools[id] = ts
+		}
+	} else {
+		p.anonTools = append(p.anonTools, ts)
+	}
+	if !wasActive && !ts.IsZero() {
+		p.toolUnionStart = ts
+	}
+}
+
+func (p *Progress) endToolSpan(id string, ts time.Time) {
+	switch {
+	case id != "":
+		if _, ok := p.activeTools[id]; ok {
+			delete(p.activeTools, id)
+		} else {
+			// Unmatched completion (e.g., completion-only file_change or repeated
+			// terminal): mark degraded without decrementing another active call.
+			p.toolIncomplete = true
+			return
+		}
+	case len(p.anonTools) > 0:
+		if len(p.activeTools) > 0 {
+			// Mixed anonymous and keyed overlap is ambiguous.
+			p.toolIncomplete = true
+		}
+		p.anonTools = p.anonTools[1:]
+	default:
+		p.toolIncomplete = true
+		return
+	}
+	if !p.hasActiveTools() && !p.toolUnionStart.IsZero() {
+		if ts.After(p.toolUnionStart) {
+			p.toolDuration += ts.Sub(p.toolUnionStart)
+		}
+		p.toolUnionStart = time.Time{}
+	}
+}
+
+// applyAt folds one event observed at ts into progress.
+func (p *Progress) applyAt(ev Event, ts time.Time) {
 	switch ev.Kind {
 	case KindInit:
 		p.Phase = "running"
@@ -47,9 +111,11 @@ func (p *Progress) apply(ev Event) {
 		p.ToolCalls++
 		p.LastToolName = or(ev.ToolName, p.LastToolName)
 		p.LastAction = or(ev.Summary, ev.ToolName, "Running tool")
+		p.startToolSpan(ev.ToolCallID, ts)
 	case KindToolEnd:
 		p.Phase = "running"
 		p.LastAction = or(ev.Summary, p.LastAction)
+		p.endToolSpan(ev.ToolCallID, ts)
 	case KindMessage:
 		p.Phase = "writing"
 		p.LastAction = or(ev.Summary, p.LastAction)
@@ -90,17 +156,28 @@ func (p *Progress) markFirstEvent(now time.Time) {
 	p.FirstEventMS = &ms
 }
 
-func (p *Progress) outcome(t *Tracker) Outcome {
+func (p *Progress) outcomeAt(t *Tracker, endTS time.Time, streamErr bool) Outcome {
+	dur := p.toolDuration
+	complete := !p.toolIncomplete && !streamErr
+	if p.hasActiveTools() {
+		complete = false
+		if !p.toolUnionStart.IsZero() && endTS.After(p.toolUnionStart) {
+			dur += endTS.Sub(p.toolUnionStart)
+		}
+	}
+	toolMS := max(int64(0), dur.Milliseconds())
 	return Outcome{
-		FinalText:     t.FinalText(),
-		ResultIsError: t.ResultIsError,
-		LastErrorMsg:  t.LastErrorMsg,
-		Usage:         p.Usage,
-		TurnCount:     p.TurnCount,
-		ToolCalls:     p.ToolCalls,
-		FirstEventMS:  p.FirstEventMS,
-		LastToolName:  p.LastToolName,
-		Phase:         p.Phase,
-		LastAction:    p.LastAction,
+		FinalText:          t.FinalText(),
+		ResultIsError:      t.ResultIsError,
+		LastErrorMsg:       t.LastErrorMsg,
+		Usage:              p.Usage,
+		TurnCount:          p.TurnCount,
+		ToolCalls:          p.ToolCalls,
+		FirstEventMS:       p.FirstEventMS,
+		ToolMS:             &toolMS,
+		ToolTimingComplete: complete,
+		LastToolName:       p.LastToolName,
+		Phase:              p.Phase,
+		LastAction:         p.LastAction,
 	}
 }

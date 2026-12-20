@@ -48,6 +48,24 @@ max_concurrent = 0
 [server.harness.pi]
 max_concurrent = 0
 
+# Scheduler ETA scoring policy:
+# - shadow: legacy placement stays authoritative while ETA scoring records calibration deltas
+# - rank_fit: ETA ranks immediately admissible candidates
+# - wait: ETA ranking plus bounded voluntary deferral up to max_wait_seconds
+[server.scheduler]
+mode = "shadow"
+max_wait_seconds = 45
+eta_margin = 1.25
+
+# Operational 4-axis model profiles keyed by "<harness>:<canonical_selector>".
+# Local models are $0 marginal cost bounded by hardware GPU slots; metered APIs
+# carry USD per 1M tokens. Example:
+# [server.models."codex:gpt-6.3-astra"]
+# quality_tier = "apex"
+# speed_tier = "medium"
+# billing = "subscription"
+# cost_tier = "apex"
+
 [node]
 # Node id the server knows this machine by. Empty means the host name.
 name = ""

@@ -6,12 +6,14 @@ import (
 	"maps"
 	"os"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/harness"
+	"github.com/vitarb/swarm/internal/inference"
 	"github.com/vitarb/swarm/internal/runtime"
 )
 
@@ -49,6 +51,11 @@ func (n *Node) describe(ctx context.Context) api.NodeInfo {
 			Models: st.Models, Aliases: aliases, MaxConcurrent: hcfg.MaxConcurrent,
 		}
 	}
+	// Seed authoritative GPU topology from local-model profiles before applying
+	// explicit [node.model] overrides so registration carries topology immediately.
+	if topo := inference.DiscoverTopology(n.o.Getenv); len(topo) > 0 {
+		info.ModelTopology = topo
+	}
 	setLimit := func(sel string, cap int) {
 		if cap <= 0 || sel == "" {
 			return
@@ -60,19 +67,71 @@ func (n *Node) describe(ctx context.Context) api.NodeInfo {
 			info.ModelLimits[sel] = cap
 		}
 	}
-	for selector, lim := range cfg.Model {
-		if lim.MaxConcurrent <= 0 {
-			continue
+	setSpeed := func(sel, tier string) {
+		if tier == "" || sel == "" {
+			return
 		}
-		setLimit(selector, lim.MaxConcurrent)
-		// If a node.model cap was keyed by an alias name, apply it to every
-		// concrete target that alias resolves to on this node as well.
+		if info.ModelSpeedTiers == nil {
+			info.ModelSpeedTiers = map[string]string{}
+		}
+		info.ModelSpeedTiers[sel] = tier
+	}
+	setTopologyOverride := func(sel string, lim config.ModelLimit) {
+		if sel == "" || (!lim.GPUUnconstrained && len(lim.GPUSlots) == 0) {
+			return
+		}
+		if info.ModelTopology == nil {
+			info.ModelTopology = map[string]api.ModelTopology{}
+		}
+		if lim.GPUUnconstrained {
+			info.ModelTopology[sel] = api.ModelTopology{Unconstrained: true, Source: "config"}
+			return
+		}
+		var slots []string
+		wildcard := false
+		for _, raw := range lim.GPUSlots {
+			s := strings.TrimSpace(raw)
+			if s == "" {
+				continue
+			}
+			low := strings.ToLower(s)
+			if low == "all" || low == "*" {
+				wildcard = true
+				break
+			}
+			if !slices.Contains(slots, s) {
+				slots = append(slots, s)
+			}
+		}
+		if wildcard {
+			info.ModelTopology[sel] = api.ModelTopology{Wildcard: true, Source: "config"}
+			return
+		}
+		slices.Sort(slots)
+		info.ModelTopology[sel] = api.ModelTopology{Slots: slots, Source: "config"}
+	}
+	// Deterministic two-pass application: alias expansions first (sorted), then
+	// exact selectors so exact config keys always win over alias-derived metadata.
+	sortedSelectors := slices.Sorted(maps.Keys(cfg.Model))
+	for _, selector := range sortedSelectors {
+		lim := cfg.Model[selector]
 		for _, h := range cfg.Harness.All() {
 			if target, ok := h.Aliases[selector]; ok {
 				setLimit(target, lim.MaxConcurrent)
+				setSpeed(target, lim.SpeedTier)
+				setTopologyOverride(target, lim)
 			}
 		}
 	}
+	for _, selector := range sortedSelectors {
+		lim := cfg.Model[selector]
+		setLimit(selector, lim.MaxConcurrent)
+		setSpeed(selector, lim.SpeedTier)
+		setTopologyOverride(selector, lim)
+	}
+	n.mu.Lock()
+	n.topology = maps.Clone(info.ModelTopology)
+	n.mu.Unlock()
 	// Units without a sandbox need none of the host's sandbox tools.
 	if !n.o.Unconfined {
 		for _, f := range runtime.CheckHost(ctx) {

@@ -121,7 +121,11 @@ func (d *agyDriver) stepUpdate(name string, su object) []Event {
 		}
 		d.targets.remember("step", step, args)
 		file, code := extractCodePreview(tool, args)
-		return []Event{{Kind: KindToolStart, ToolName: tool, Summary: compactArgPreview(tool, args), File: file, Code: code, RawType: name + ":tool:active"}}
+		callID := ""
+		if hasKey {
+			callID = "step:" + stepKey
+		}
+		return []Event{{Kind: KindToolStart, ToolName: tool, ToolCallID: callID, Summary: compactArgPreview(tool, args), File: file, Code: code, RawType: name + ":tool:active"}}
 	case "DONE", "ERROR", "FAILED", "CANCELLED":
 		delete(d.seenActive, stepKey)
 		callTarget := d.targets.take("step", step)
@@ -134,7 +138,11 @@ func (d *agyDriver) stepUpdate(name string, su object) []Event {
 			target := or(toolTarget(args), toolTarget(su), callTarget)
 			detail = toolErrorDetail(firstOf(errVal, result, su["summary"], lower), target)
 		}
-		return []Event{toolEndEvent(tool, isErr, detail, name+":tool:"+lower)}
+		ev := toolEndEvent(tool, isErr, detail, name+":tool:"+lower)
+		if hasKey {
+			ev.ToolCallID = "step:" + stepKey
+		}
+		return []Event{ev}
 	}
 	return nil
 }
@@ -150,14 +158,20 @@ func (d *agyDriver) toolCall(name string, obj object) Event {
 	// "tool" or "call" may also be just the tool's name.
 	tool := or(str(toolObj, "name"), str(obj, "tool_name"), str(obj, "tool"), str(obj, "call"), str(obj, "name"), "tool")
 	args := firstOf(toolObj["arguments"], toolObj["input"], toolObj["args"], obj["args"])
-	d.targets.remember("call", firstID(toolObj["id"], toolObj["call_id"], obj["tool_use_id"], obj["call_id"], obj["id"]), args)
+	rawID := firstID(toolObj["id"], toolObj["call_id"], obj["tool_use_id"], obj["call_id"], obj["id"])
+	d.targets.remember("call", rawID, args)
+	callID := ""
+	if k, ok := idKey(rawID); ok {
+		callID = "call:" + k
+	}
 	file, code := extractCodePreview(tool, args)
-	return Event{Kind: KindToolStart, ToolName: tool, Summary: compactArgPreview(tool, args), File: file, Code: code, RawType: name}
+	return Event{Kind: KindToolStart, ToolName: tool, ToolCallID: callID, Summary: compactArgPreview(tool, args), File: file, Code: code, RawType: name}
 }
 
 func (d *agyDriver) toolResult(name string, obj object) Event {
 	tool := or(str(obj, "tool_name"), str(obj, "name"), "tool")
-	callTarget := d.targets.take("call", firstID(obj["tool_use_id"], obj["call_id"], obj["id"]))
+	rawID := firstID(obj["tool_use_id"], obj["call_id"], obj["id"])
+	callTarget := d.targets.take("call", rawID)
 	errVal := firstOf(obj["error"])
 	result := firstOf(obj["output"], obj["result"], obj["message"])
 	isErr := isTrue(obj, "is_error") || errVal != nil || isToolError(result)
@@ -166,7 +180,11 @@ func (d *agyDriver) toolResult(name string, obj object) Event {
 		argTarget := toolTarget(firstOf(obj["arguments"], obj["input"], obj["args"]))
 		detail = toolErrorDetail(firstOf(errVal, result), or(toolTarget(obj), argTarget, callTarget))
 	}
-	return toolEndEvent(tool, isErr, detail, name)
+	ev := toolEndEvent(tool, isErr, detail, name)
+	if k, ok := idKey(rawID); ok {
+		ev.ToolCallID = "call:" + k
+	}
+	return ev
 }
 
 func toolEndEvent(tool string, isErr bool, detail, rawType string) Event {

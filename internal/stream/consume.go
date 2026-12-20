@@ -60,16 +60,17 @@ func (c *Consumer) Consume(r io.Reader, p *Progress) (*Tracker, Outcome, error) 
 			c.handleLine(line, oversized, p, t, now)
 		}
 		if err == io.EOF {
-			return t, p.outcome(t), nil
+			return t, p.outcomeAt(t, now(), false), nil
 		}
 		if err != nil {
-			return t, p.outcome(t), err
+			return t, p.outcomeAt(t, now(), true), err
 		}
 	}
 }
 
 func (c *Consumer) handleLine(raw []byte, oversized bool, p *Progress, t *Tracker, now func() time.Time) {
 	if oversized {
+		p.markTimingIncomplete()
 		t.OversizedLine()
 		return
 	}
@@ -78,7 +79,8 @@ func (c *Consumer) handleLine(raw []byte, oversized bool, p *Progress, t *Tracke
 		line = c.Scrub(line)
 	}
 	events := c.Driver.Parse(line)
-	p.markFirstEvent(now())
+	ts := now()
+	p.markFirstEvent(ts)
 	if len(events) == 0 {
 		if c.Hooks.Idle != nil {
 			c.Hooks.Idle(p)
@@ -89,7 +91,7 @@ func (c *Consumer) handleLine(raw []byte, oversized bool, p *Progress, t *Tracke
 		if c.Hooks.Transform != nil {
 			ev = c.Hooks.Transform(ev)
 		}
-		p.apply(ev)
+		p.applyAt(ev, ts)
 		t.Observe(ev)
 		if c.Hooks.Observe != nil {
 			c.Hooks.Observe(ev, p)

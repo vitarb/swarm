@@ -20,6 +20,17 @@ type Config struct {
 	// all nodes. Absent or 0 means no cap.
 	MaxConcurrent map[string]int
 
+	// Models holds machine-configured 4-axis operational profiles keyed by
+	// "<harness>:<canonical_selector>".
+	Models map[string]api.ModelProfile
+
+	// Scheduler configures ETA scoring and optional bounded voluntary waiting.
+	Scheduler api.SchedulerPolicy
+
+	// ReloadPolicy, if set, loads and validates a fresh server PolicySnapshot
+	// on POST /v1/config/reload or SIGHUP without restarting the server.
+	ReloadPolicy func() (PolicySnapshot, error)
+
 	// HasCommit reports whether the object store holds a commit. CreateRun
 	// refuses a base it does not hold. Nil skips the check.
 	HasCommit func(model.GitHash) bool

@@ -176,6 +176,10 @@ func (c *Config) walk(o Origin, t *entry, m map[string]any, path []string, bad *
 					if _, seen := c.flows[name]; !seen {
 						c.flows[name] = o // even an empty table declares a flow preset
 					}
+				} else if len(p) == 3 && p[0] == "server" && p[1] == "models" {
+					if _, seen := c.serverModels[name]; !seen {
+						c.serverModels[name] = o // track even empty [server.models."..."] tables so validation rejects them
+					}
 				}
 			}
 			c.walk(o, e, v.(map[string]any), p, bad)

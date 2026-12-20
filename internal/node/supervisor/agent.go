@@ -36,7 +36,11 @@ func (r *run) readStream(rd io.Reader, driver stream.Driver, events io.Writer) {
 		},
 	}
 	// A read error is the pipe closed after the grace: keep what was read.
-	r.tracker, r.outcome, _ = c.Consume(rd, stream.NewProgress(r.job.Harness, r.res.Started))
+	start := r.jobStarted
+	if start.IsZero() {
+		start = r.res.Started
+	}
+	r.tracker, r.outcome, _ = c.Consume(rd, stream.NewProgress(r.job.Harness, start))
 }
 
 // scrubLine scrubs a stdout line before the driver parses it, because a
@@ -95,6 +99,10 @@ func (r *run) judgeAgent(exit int, terminated bool) {
 	out := r.outcome
 	r.res.Usage = modelUsage(out.Usage)
 	r.res.Metrics.Turns, r.res.Metrics.ToolCalls, r.res.Metrics.ToolErrors = out.TurnCount, out.ToolCalls, r.toolErrors
+	r.res.Metrics.AgentMS = r.agentMS
+	r.res.Metrics.ToolMS = out.ToolMS
+	r.res.Metrics.ToolTimingComplete = out.ToolTimingComplete
+	r.res.Metrics.FirstEventMS = out.FirstEventMS
 	if out.FinalText != "" {
 		r.res.Answer = r.writeAnswer(out.FinalText)
 	}

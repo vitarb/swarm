@@ -79,6 +79,7 @@ func (e *Engine) prune(gone []*runState) Pruned {
 	for _, rs := range gone {
 		dropped[rs] = true
 		delete(e.runs, rs.id)
+		e.obs.evictRun(rs.id)
 		e.feeds.remove(rs.id)
 		p.Runs = append(p.Runs, rs.id)
 		for _, t := range rs.run.Tasks {

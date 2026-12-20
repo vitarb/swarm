@@ -44,9 +44,17 @@ type inferenceSlot struct {
 	summary *api.SummaryResult
 }
 
-func (a *attempt) usesSummaryModel() bool {
+// usesSummaryModelLocked reports whether a uses or GPU-conflicts with the
+// node's opportunistic summary model. Caller holds a.n.mu.
+func (a *attempt) usesSummaryModelLocked() bool {
 	selector := a.n.o.Config.SummaryModel
-	return selector != "" && a.asg.Task.Harness == "pi" && api.PiUsesModel(selector, a.asg.Task.Model)
+	if selector == "" || a.asg.Task.Harness != "pi" {
+		return false
+	}
+	if api.PiUsesModel(selector, a.asg.Task.Model) {
+		return true
+	}
+	return api.ModelsConflictGPU(a.n.topology, selector, a.asg.Task.Model)
 }
 
 func (n *Node) offerInference(resp *api.PollResponse) {
@@ -90,7 +98,7 @@ func (n *Node) offerInference(resp *api.PollResponse) {
 	// first so setWaiting can cancel it even after this local recheck.
 	var peers []*attempt
 	for _, a := range n.attempts {
-		if a.usesSummaryModel() {
+		if a.usesSummaryModelLocked() {
 			peers = append(peers, a)
 		}
 	}

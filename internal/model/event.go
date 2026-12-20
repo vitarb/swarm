@@ -315,13 +315,17 @@ type Usage struct {
 }
 
 type Metrics struct {
-	DurationMS    int64   `json:"duration_ms"`
-	CPUSeconds    float64 `json:"cpu_seconds,omitempty"`
-	PeakMemoryMiB int     `json:"peak_memory_mib,omitempty"`
-	Turns         int     `json:"turns,omitempty"`
-	ToolCalls     int     `json:"tool_calls,omitempty"`
-	ToolErrors    int     `json:"tool_errors,omitempty"`
-	Partial       bool    `json:"partial,omitempty"`
+	DurationMS         int64   `json:"duration_ms"`
+	AgentMS            *int64  `json:"agent_ms,omitempty"`             // harness execution duration excluding dependency setup
+	ToolMS             *int64  `json:"tool_ms,omitempty"`              // exact union of active tool execution spans
+	ToolTimingComplete bool    `json:"tool_timing_complete,omitempty"` // true when all tool spans balanced without truncation/orphans
+	FirstEventMS       *int64  `json:"first_event_ms,omitempty"`       // ms from harness launch to first stdout line
+	CPUSeconds         float64 `json:"cpu_seconds,omitempty"`
+	PeakMemoryMiB      int     `json:"peak_memory_mib,omitempty"`
+	Turns              int     `json:"turns,omitempty"`
+	ToolCalls          int     `json:"tool_calls,omitempty"`
+	ToolErrors         int     `json:"tool_errors,omitempty"`
+	Partial            bool    `json:"partial,omitempty"`
 }
 
 // Patch is the cumulative diff from the run base to the result tree.

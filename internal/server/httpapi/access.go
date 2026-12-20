@@ -297,6 +297,11 @@ func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 // imported.
 func (s *Server) SetUI(h http.Handler) { s.ui.Store(&h) }
 
+// ReloadPolicy triggers a validated server policy reload (used by SIGHUP).
+func (s *Server) ReloadPolicy() (api.ConfigReloadResponse, error) {
+	return s.eng.ReloadPolicy()
+}
+
 // uiRoute serves the dashboard's own paths.
 func (s *Server) uiRoute(w http.ResponseWriter, r *http.Request) {
 	if ui := s.ui.Load(); ui != nil {

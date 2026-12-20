@@ -42,7 +42,7 @@ func codexItem(typ string, item object) []Event {
 	case "command_execution":
 		return []Event{codexCommand(started, item)}
 	case "file_change":
-		ev := Event{Kind: KindToolEnd, ToolName: "file_change", Summary: "file_change: " + changedPaths(item), RawType: typ}
+		ev := Event{Kind: KindToolEnd, ToolName: "file_change", ToolCallID: str(item, "id"), Summary: "file_change: " + changedPaths(item), RawType: typ}
 		if started {
 			ev.Kind = KindToolStart
 		}
@@ -87,7 +87,7 @@ func codexCommand(started bool, item object) Event {
 		command = unwrapShellCommand(command)
 	}
 	summary := shellPreview(command)
-	ev := Event{Kind: KindToolStart, ToolName: "shell", Summary: summary, RawType: "item.started"}
+	ev := Event{Kind: KindToolStart, ToolName: "shell", ToolCallID: str(item, "id"), Summary: summary, RawType: "item.started"}
 	if started {
 		// A heredoc file write inside the command previews its code live.
 		ev.File, ev.Code = extractBashHeredocPreview(command)

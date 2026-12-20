@@ -349,6 +349,22 @@ func (s *Server) applied(w http.ResponseWriter, r *http.Request) {
 	s.seq(w, r, seq, err)
 }
 
+func (s *Server) economics(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	runID := model.RunID(q.Get(api.ParamRun))
+	repoKey := q.Get(api.ParamRepoKey)
+	reply(w, s.eng.Economics(runID, repoKey))
+}
+
+func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.eng.ReloadPolicy()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, resp)
+}
+
 func (s *Server) seq(w http.ResponseWriter, r *http.Request, seq uint64, err error) {
 	if err != nil {
 		s.fail(w, r, err)

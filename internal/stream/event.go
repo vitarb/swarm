@@ -25,14 +25,15 @@ const (
 // Event is one normalized occurrence in a harness stream. A vendor line can
 // produce several (a Claude assistant turn with thinking, tools and text).
 type Event struct {
-	Kind     Kind
-	Summary  string // one line for live progress
-	ToolName string
-	File     string // target file path when a tool writes or edits a file
-	Code     string // bounded code snippet for live TUI preview
-	Text     string // full message text, result text or error detail
-	IsError  bool
-	Usage    *Usage // nil when the line reported no token counts
+	Kind       Kind
+	Summary    string // one line for live progress
+	ToolName   string
+	ToolCallID string // optional per-call identity pairing KindToolStart with KindToolEnd
+	File       string // target file path when a tool writes or edits a file
+	Code       string // bounded code snippet for live TUI preview
+	Text       string // full message text, result text or error detail
+	IsError    bool
+	Usage      *Usage // nil when the line reported no token counts
 	// UsageDelta marks Usage as one turn's spend, added to the running total.
 	// Otherwise it is a cumulative report whose counters replace the total's.
 	// (Cumulative is the common case, so it is the zero value.)
@@ -142,14 +143,16 @@ func usageOrNil(u Usage) *Usage {
 
 // Outcome summarizes a consumed stream.
 type Outcome struct {
-	FinalText     string // last result text, else last message text, trimmed
-	ResultIsError bool
-	LastErrorMsg  string
-	Usage         Usage
-	TurnCount     int
-	ToolCalls     int
-	FirstEventMS  *int64 // ms from start to the first stdout line; nil if none
-	LastToolName  string
-	Phase         string
-	LastAction    string
+	FinalText          string // last result text, else last message text, trimmed
+	ResultIsError      bool
+	LastErrorMsg       string
+	Usage              Usage
+	TurnCount          int
+	ToolCalls          int
+	FirstEventMS       *int64 // ms from start to the first stdout line; nil if none
+	ToolMS             *int64 // exact union of active tool execution spans; nil if unmeasured
+	ToolTimingComplete bool   // true when all tool spans paired cleanly without truncation/orphans
+	LastToolName       string
+	Phase              string
+	LastAction         string
 }

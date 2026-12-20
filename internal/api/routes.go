@@ -65,6 +65,8 @@ const (
 	ParamHave    = "have" // repeated
 	ParamRepo    = "repo"
 	ParamSince   = "since"
+	ParamRun     = "run"
+	ParamDays    = "days"
 	ParamOS      = "os"
 	ParamArch    = "arch"
 )
@@ -102,16 +104,18 @@ var (
 	RouteBundleGet   = Route{"GET", "/v1/git/bundle"}   // ?want&have... → raw bundle
 
 	// Runs.
-	RouteRunCreate   = Route{"POST", "/v1/runs"}               // CreateRunRequest → CreateRunResponse
-	RouteRuns        = Route{"GET", "/v1/runs"}                // ?session → []RunSummary
-	RouteRun         = Route{"GET", "/v1/runs/{run}"}          // ?after&wait → RunView with Version > after
-	RouteRunEvents   = Route{"GET", "/v1/runs/{run}/events"}   // ?after&wait → EventsResponse
-	RouteRunTitle    = Route{"POST", "/v1/runs/{run}/title"}   // opportunistic display label, no body
-	RouteRunSummary  = Route{"POST", "/v1/runs/{run}/summary"} // sourced observation, no body
-	RouteRunClose    = Route{"POST", "/v1/runs/{run}/close"}   // CloseRunRequest → SeqResponse
-	RouteMemberJoin  = Route{"POST", "/v1/runs/{run}/members"}
-	RouteMemberLeave = Route{"POST", "/v1/runs/{run}/members/{member}/leave"}
-	RouteStats       = Route{"GET", "/v1/stats"} // ?repo&since → StatsResponse
+	RouteRunCreate    = Route{"POST", "/v1/runs"}               // CreateRunRequest → CreateRunResponse
+	RouteRuns         = Route{"GET", "/v1/runs"}                // ?session → []RunSummary
+	RouteRun          = Route{"GET", "/v1/runs/{run}"}          // ?after&wait → RunView with Version > after
+	RouteRunEvents    = Route{"GET", "/v1/runs/{run}/events"}   // ?after&wait → EventsResponse
+	RouteRunTitle     = Route{"POST", "/v1/runs/{run}/title"}   // opportunistic display label, no body
+	RouteRunSummary   = Route{"POST", "/v1/runs/{run}/summary"} // sourced observation, no body
+	RouteRunClose     = Route{"POST", "/v1/runs/{run}/close"}   // CloseRunRequest → SeqResponse
+	RouteMemberJoin   = Route{"POST", "/v1/runs/{run}/members"}
+	RouteMemberLeave  = Route{"POST", "/v1/runs/{run}/members/{member}/leave"}
+	RouteStats        = Route{"GET", "/v1/stats"}          // ?repo&since → StatsResponse
+	RouteEconomics    = Route{"GET", "/v1/economics"}      // ?run&repo_key → EconomicsResponse
+	RouteConfigReload = Route{"POST", "/v1/config/reload"} // → ConfigReloadResponse
 
 	// Tasks.
 	RouteTasks      = Route{"POST", "/v1/runs/{run}/tasks"}               // DeclareRequest → DeclareResponse
@@ -140,7 +144,7 @@ var Routes = []Route{
 	RouteArtifactPut, RouteArtifactGet, RouteArtifactHead,
 	RouteGitHave, RouteGitAncestry, RouteBundlePut, RouteBundleGet,
 	RouteRunCreate, RouteRuns, RouteRun, RouteRunEvents, RouteRunTitle, RouteRunSummary, RouteRunClose,
-	RouteMemberJoin, RouteMemberLeave, RouteStats,
+	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteConfigReload,
 	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskRetry,
 	RouteMessages, RouteApplied,
 	RouteLeaseAcquire, RouteLeases, RouteLeaseRenew, RouteLeaseBind, RouteLeaseRelease,

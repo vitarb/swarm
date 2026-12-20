@@ -75,22 +75,22 @@ func PlaceWithLeases(wants []Want, holds []Holding, nodes []Offer, maxConcurrent
 			plan.Missed[w.Attempt] = Miss{Reason: why}
 			continue
 		}
-		// A retry waits for a node it has not failed on rather than go back to
-		// one it has; only when there is none may it use one again.
-		cand := untried(w, feasible)
-		if len(cand) == 0 {
-			cand = feasible
-		}
-		// Never place onto a candidate whose probed local model is confirmed offline
-		// (ECONNREFUSED or unloaded); hold pending until a ready/sleeping candidate
-		// frees up or a local model comes online.
-		onlineCands, offlineWhy := assessOnlineCandidates(w, cand)
-		if len(onlineCands) == 0 {
+		// Filter confirmed offline candidates BEFORE retry avoidance so an
+		// untried node with an offline model never traps a retry when a
+		// previously tried node is online and usable.
+		allOnline, offlineWhy := assessOnlineCandidates(w, feasible)
+		if len(allOnline) == 0 {
 			plan.Missed[w.Attempt] = Miss{
 				Reason:  offlineWhy,
 				Starved: true,
 			}
 			continue
+		}
+		onlineCands := slices.DeleteFunc(slices.Clone(allOnline), func(c candidate) bool {
+			return w.Avoid[c.node.ID]
+		})
+		if len(onlineCands) == 0 {
+			onlineCands = allOnline
 		}
 		fitCands := slices.DeleteFunc(slices.Clone(onlineCands), func(c candidate) bool {
 			return c.node.Updating || !ld.fitsConcrete(c.node, w, c.concrete)
@@ -98,41 +98,81 @@ func PlaceWithLeases(wants []Want, holds []Holding, nodes []Offer, maxConcurrent
 		if len(fitCands) == 0 {
 			onlineNodes := uniqueCandidateNodes(onlineCands)
 			updating := slices.ContainsFunc(onlineNodes, func(n Offer) bool { return n.Updating })
-			// An idle updating node is actively downloading/restarting and will
-			// return shortly; a node holding executing attempts will free up.
-			// A node holding ONLY waiting attempts (e.g. a waiting parent) while
-			// updating cannot update and cannot accept its child -> starved!
-			idleUpdating := slices.ContainsFunc(onlineNodes, func(n Offer) bool {
-				return n.Updating && !n.UpdateStalled && ld.tasks[n.ID] == 0 && ld.waiting[n.ID] == 0
-			})
+			anyCanDrain := false
+			var gpuReasons []string
+			seenGPU := map[string]bool{}
+			for _, c := range onlineCands {
+				if c.node.Updating {
+					if (!c.node.UpdateStalled && ld.tasks[c.node.ID] == 0 && ld.waiting[c.node.ID] == 0) || ld.tasks[c.node.ID] > 0 {
+						anyCanDrain = true
+					}
+					continue
+				}
+				if _, locked := ld.exclusiveNodes[c.node.ID]; locked {
+					anyCanDrain = true
+					continue
+				}
+				if gb := assessGPUConflict(c.node, ld, c.concrete); gb.blocked {
+					if gb.canDrain {
+						anyCanDrain = true
+					}
+					if gb.reason != "" && !seenGPU[gb.reason] {
+						seenGPU[gb.reason] = true
+						gpuReasons = append(gpuReasons, gb.reason)
+					}
+					continue
+				}
+				if !ld.fitsCapacity(c.node, w) {
+					if ld.tasks[c.node.ID] > 0 {
+						anyCanDrain = true
+					}
+					continue
+				}
+				if c.concrete != "" {
+					nm := nodeModel{c.node.ID, c.concrete}
+					limit := c.node.Info.ModelLimits[c.concrete]
+					if limit == 0 && len(ld.modelLeases[nm]) > 0 {
+						limit = c.node.Info.MaxTasks
+					}
+					if limit > 0 {
+						if len(ld.modelLeases[nm]) > 0 && ld.projectedCommittedModelSlots(c.node.ID, c.concrete, w.Run) > limit {
+							anyCanDrain = true
+							continue
+						}
+						if ld.nodeModel[nm] >= limit && ld.nodeModel[nm] > 0 {
+							anyCanDrain = true
+							continue
+						}
+					}
+				}
+			}
 			reason := ld.capacityReason(onlineNodes, onlineCands, w)
-			leaseBlocked := false
 			if updating && !slices.ContainsFunc(onlineNodes, func(n Offer) bool { return !n.Updating }) {
 				reason = "waiting for " + nodeNames(onlineNodes) + " to finish updating"
 			} else if lReason := ld.leaseBlockReason(onlineCands, w); lReason != "" {
 				reason = lReason
-				leaseBlocked = true
+			} else if len(gpuReasons) > 0 {
+				slices.Sort(gpuReasons)
+				reason = "waiting: " + strings.Join(gpuReasons, "; ")
 			} else if mReason := ld.modelCapReason(onlineCands, w); mReason != "" {
 				reason = mReason
 			}
-			if len(onlineNodes) < len(cand) {
-				onlineSet := map[model.NodeID]bool{}
-				for _, n := range onlineNodes {
-					onlineSet[n.ID] = true
+			onlineSet := map[model.NodeID]bool{}
+			for _, n := range onlineNodes {
+				onlineSet[n.ID] = true
+			}
+			var off []Offer
+			for _, n := range feasible {
+				if !onlineSet[n.ID] && !w.Avoid[n.ID] {
+					off = append(off, n)
 				}
-				var off []Offer
-				for _, n := range cand {
-					if !onlineSet[n.ID] {
-						off = append(off, n)
-					}
-				}
-				if len(off) > 0 {
-					reason += fmt.Sprintf(" (model offline on %s)", nodeNames(off))
-				}
+			}
+			if len(off) > 0 {
+				reason += fmt.Sprintf(" (model offline on %s)", nodeNames(off))
 			}
 			plan.Missed[w.Attempt] = Miss{
 				Reason:  reason,
-				Starved: !ld.busy(onlineNodes) && !idleUpdating && !leaseBlocked,
+				Starved: !anyCanDrain,
 			}
 			continue
 		}
@@ -303,6 +343,7 @@ type load struct {
 	nodeHarness    map[nodeHarnessKey]int
 	models         map[nodeModel]int    // warm inference slot accounting (Pi + external busy)
 	nodeModel      map[nodeModel]int    // Swarm executing attempts per exact selector (node.model.<sel>.max_concurrent)
+	waitingModels  map[nodeModel]int    // waiting parents retaining anti-conflict GPU model affinity
 	runNodeModel   map[runNodeModel]int // executing attempts per (run, node, concrete_model)
 	exclusiveNodes map[model.NodeID]api.Lease
 	extReserved    map[nodeModel]int
@@ -337,7 +378,8 @@ func newLoadWithLeases(holds []Holding, leases []api.Lease) *load {
 		cpu: map[model.NodeID]float64{}, mem: map[model.NodeID]int{}, tasks: map[model.NodeID]int{},
 		waiting: map[model.NodeID]int{}, runs: map[model.RunID]int{}, harness: map[string]int{},
 		nodeHarness: map[nodeHarnessKey]int{}, models: map[nodeModel]int{}, nodeModel: map[nodeModel]int{},
-		runNodeModel: map[runNodeModel]int{}, exclusiveNodes: map[model.NodeID]api.Lease{},
+		waitingModels: map[nodeModel]int{},
+		runNodeModel:  map[runNodeModel]int{}, exclusiveNodes: map[model.NodeID]api.Lease{},
 		extReserved: map[nodeModel]int{}, runReserved: map[runNodeModel]int{}, modelLeases: map[nodeModel][]api.Lease{},
 	}
 	for _, h := range holds {
@@ -366,6 +408,12 @@ func (ld *load) add(h Holding) {
 	ld.mem[h.Node] += h.Res.MemoryMiB
 	if h.Waiting {
 		ld.waiting[h.Node]++
+		// Waiting parents release execution/same-model slots so their children
+		// can run, but retain GPU affinity so a conflicting local model cannot
+		// displace the model they will resume calling without readmission.
+		if h.Harness == "pi" && h.Model != "" {
+			ld.waitingModels[nodeModel{h.Node, h.Model}]++
+		}
 		return
 	}
 	ld.cpu[h.Node] += h.Res.CPU
@@ -448,6 +496,9 @@ func (ld *load) capped(w Want, maxConcurrent map[string]int) string {
 // means no slot limit, and so does a harness or model max_concurrent of 0.
 func (ld *load) fitsConcrete(n Offer, w Want, concrete string) bool {
 	if _, locked := ld.exclusiveNodes[n.ID]; locked {
+		return false
+	}
+	if assessGPUConflict(n, ld, concrete).blocked {
 		return false
 	}
 	if !ld.fitsCapacity(n, w) {

@@ -88,6 +88,7 @@ type Node struct {
 	mu           sync.Mutex
 	attempts     map[model.AttemptID]*attempt
 	models       []api.InferenceModel
+	topology     map[string]api.ModelTopology
 	inference    *inferenceSlot
 	buildCacheMu sync.Mutex
 }

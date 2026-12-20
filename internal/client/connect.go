@@ -281,6 +281,33 @@ func StopServer(ctx context.Context, cfg *config.Config, getenv func(string) str
 	return true, shutdown(ctx, probe, h)
 }
 
+// ReloadServerConfig asks the configured running server to reload its
+// machine-only [server.models] and [server.scheduler] policy without
+// auto-starting a daemon.
+func ReloadServerConfig(ctx context.Context, cfg *config.Config, getenv func(string) string) (*api.ConfigReloadResponse, error) {
+	addr := cfg.Client.Server
+	local := loopback(addr)
+	token, err := readToken(cfg, getenv)
+	if err != nil {
+		if !local || isWorkerEnrolled(cfg, getenv) {
+			return nil, err
+		}
+		token = "" // the server admits admin calls from loopback without a token unless require_auth=true
+	}
+	cl, err := api.New(addr, token, api.WithTimeout(10*time.Second))
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cl.ReloadConfig(ctx)
+	if err != nil {
+		if refused(err) {
+			return nil, fmt.Errorf("no swarm server is running at %s", addr)
+		}
+		return nil, err
+	}
+	return resp, nil
+}
+
 // shutdown asks a running server to exit and waits until it has: its
 // process is gone and its address refuses connections, or answers from
 // another process (a waiting Lead may start the next one at once), so a new
