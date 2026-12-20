@@ -587,6 +587,16 @@ func (c *cli) inspect(lf *leadFlags, r client.InspectRequest) int {
 		return c.fail(err)
 	}
 	if lf.json {
+		if in.Agent != nil {
+			atts := in.Attempts
+			if atts == nil {
+				atts = []client.Attempt{}
+			}
+			return c.emit(struct {
+				Agent    *client.Agent    `json:"agent"`
+				Attempts []client.Attempt `json:"attempts"`
+			}{in.Agent, atts})
+		}
 		return c.emit(in)
 	}
 	switch {

@@ -83,7 +83,7 @@ func TestFleetInfosAndResolvedModelProjection(t *testing.T) {
 	if ag.Model != "qwen4" || ag.ResolvedModel != "qwen4-local/qwen4-35b-mxfp8" {
 		t.Fatalf("projected agent model=%q resolved=%q", ag.Model, ag.ResolvedModel)
 	}
-	ats := attempts(run, run.Tasks["w1"])
+	ats := attempts(&api.RunView{Run: run}, run.Tasks["w1"], run.Created)
 	if len(ats) != 1 || ats[0].Model != "qwen4-local/qwen4-35b-mxfp8" || ats[0].RequestedModel != "qwen4" {
 		t.Fatalf("projected attempts = %+v", ats)
 	}

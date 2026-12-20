@@ -674,11 +674,13 @@ func TestAttempts(t *testing.T) {
 		f.Error = &model.Failure{Code: model.FailUnschedulable, Message: "no node has claude installed"}
 	})
 	b.finish(b.attempt("a1", model.PhaseRunning), model.OutcomeFailed, func(f *model.AttemptFinished) { f.Exit = exit(7) })
-	got := attempts(b.run, b.run.Tasks["a1"])
+	got := attempts(&api.RunView{Run: b.run}, b.run.Tasks["a1"], b.now)
 	baseShort := shortCommit(b.run.Base.Commit)
+	qOneSec := int64(1000)
+	dur42 := int64(42000)
 	want := []Attempt{
-		{N: 1, ID: "r1-1", SpecRev: 2, Harness: "fake", CPU: 1, MemoryMiB: 256, TimeoutSeconds: 120, EffectiveBase: baseShort, Outcome: "failed", Reason: "no node has claude installed"},
-		{N: 2, ID: "r1-2", SpecRev: 2, Harness: "fake", CPU: 1, MemoryMiB: 256, TimeoutSeconds: 120, EffectiveBase: baseShort, Node: "n1", Outcome: "failed", Exit: exit(7), Seconds: 42},
+		{N: 1, ID: "r1-1", SpecRev: 2, Cause: model.CauseInitial, Harness: "fake", CPU: 1, MemoryMiB: 256, TimeoutSeconds: 120, EffectiveBase: baseShort, Phase: "finished", Outcome: "failed", ErrorCode: model.FailUnschedulable, CreatedAt: b.run.Tasks["a1"].Attempts[0].Created, FinishedAt: b.run.Tasks["a1"].Attempts[0].Finished, Reason: "no node has claude installed"},
+		{N: 2, ID: "r1-2", SpecRev: 2, Cause: model.CauseInitial, Harness: "fake", CPU: 1, MemoryMiB: 256, TimeoutSeconds: 120, EffectiveBase: baseShort, Node: "n1", Phase: "finished", Outcome: "failed", Exit: exit(7), CreatedAt: b.run.Tasks["a1"].Attempts[1].Created, PlacedAt: b.run.Tasks["a1"].Attempts[1].Placed, StartedAt: b.run.Tasks["a1"].Attempts[1].Started, FinishedAt: b.run.Tasks["a1"].Attempts[1].Finished, QueueMS: &qOneSec, DurationMS: &dur42, Seconds: 42},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("attempts\n got %+v\nwant %+v", got, want)

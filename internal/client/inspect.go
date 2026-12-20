@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
@@ -68,7 +69,7 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 	switch view {
 	case ViewStatus:
 		ag := s.agentOf(ctx, f)
-		return &Inspection{Agent: &ag, Attempts: attempts(f.view.Run, f.task)}, nil
+		return &Inspection{Agent: &ag, Attempts: attempts(f.view, f.task, s.now())}, nil
 	case ViewPrompt:
 		spec := f.task.Spec
 		if r.Attempt > 0 && a != nil {
@@ -132,7 +133,8 @@ func (s *Session) artifactView(ctx context.Context, d model.Digest, max int) (*I
 }
 
 // attempts lists every attempt's spec, execution metadata, and outcome.
-func attempts(run *model.Run, t *model.Task) []Attempt {
+func attempts(v *api.RunView, t *model.Task, now time.Time) []Attempt {
+	run := v.Run
 	out := []Attempt{}
 	for _, a := range t.Attempts {
 		spec := t.SpecAt(a.SpecRev)
@@ -157,6 +159,7 @@ func attempts(run *model.Run, t *model.Task) []Attempt {
 			N:              a.N,
 			ID:             string(a.ID),
 			SpecRev:        a.SpecRev,
+			Cause:          a.Cause,
 			Role:           spec.Role,
 			Harness:        spec.Harness,
 			Model:          resolvedModel,
@@ -168,11 +171,29 @@ func attempts(run *model.Run, t *model.Task) []Attempt {
 			EffectiveBase:  effBase,
 			Demoted:        demoted,
 			Node:           string(a.Node),
+			Phase:          string(a.Phase),
 			Outcome:        string(a.Phase),
+			CreatedAt:      a.Created,
+			PlacedAt:       a.Placed,
+			StartedAt:      a.Started,
+			FinishedAt:     a.Finished,
 		}
+		if !a.Placed.IsZero() && !a.Created.IsZero() {
+			qms := max(int64(0), a.Placed.Sub(a.Created).Milliseconds())
+			at.QueueMS = &qms
+		}
+		if a.Lost != nil {
+			at.Lost = true
+			lt := a.Lost.Time
+			at.LostAt = &lt
+		}
+		live := v.Live[a.ID]
 		if r := a.Result; r != nil {
 			at.Outcome = string(r.Outcome)
 			at.Exit = r.Exit
+			if r.Error != nil {
+				at.ErrorCode = r.Error.Code
+			}
 			if r.Outcome != model.OutcomeDone {
 				why := failure(outcomeState(r.Outcome), a, spec.Resources)
 				if why != string(r.Outcome) && (r.Exit == nil || why != fmt.Sprintf("exit %d", *r.Exit)) {
@@ -180,8 +201,65 @@ func attempts(run *model.Run, t *model.Task) []Attempt {
 				}
 			}
 			if !a.Started.IsZero() {
-				at.Seconds = int(r.Metrics.DurationMS / 1000)
+				dms := r.Metrics.DurationMS
+				if dms == 0 && !a.Finished.IsZero() {
+					dms = max(int64(0), a.Finished.Sub(a.Started).Milliseconds())
+				}
+				at.DurationMS = &dms
+				at.Seconds = int(dms / 1000)
 			}
+			at.Turns = r.Metrics.Turns
+			at.ToolCalls = r.Metrics.ToolCalls
+			at.ToolErrors = r.Metrics.ToolErrors
+			at.MetricsPartial = r.Metrics.Partial
+			if r.Metrics.CPUSeconds > 0 {
+				cpu := r.Metrics.CPUSeconds
+				at.CPUSeconds = &cpu
+			}
+			if r.Metrics.PeakMemoryMiB > 0 {
+				mem := r.Metrics.PeakMemoryMiB
+				at.PeakMemoryMiB = &mem
+			}
+			if a.HasPatch() {
+				at.PatchSHA = string(r.Patch.Digest)
+			}
+			if r.Result != "" {
+				at.ResultSHA = string(r.Result)
+			}
+			if len(r.Published) > 0 {
+				at.Published = make([]string, len(r.Published))
+				for i, pf := range r.Published {
+					at.Published[i] = pf.Path
+				}
+			}
+		} else if a.Active() {
+			if !a.Started.IsZero() && !now.IsZero() {
+				dms := max(int64(0), now.Sub(a.Started).Milliseconds())
+				at.DurationMS = &dms
+				at.Seconds = int(dms / 1000)
+			}
+			p := live.Progress
+			at.Turns = p.Turns
+			at.ToolCalls = p.ToolCalls
+			at.ToolErrors = p.ToolErrors
+			if p.CPUSeconds > 0 {
+				cpu := p.CPUSeconds
+				at.CPUSeconds = &cpu
+				at.MetricsPartial = true
+			}
+			if p.PeakMemoryMiB > 0 {
+				mem := p.PeakMemoryMiB
+				at.PeakMemoryMiB = &mem
+				at.MetricsPartial = true
+			}
+			if p.Turns > 0 || p.ToolCalls > 0 || p.ToolErrors > 0 {
+				at.MetricsPartial = true
+			}
+		}
+		u, partial, reported := api.AttemptUsage(spec.Harness, a, live)
+		at.Tokens, at.TokenPartial, at.TokenReported = u.Total(), partial, reported
+		if reported || u.NonZero() {
+			at.Usage = &u
 		}
 		if a.Lost != nil && at.Reason == "" {
 			at.Reason = "its node lost it"

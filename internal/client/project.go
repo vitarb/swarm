@@ -118,6 +118,12 @@ func projectAgent(v *api.RunView, t *model.Task, answers map[model.Digest]answer
 		ag.Checks = checksOf(v, t)
 	}
 	ag.Settled = settledTask(run, t, ag.Checks)
+	for _, att := range t.Attempts {
+		if att.Active() && att.Lost == nil {
+			ag.HasActiveAttempts = true
+			break
+		}
+	}
 	ag.Why = why(v, t, a, ag.Checks, h)
 	if t.State.Terminal() && t.State != model.StateDone && t.Cancelled == nil && t.Accepted == nil {
 		_, ag.RetryBlocked = run.CanRetry(t)

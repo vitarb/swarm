@@ -108,6 +108,19 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 				res.Agents = append(res.Agents, ag)
 			}
 		}
+		if s.attempt == nil {
+			for _, item := range focused.Run.LeadAttention() {
+				ai := AttentionItem{
+					Kind:  item.Kind,
+					Agent: string(item.Agent),
+					Check: item.Check,
+				}
+				if item.Question != nil {
+					ai.QuestionID = item.Question.ID
+				}
+				res.Attention = append(res.Attention, ai)
+			}
+		}
 		if s.attempt == nil && op.memberID != "" {
 			res.PeerUpdates, _ = peerUpdatesFor(focused.Run, op.memberID, cur.seenPeerSeq(focused.Run.ID, op.memberID))
 			if sm := focused.Run.Members[op.memberID]; sm != nil && sm.Left == nil && len(sm.Scope) > 0 {

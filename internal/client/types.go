@@ -243,6 +243,14 @@ type BudgetInfo struct {
 	MaxDepth          int `json:"max_depth"`
 }
 
+// AttentionItem summarizes one unresolved Lead action on the focused run.
+type AttentionItem struct {
+	Kind       string `json:"kind"` // question, gate, failed, check, unapplied
+	Agent      string `json:"agent"`
+	Check      string `json:"check,omitempty"`
+	QuestionID string `json:"question_id,omitempty"`
+}
+
 // StatusResult is the unified structured status view shared by `swarm status --json`
 // and MCP `swarm_status`.
 type StatusResult struct {
@@ -257,6 +265,7 @@ type StatusResult struct {
 	Overlaps          []model.ScopeOverlap `json:"overlaps,omitempty"`
 	OverlapsTruncated bool                 `json:"overlaps_truncated,omitempty"`
 	UnreadMessages    []Message            `json:"unread_messages,omitempty"`
+	Attention         []AttentionItem      `json:"attention,omitempty"`
 	Agents            []Agent              `json:"agents"`
 	Peers             []api.PeerRef        `json:"peers,omitempty"`
 	Roles             []RoleInfo           `json:"roles,omitempty"`
@@ -555,6 +564,9 @@ type Agent struct {
 	// Settled: nothing more will happen on its own. The agent has finished
 	// and so have its checks, or it is blocked on a dead upstream task.
 	Settled bool `json:"settled"`
+	// HasActiveAttempts is true while any non-lost attempt of this task has not
+	// yet delivered its terminal receipt (including after cancellation).
+	HasActiveAttempts bool `json:"has_active_attempts,omitempty"`
 	// Why says, in one line, why it is not running yet or why it did not
 	// end as done.
 	Why          string `json:"why,omitempty"`
@@ -732,27 +744,51 @@ type Inspection struct {
 	Bytes     int64     `json:"bytes,omitempty"` // the full size when truncated
 }
 
-// Attempt is one run of an agent. An agent has several after retries, or
-// when a node was lost under it.
+// Attempt is the canonical per-attempt receipt for one execution of an agent.
+// An agent has several after retries, or when a node was lost under it.
 type Attempt struct {
-	N              int      `json:"n"`
-	ID             string   `json:"id,omitempty"`
-	SpecRev        uint64   `json:"spec_rev,omitempty"`
-	Role           string   `json:"role,omitempty"`
-	Harness        string   `json:"harness,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	RequestedModel string   `json:"requested_model,omitempty"` // logical alias requested when Model resolved to a concrete selector
-	Effort         string   `json:"effort,omitempty"`
-	CPU            float64  `json:"cpu,omitempty"`
-	MemoryMiB      int      `json:"memory_mib,omitempty"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
-	EffectiveBase  string   `json:"effective_base,omitempty"`
-	Demoted        []string `json:"demoted,omitempty"`
-	Node           string   `json:"node,omitempty"`
-	Outcome        string   `json:"outcome"` // done, failed, timed_out, ...; its phase while it runs
-	Exit           *int     `json:"exit,omitempty"`
-	Seconds        int      `json:"seconds,omitempty"` // how long it ran; absent when it never started
-	Reason         string   `json:"reason,omitempty"`  // why it did not end done, when there is more to say
+	N              int             `json:"n"`
+	ID             string          `json:"id,omitempty"`
+	SpecRev        uint64          `json:"spec_rev,omitempty"`
+	Cause          string          `json:"cause,omitempty"`
+	Role           string          `json:"role,omitempty"`
+	Harness        string          `json:"harness,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	RequestedModel string          `json:"requested_model,omitempty"` // logical alias requested when Model resolved to a concrete selector
+	Effort         string          `json:"effort,omitempty"`
+	CPU            float64         `json:"cpu,omitempty"`
+	MemoryMiB      int             `json:"memory_mib,omitempty"`
+	TimeoutSeconds int             `json:"timeout_seconds,omitempty"`
+	EffectiveBase  string          `json:"effective_base,omitempty"`
+	Demoted        []string        `json:"demoted,omitempty"`
+	Node           string          `json:"node,omitempty"`
+	Phase          string          `json:"phase,omitempty"` // created, placed, running, finished
+	Outcome        string          `json:"outcome"`         // done, failed, timed_out, ...; its phase while it runs
+	ErrorCode      string          `json:"error_code,omitempty"`
+	Exit           *int            `json:"exit,omitempty"`
+	Lost           bool            `json:"lost,omitempty"`
+	LostAt         *time.Time      `json:"lost_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at,omitzero"`
+	PlacedAt       time.Time       `json:"placed_at,omitzero"`
+	StartedAt      time.Time       `json:"started_at,omitzero"`
+	FinishedAt     time.Time       `json:"finished_at,omitzero"`
+	QueueMS        *int64          `json:"queue_ms,omitempty"`
+	DurationMS     *int64          `json:"duration_ms,omitempty"`
+	Seconds        int             `json:"seconds,omitempty"` // how long it ran; absent when it never started
+	Reason         string          `json:"reason,omitempty"`  // why it did not end done, when there is more to say
+	TokenReported  bool            `json:"token_reported,omitempty"`
+	TokenPartial   bool            `json:"token_partial,omitempty"`
+	Tokens         int64           `json:"tokens,omitempty"`
+	Usage          *api.TokenUsage `json:"usage,omitempty"`
+	Turns          int             `json:"turns,omitempty"`
+	ToolCalls      int             `json:"tool_calls,omitempty"`
+	ToolErrors     int             `json:"tool_errors,omitempty"`
+	CPUSeconds     *float64        `json:"cpu_seconds,omitempty"`
+	PeakMemoryMiB  *int            `json:"peak_memory_mib,omitempty"`
+	MetricsPartial bool            `json:"metrics_partial,omitempty"`
+	PatchSHA       string          `json:"patch_sha,omitempty"`
+	ResultSHA      string          `json:"result_sha,omitempty"`
+	Published      []string        `json:"published,omitempty"`
 }
 
 // File is something an agent published.
