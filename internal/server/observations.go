@@ -148,11 +148,11 @@ func classifyTimeout(sec int) string {
 	}
 }
 
-func isCanaryTask(run *model.Run, t *model.Task) bool {
+func isCanaryTask(run *model.Run, spec model.TaskSpec) bool {
 	if run.Spec.Workspace.Scratch {
 		return true
 	}
-	low := strings.ToLower(string(t.Spec.ID) + " " + t.Spec.Title + " " + run.Spec.Goal)
+	low := strings.ToLower(string(spec.ID) + " " + spec.Title + " " + run.Spec.Goal)
 	return strings.Contains(low, "canary")
 }
 
@@ -219,7 +219,7 @@ func buildAttemptObs(rs *runState, t *model.Task, a *model.Attempt, finishSeq ui
 		effort:             spec.Effort,
 		readOnly:           spec.ReadOnly,
 		scratch:            rs.run.Spec.Workspace.Scratch,
-		canary:             isCanaryTask(rs.run, t),
+		canary:             isCanaryTask(rs.run, spec),
 		isManager:          spec.MaxChildren > 0,
 		workloadClass:      classifyWorkload(spec, rs.run.Spec.Workspace.Scratch),
 		timeoutClass:       classifyTimeout(spec.Resources.TimeoutSeconds),

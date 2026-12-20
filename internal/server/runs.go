@@ -558,6 +558,7 @@ func (e *Engine) applyUpdateSpec(run *model.Run, caller model.TaskID, t *model.T
 }
 
 type specOverrides struct {
+	Title          *string
 	Role           *string
 	Harness        *string
 	Model          *string
@@ -574,6 +575,9 @@ type specOverrides struct {
 
 func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverrides, allowMaxChildren bool) (model.TaskSpec, error) {
 	next := cur.Clone()
+	if ov.Title != nil {
+		next.Title = *ov.Title
+	}
 	roleChanged := ov.Role != nil && *ov.Role != cur.Role
 	if roleChanged {
 		newRoleName := *ov.Role
@@ -863,6 +867,7 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 			return 0, conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, req.ExpectedRev)
 		}
 		spec, err := applyRoleHarnessOverrides(rs.run, t.Spec, specOverrides{
+			Title:        req.Title,
 			Role:         req.Role,
 			Harness:      req.Harness,
 			Model:        req.Model,
@@ -884,7 +889,12 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 		// An unplaced pending attempt (e.g. waiting on an offline model or
 		// missing node label) can be cleanly retired and re-targeted in one
 		// atomic batch without cancelling the task or its downstream DAG.
+		// Title-only retries on a pending task are rejected so cosmetic edits
+		// never churn an unplaced attempt.
 		if cur := t.Current(); t.State == model.StatePending && cur != nil && cur.Phase == model.PhaseCreated {
+			if !req.HasExecutionOverrides() {
+				return 0, conflict("task %s is still pending; pass execution/placement overrides to re-target it, or use update if it has not started yet", task)
+			}
 			evs = append(evs, model.Event{
 				Actor: rc.actor(),
 				Body:  &model.AttemptFinished{Attempt: cur.ID, Outcome: model.OutcomeStopped},

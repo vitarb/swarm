@@ -23,7 +23,7 @@ Agents on swarm run in private sandboxes under CPU, memory, GPU-exclusivity, and
      - Check role availability and `fleet[].inference` (`ready`/`sleeping`/`offline` and `parked` GPU blockers) in `swarm_status()` before launching local waves so you work with active local models rather than fighting GPU exclusivity.
      - If a local worker fails on reasoning quality (not a bad prompt or timeout), escalate once with `retry_agent(id, role: "architect")` (or `"principal"` for apex audits) instead of looping locally.
 3. **Wait & Coordinate**:
-   - `wait_agents(ids?, all?, wait_messages?)` blocks until agents settle, a **ready gate** (`gates`, including gates proposed by other members, tagged `proposed_by`) needs release, a **peer update** (`peer_updates`) arrives, an agent stalls, or a message arrives. A ready gate held by a `planning` peer wakes active members.
+   - `wait_agents(ids?, all?, wait_messages?)` blocks until agents settle, a **ready gate** (`gates`, including gates proposed by other members, tagged `proposed_by`) needs release, a live caller-relevant **scope overlap** occurs (routine peer join/leave updates are buffered during explicit-ID or `all: true` waits unless `wait_messages: true`), an agent stalls, or an actionable message arrives. A ready gate held by a `planning` peer wakes active members.
    - Use `wait_messages: true` as a task-less member waiting on peer feedback.
    - Use `message_agent(to, text, reply_to?, run?)` to answer worker questions (`reply_to`), nudge workers, or send async notes to peer leads (`"leads"`, `"lead"`, or `"lead:<name>"`). Inside parallel slices, workers coordinate via `swarm message peers 'note'` and read-only `swarm inspect <peer> result`.
 4. **Inspect, Steer & Recover**:

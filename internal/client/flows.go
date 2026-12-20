@@ -160,7 +160,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		return nil, s.serverErr(err)
 	}
 	targetInfo, err := s.resolveRunTarget(ctx, views, runSelectOpts{
-		Goal: r.Goal, NewRun: r.NewRun, Run: r.Run, MaxTasks: r.MaxTasks, Workspace: r.Workspace,
+		Goal: r.Goal, NewRun: r.NewRun, Run: r.Run, MaxTasks: r.MaxTasks, MaxParallel: r.MaxParallel, Workspace: r.Workspace,
 		ExternalFrom: r.From, ExternalRef: r.Ref,
 	}, cfg)
 	if err != nil {
@@ -322,14 +322,15 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	}
 
 	batchRes, err := s.SpawnBatch(ctx, SpawnBatchRequest{
-		Goal:      r.Goal,
-		NewRun:    r.NewRun,
-		Run:       r.Run,
-		MaxTasks:  r.MaxTasks,
-		Workspace: r.Workspace,
-		Lease:     r.Lease,
-		Key:       r.Key,
-		Tasks:     tasks,
+		Goal:        r.Goal,
+		NewRun:      r.NewRun,
+		Run:         r.Run,
+		MaxTasks:    r.MaxTasks,
+		MaxParallel: r.MaxParallel,
+		Workspace:   r.Workspace,
+		Lease:       r.Lease,
+		Key:         r.Key,
+		Tasks:       tasks,
 	})
 	if err != nil {
 		return nil, err

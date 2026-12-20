@@ -71,6 +71,7 @@ type RunInfo struct {
 	BaseHead        string    `json:"base_head,omitempty"`
 	BaseDirty       bool      `json:"base_dirty,omitempty"`
 	MaxTasks        int       `json:"max_tasks"`
+	MaxParallel     int       `json:"max_parallel,omitempty"`
 	Agents          int       `json:"agents"`
 	BudgetRemaining int       `json:"budget_remaining"`
 	Stages          []string  `json:"stages,omitempty"`
@@ -324,8 +325,9 @@ type SpawnRequest struct {
 	Goal      string `json:"goal,omitempty"`      // run goal when creating a new run
 	NewRun    bool   `json:"new_run,omitempty"`   // explicitly start a fresh run
 	Run       string `json:"run,omitempty"`       // target a specific open run
-	MaxTasks  int    `json:"max_tasks,omitempty"` // run agent cap when creating a new run
-	Workspace string `json:"workspace,omitempty"` // "" (repo checkout) or "none" (scratch run outside git)
+	MaxTasks    int    `json:"max_tasks,omitempty"`    // run agent cap when creating a new run
+	MaxParallel *int   `json:"max_parallel,omitempty"` // max concurrent running agents when creating a new run
+	Workspace   string `json:"workspace,omitempty"`    // "" (repo checkout) or "none" (scratch run outside git)
 	Lease     string `json:"lease,omitempty"`     // optional pre-acquired lease ID to bind before declaring tasks
 
 	Task     string `json:"task"`               // the agent's whole assignment
@@ -406,8 +408,9 @@ type SpawnBatchRequest struct {
 	Goal      string          `json:"goal,omitempty"`
 	NewRun    bool            `json:"new_run,omitempty"`
 	Run       string          `json:"run,omitempty"`
-	MaxTasks  int             `json:"max_tasks,omitempty"`
-	Workspace string          `json:"workspace,omitempty"`
+	MaxTasks    int             `json:"max_tasks,omitempty"`
+	MaxParallel *int            `json:"max_parallel,omitempty"`
+	Workspace   string          `json:"workspace,omitempty"`
 	Lease     string          `json:"lease,omitempty"`
 	Key       string          `json:"key,omitempty"`
 	Tasks     []BatchTaskSpec `json:"tasks"`
@@ -462,6 +465,7 @@ type SpawnFlowRequest struct {
 	Preview        bool                     `json:"preview,omitempty"`
 	Goal           string                   `json:"goal,omitempty"`
 	MaxTasks       int                      `json:"max_tasks,omitempty"`
+	MaxParallel    *int                     `json:"max_parallel,omitempty"`
 	NewRun         bool                     `json:"new_run,omitempty"`
 	Run            string                   `json:"run,omitempty"`
 	Lease          string                   `json:"lease,omitempty"`
@@ -545,6 +549,7 @@ type RetryRequest struct {
 	Session        string             `json:"session,omitempty"`
 	Run            string             `json:"run,omitempty"`
 	ID             string             `json:"id"`
+	Title          *string            `json:"title,omitempty"`
 	Role           *string            `json:"role,omitempty"`
 	Harness        *string            `json:"harness,omitempty"`
 	Model          *string            `json:"model,omitempty"`

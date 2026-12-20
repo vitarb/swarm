@@ -24,7 +24,7 @@ func runSpawn(c *cli, args []string) int {
 	labels := labelFlag{}
 	file := fs.String("file", "", "read the task from this file")
 	var readOnly bool
-	var maxChildren int
+	var maxChildren, maxParallel int
 	fs.StringVar(&r.ID, "id", "", "the agent's id (default: the next free a<N>)")
 	fs.StringVar(&r.Title, "title", "", "a short label (default: the task's first line)")
 	fs.StringVar(&r.Role, "role", "", "named [roles.<name>] preset from swarm.toml")
@@ -54,6 +54,7 @@ func runSpawn(c *cli, args []string) int {
 	fs.BoolVar(&r.NewRun, "new-run", false, "explicitly start a fresh run instead of adding to the active open run")
 	fs.StringVar(&r.Run, "run", "", "target a specific open run id")
 	fs.IntVar(&r.MaxTasks, "max-tasks", 0, "maximum agents in a newly created run")
+	fs.IntVar(&maxParallel, "max-parallel", 0, "maximum concurrent running agents in a newly created run")
 	fs.StringVar(&r.Workspace, "workspace", "", "pass \"none\" for a repo-less scratch run outside git")
 
 	pos, set, code, ok := c.parseMixedSet(fs, args, 0, -1)
@@ -71,6 +72,9 @@ func runSpawn(c *cli, args []string) int {
 	}
 	if set["max-children"] {
 		r.MaxChildren = &maxChildren
+	}
+	if set["max-parallel"] {
+		r.MaxParallel = &maxParallel
 	}
 	if len(labels) > 0 {
 		r.Labels = labels
@@ -101,6 +105,7 @@ func runPlan(c *cli, args []string) int {
 	newRun := fs.Bool("new-run", false, "start a fresh run (overrides JSON)")
 	runID := fs.String("run", "", "target a specific open run id (overrides JSON)")
 	maxTasks := fs.Int("max-tasks", 0, "maximum agents in a newly created run (overrides JSON)")
+	maxParallel := fs.Int("max-parallel", 0, "maximum concurrent running agents in a newly created run (overrides JSON)")
 	leaseID := fs.String("lease", "", "bind a pre-acquired fleet lease id to the run before declaring tasks (overrides JSON)")
 	workspace := fs.String("workspace", "", "pass \"none\" for a repo-less scratch run (overrides JSON)")
 
@@ -131,6 +136,10 @@ func runPlan(c *cli, args []string) int {
 	}
 	if set["max-tasks"] {
 		r.MaxTasks = *maxTasks
+	}
+	if set["max-parallel"] {
+		v := *maxParallel
+		r.MaxParallel = &v
 	}
 	if set["lease"] {
 		r.Lease = *leaseID
@@ -216,7 +225,7 @@ func runWait(c *cli, args []string) int {
 	var r client.WaitRequest
 	fs.StringVar(&r.Run, "run", "", "wait on this run id (read-only; any run this token can read)")
 	fs.BoolVar(&r.All, "all", false, "wait until every one has settled, not just the first")
-	fs.BoolVar(&r.WaitMessages, "wait-messages", false, "wait for incoming messages, peer updates, or proposed gates even with zero active tasks")
+	fs.BoolVar(&r.WaitMessages, "wait-messages", false, "wait for incoming messages, peer updates, or proposed gates even with zero active tasks (and wake immediately on worker notes and routine peer join/leave updates during --all or explicit ID waits)")
 	fs.IntVar(&r.TimeoutSeconds, "timeout", 0, "give up after this many seconds (default 600)")
 	fs.IntVar(&r.StallSeconds, "stall", 0, "wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables)")
 	ids, code, ok := c.parseMixed(fs, args, 0, -1)
@@ -920,7 +929,7 @@ func runRetry(c *cli, args []string) int {
 	fs, lf := c.leadFlags("retry")
 	var (
 		runID                                  string
-		role, harness, modelName, effort       string
+		title, role, harness, modelName, effort string
 		task, file, promptAppend, fromConflict string
 		nodeName                               string
 		timeout, memMiB                        int
@@ -929,6 +938,7 @@ func runRetry(c *cli, args []string) int {
 		clearLabels                            bool
 	)
 	fs.StringVar(&runID, "run", "", "target run id (disambiguate an agent id across runs)")
+	fs.StringVar(&title, "title", "", "override short label")
 	fs.StringVar(&role, "role", "", "override [roles.<name>] preset")
 	fs.StringVar(&harness, "harness", "", "override harness: claude, codex, agy or pi")
 	fs.StringVar(&modelName, "model", "", "override model name")
@@ -958,6 +968,9 @@ func runRetry(c *cli, args []string) int {
 		return exitUsage
 	}
 	r := client.RetryRequest{ID: targetID, PromptAppend: promptAppend}
+	if set["title"] {
+		r.Title = &title
+	}
 	if set["role"] {
 		r.Role = &role
 	}

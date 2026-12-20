@@ -141,6 +141,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "new_run", kind: kBool, desc: "Start a fresh run instead of reusing the active open run."},
 				{name: "run", kind: kString, desc: "Target a specific open run id."},
 				{name: "max_tasks", kind: kInt, desc: "Maximum agents allowed in a newly created run."},
+				{name: "max_parallel", kind: kInt, desc: "Maximum concurrent running agents allowed in a newly created run."},
 				{name: "workspace", kind: kString, desc: "Pass \"none\" for a repo-less scratch run outside git.", enum: []string{"none"}},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
@@ -165,6 +166,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "new_run", kind: kBool, desc: "Start a fresh run instead of reusing the active open run."},
 				{name: "run", kind: kString, desc: "Target a specific open run id."},
 				{name: "max_tasks", kind: kInt, desc: "Maximum agents allowed in a newly created run."},
+				{name: "max_parallel", kind: kInt, desc: "Maximum concurrent running agents allowed in a newly created run."},
 				{name: "workspace", kind: kString, desc: "Pass \"none\" for a repo-less scratch run outside git.", enum: []string{"none"}},
 				{name: "key", kind: kString, desc: "Optional idempotency key for safe batch declaration retries."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
@@ -207,6 +209,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "preview", kind: kBool, desc: "Side-effect-free dry-run: return expanded tasks and budget check without creating a run or declaring tasks."},
 				{name: "goal", kind: kString, desc: "Run goal when starting a new run."},
 				{name: "max_tasks", kind: kInt, desc: "Maximum agents allowed in a newly created run."},
+				{name: "max_parallel", kind: kInt, desc: "Maximum concurrent running agents allowed in a newly created run."},
 				{name: "new_run", kind: kBool, desc: "Start a fresh run instead of reusing the active open run."},
 				{name: "run", kind: kString, desc: "Target a specific open run id."},
 				{name: "key", kind: kString, desc: "Optional idempotency key for safe retries."},
@@ -219,13 +222,14 @@ func leadTools(l client.Lead) []*tool {
 		{
 			name: "wait_agents",
 			desc: "Block until an agent settles (finished, and its checks too), a held gate becomes ready (including peer-proposed gates), " +
-				"a peer member joins/updates scope (peer_updates), a running agent stalls, or an actionable message arrives. " +
+				"a peer member updates scope (live caller-relevant overlaps always wake; routine peer joins/leaves are buffered during explicit-ID or all: true waits unless wait_messages: true), " +
+				"a running agent stalls, or an actionable message arrives. " +
 				"With all: true, non-blocking worker notes are buffered and delivered together on settlement, actionable events, or timeout unless wait_messages: true is set. " +
-				"Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means no wake event occurred before the deadline (buffered notes may still accompany it).",
+				"Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means no wake event occurred before the deadline (buffered updates/notes may still accompany it).",
 			params: []param{
 				{name: "ids", kind: kStrings, desc: "Agents to wait for. Default: every agent this member/conversation started not yet reported settled."},
-				{name: "all", kind: kBool, desc: "Wait until all of them settle (still wakes immediately on ready gates, peer_updates, stalls, questions, or peer-lead notes; buffers non-blocking worker notes unless wait_messages is true). Default: return when the first one settles."},
-				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes during all: true)."},
+				{name: "all", kind: kBool, desc: "Wait until all of them settle (still wakes immediately on ready gates, live caller-relevant scope overlaps, stalls, questions, or peer-lead notes; buffers non-blocking worker notes and routine peer join/leave updates unless wait_messages is true). Default: return when the first one settles."},
+				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes and routine peer join/leave updates during explicit-ID or all: true waits)."},
 				{name: "timeout_seconds", kind: kInt, desc: "Longest to block. Default 600."},
 				{name: "stall_seconds", kind: kInt, desc: "Wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables). Repeated waits on owned runs re-alert at most once per stall_seconds per attempt."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
@@ -304,10 +308,11 @@ func leadTools(l client.Lead) []*tool {
 		{
 			name: "retry_agent",
 			desc: "Retry a terminal non-done agent (failed, timed_out, oom, stopped, input_conflict), optionally overriding " +
-				"role, harness/model/effort, prompt, from_conflict, resources, or placement atomically.",
+				"title, role, harness/model/effort, prompt, from_conflict, resources, or placement atomically.",
 			params: []param{
 				{name: "id", kind: kString, desc: "Agent id."},
 				{name: "run", kind: kString, desc: "Optional run id to disambiguate the agent id."},
+				{name: "title", kind: kString, desc: "Override short label."},
 				{name: "role", kind: kString, desc: "Override [roles.<name>] preset."},
 				{name: "harness", kind: kString, desc: "Override harness: claude, codex, agy or pi."},
 				{name: "model", kind: kString, desc: "Override model name."},

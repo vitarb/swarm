@@ -268,7 +268,7 @@ func TestBadArguments(t *testing.T) {
 		want string
 	}{
 		{"spawn_agent", map[string]any{"task": "x", "prompt": "y"},
-			`unknown argument "prompt": spawn_agent takes task, id, title, role, stage, track, isolated, hold, key, harness, model, effort, from, from_conflict, ref, optional_ref, diff_base, read_only, skip_checks, max_children, timeout_seconds, cpu, memory_mib, node, labels, goal, new_run, run, max_tasks, workspace, dir, session`},
+			`unknown argument "prompt": spawn_agent takes task, id, title, role, stage, track, isolated, hold, key, harness, model, effort, from, from_conflict, ref, optional_ref, diff_base, read_only, skip_checks, max_children, timeout_seconds, cpu, memory_mib, node, labels, goal, new_run, run, max_tasks, max_parallel, workspace, dir, session`},
 		{"spawn_agent", map[string]any{}, `missing required argument "task"`},
 		{"spawn_agent", map[string]any{"task": ""}, `argument "task" must not be empty`},
 		{"spawn_agent", map[string]any{"task": "x", "from": "a0"}, `argument "from" must be an array of strings, got a string`},

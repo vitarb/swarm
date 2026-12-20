@@ -643,6 +643,7 @@ type UpdateTaskRequest struct {
 // overrides atomically with attempt creation.
 type RetryRequest struct {
 	ExpectedRev  uint64          `json:"expected_rev,omitempty"`
+	Title        *string         `json:"title,omitempty"`
 	Role         *string         `json:"role,omitempty"`
 	Harness      *string         `json:"harness,omitempty"`
 	Model        *string         `json:"model,omitempty"`
@@ -657,6 +658,12 @@ type RetryRequest struct {
 
 // HasOverrides reports whether req modifies the task's spec before retrying.
 func (r RetryRequest) HasOverrides() bool {
+	return r.Title != nil || r.HasExecutionOverrides()
+}
+
+// HasExecutionOverrides reports whether req changes any scheduling, execution,
+// or prompt field beyond cosmetic metadata like Title.
+func (r RetryRequest) HasExecutionOverrides() bool {
 	return r.Role != nil || r.Harness != nil || r.Model != nil || r.Effort != nil ||
 		r.Prompt != nil || r.PromptSHA != "" || r.PromptAppend != "" ||
 		r.FromConflict != nil || r.Resources != nil || r.Placement != nil

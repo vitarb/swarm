@@ -227,6 +227,7 @@ func runFlow(c *cli, args []string) int {
 		ref           idsFlag
 		noGate        bool
 		gate          bool
+		maxParallel   int
 	)
 	file := fs.String("file", "", "read the task from this file")
 	fs.StringVar(&r.Prefix, "prefix", "", "task id prefix (default: collision-free auto-prefix)")
@@ -244,6 +245,7 @@ func runFlow(c *cli, args []string) int {
 	fs.BoolVar(&r.Preview, "preview", false, "alias for --dry-run")
 	fs.StringVar(&r.Goal, "goal", "", "run goal when starting a new run")
 	fs.IntVar(&r.MaxTasks, "max-tasks", 0, "maximum agents in a newly created run")
+	fs.IntVar(&maxParallel, "max-parallel", 0, "maximum concurrent running agents in a newly created run")
 	fs.BoolVar(&r.NewRun, "new-run", false, "explicitly start a fresh run")
 	fs.StringVar(&r.Run, "run", "", "target a specific open run id")
 	fs.StringVar(&r.Lease, "lease", "", "bind a pre-acquired fleet lease id to the run before declaring tasks")
@@ -278,6 +280,9 @@ func runFlow(c *cli, args []string) int {
 		r.Gate = &f
 	} else if set["gate"] {
 		r.Gate = &gate
+	}
+	if set["max-parallel"] {
+		r.MaxParallel = &maxParallel
 	}
 
 	ctx, s, done, err := c.lead(lf)

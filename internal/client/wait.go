@@ -354,8 +354,13 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 	now := s.now()
 
 	seenGates := map[target]bool{}
+	targetRuns := make(map[model.RunID]bool, len(targets))
+	for _, tg := range targets {
+		targetRuns[tg.run] = true
+	}
 	wakeOnGate := false
 	wakeOnStall := false
+	wakeOnPeerUpdate := false
 
 	for _, tg := range targets {
 		v := byRun[tg.run]
@@ -463,6 +468,21 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 			if updates, maxSeq := peerUpdatesFor(v.Run, op.memberID, cur.seenPeerSeq(rid, op.memberID)); len(updates) > 0 {
 				res.PeerUpdates = append(res.PeerUpdates, updates...)
 				deliv.peerSeq[rid] = max(deliv.peerSeq[rid], maxSeq)
+				// Routine peer join/leave/non-overlapping updates are buffered
+				// during explicit-ID waits and --all waits unless wait_messages
+				// is set; live caller-relevant scope overlaps on a target run
+				// still wake immediately.
+				switch {
+				case waitMessages || (!explicit && !all):
+					wakeOnPeerUpdate = true
+				case targetRuns[rid]:
+					for _, pu := range updates {
+						if pu.Action != "left" && len(pu.Overlaps) > 0 && peerHasLiveOverlap(v.Run, op.memberID, pu.Member) {
+							wakeOnPeerUpdate = true
+							break
+						}
+					}
+				}
 			}
 		}
 	}
@@ -493,7 +513,7 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 	slices.SortStableFunc(res.Messages, func(a, b Message) int { return a.Time.Compare(b.Time) })
 	slices.SortStableFunc(res.PeerUpdates, func(a, b PeerUpdateInfo) int { return a.Time.Compare(b.Time) })
 
-	hasEvents := wakeOnMessage || len(res.PeerUpdates) > 0 || wakeOnStall || wakeOnGate
+	hasEvents := wakeOnMessage || wakeOnPeerUpdate || wakeOnStall || wakeOnGate
 	settledDone := len(targets) > 0 && ((all && len(settled) == len(targets)) || (!all && len(settled) > 0))
 	nothingToWait := len(targets) == 0 && (!waitMessages || len(watchRuns) == 0)
 	done := nothingToWait || hasEvents || settledDone

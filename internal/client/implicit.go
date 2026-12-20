@@ -138,6 +138,7 @@ type runSelectOpts struct {
 	NewRun              bool
 	Run                 string
 	MaxTasks            int
+	MaxParallel         *int
 	Workspace           string   // "" or "none"
 	Lease               string   // optional pre-acquired lease ID to bind before declaring tasks
 	ExternalFrom        []string // external from dependencies
@@ -387,10 +388,13 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 	if opts.MaxTasks < 0 {
 		return runTarget{}, fmt.Errorf("max_tasks must not be negative (got %d)", opts.MaxTasks)
 	}
+	if opts.MaxParallel != nil && *opts.MaxParallel <= 0 {
+		return runTarget{}, fmt.Errorf("max_parallel must be >= 1 (got %d)", *opts.MaxParallel)
+	}
 	deps := slices.Concat(opts.ExternalFrom, opts.ExternalRef, opts.ExternalOptionalRef)
 	reqDepCount := len(opts.ExternalFrom) + len(opts.ExternalRef)
 	if s.attempt != nil {
-		if opts.NewRun || opts.Run != "" || opts.Goal != "" || opts.MaxTasks > 0 || opts.Workspace != "" {
+		if opts.NewRun || opts.Run != "" || opts.Goal != "" || opts.MaxTasks > 0 || opts.MaxParallel != nil || opts.Workspace != "" {
 			return runTarget{}, errors.New("an agent cannot select or create a different run")
 		}
 		v := views[0]
@@ -414,8 +418,8 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 	if opts.NewRun && len(deps) > 0 {
 		return runTarget{}, errors.New("new_run cannot be combined with from/ref dependencies in an existing run")
 	}
-	if (opts.Run != "" || len(deps) > 0) && (opts.Goal != "" || opts.MaxTasks > 0) {
-		return runTarget{}, errors.New("goal and max_tasks can only be set when starting a new run")
+	if (opts.Run != "" || len(deps) > 0) && (opts.Goal != "" || opts.MaxTasks > 0 || opts.MaxParallel != nil) {
+		return runTarget{}, errors.New("goal, max_tasks, and max_parallel can only be set when starting a new run")
 	}
 
 	var target runTarget
@@ -490,6 +494,9 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 	if opts.MaxTasks > 0 {
 		target.spec.Policy.MaxTasks = opts.MaxTasks
 	}
+	if opts.MaxParallel != nil {
+		target.spec.Policy.MaxParallel = *opts.MaxParallel
+	}
 	if opts.NewRun {
 		return target, nil
 	}
@@ -519,8 +526,8 @@ func (s *Session) joinedTarget(ctx context.Context, views []*api.RunView, id mod
 			return nil, s.serverErr(err)
 		}
 	}
-	if opts.Goal != "" || opts.MaxTasks > 0 {
-		return nil, fmt.Errorf("joined to run %s; pass new_run to start a separate run with goal/max_tasks, or omit them to add to %s", id, id)
+	if opts.Goal != "" || opts.MaxTasks > 0 || opts.MaxParallel != nil {
+		return nil, fmt.Errorf("joined to run %s; pass new_run to start a separate run with goal/max_tasks/max_parallel, or omit them to add to %s", id, id)
 	}
 	if v.Run.Status != model.StatusOpen {
 		return nil, fmt.Errorf("joined run %s is closed; call %s to leave it or join another run", id, s.hints.leave())
@@ -608,7 +615,7 @@ func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, des
 		autoAttach = v != nil && v.Run.Spec.Session != s.id
 	}
 	if v == nil {
-		v = s.findReusableRun(views, desired, opts.MaxTasks > 0)
+		v = s.findReusableRun(views, desired, opts.MaxTasks > 0, opts.MaxParallel != nil)
 	}
 	if v == nil {
 		return nil, false, nil
@@ -621,15 +628,22 @@ func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, des
 		return nil, false, fmt.Errorf("active run %s is already open with max_tasks=%d; pass new_run to start a new run with max_tasks=%d",
 			v.Run.ID, v.Run.Spec.Policy.MaxTasks, opts.MaxTasks)
 	}
+	if opts.MaxParallel != nil && v.Run.Spec.Policy.MaxParallel != *opts.MaxParallel {
+		return nil, false, fmt.Errorf("active run %s is already open with max_parallel=%d; pass new_run to start a new run with max_parallel=%d",
+			v.Run.ID, v.Run.Spec.Policy.MaxParallel, *opts.MaxParallel)
+	}
 	if autoAttach {
 		if desired.Workspace.Deps == model.DepsBind && v.Run.Spec.Workspace.Deps == model.DepsBind {
 			desired.Workspace.Origin = v.Run.Spec.Workspace.Origin
 		}
 		desired.Policy.MaxTasks = v.Run.Spec.Policy.MaxTasks
-		if !runConfigCompatible(v.Run.Spec, desired, true) {
+		if opts.MaxParallel == nil {
+			desired.Policy.MaxParallel = v.Run.Spec.Policy.MaxParallel
+		}
+		if !runConfigCompatible(v.Run.Spec, desired, true, true) {
 			return nil, false, fmt.Errorf("open repo run %s uses different run configuration; pass run: %q to use its configuration or new_run: true to start a separate run", v.Run.ID, v.Run.ID)
 		}
-	} else if !runConfigCompatible(v.Run.Spec, desired, opts.MaxTasks > 0) {
+	} else if !runConfigCompatible(v.Run.Spec, desired, opts.MaxTasks > 0, opts.MaxParallel != nil) {
 		// An owner can start a run with its changed local configuration.
 		return nil, false, nil
 	}
@@ -638,17 +652,17 @@ func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, des
 
 // findReusableRun picks the active open run if compatible, else the newest open
 // compatible run in views.
-func (s *Session) findReusableRun(views []*api.RunView, desired model.RunSpec, explicitMaxTasks bool) *api.RunView {
+func (s *Session) findReusableRun(views []*api.RunView, desired model.RunSpec, explicitMaxTasks, explicitMaxParallel bool) *api.RunView {
 	cur := s.loadSessionCursors()
 	if cur.ActiveRun != "" {
 		for _, v := range views {
-			if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen && runConfigCompatible(v.Run.Spec, desired, explicitMaxTasks) {
+			if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen && runConfigCompatible(v.Run.Spec, desired, explicitMaxTasks, explicitMaxParallel) {
 				return v
 			}
 		}
 	}
 	for _, v := range slices.Backward(views) {
-		if v.Run.Status == model.StatusOpen && runConfigCompatible(v.Run.Spec, desired, explicitMaxTasks) {
+		if v.Run.Status == model.StatusOpen && runConfigCompatible(v.Run.Spec, desired, explicitMaxTasks, explicitMaxParallel) {
 			return v
 		}
 	}
@@ -682,10 +696,15 @@ func configTuple(spec model.RunSpec) runConfigTuple {
 // runConfigCompatible reports whether an existing open run matches the current
 // configuration. When the caller did not specify max_tasks explicitly, a run
 // created with a higher custom max_tasks (e.g. via new_run --max-tasks 64)
-// stays compatible so follow-up spawns do not fragment out of it.
-func runConfigCompatible(existing, desired model.RunSpec, explicitMaxTasks bool) bool {
+// stays compatible so follow-up spawns do not fragment out of it. Likewise,
+// when max_parallel is omitted, follow-up spawns inherit the open run's frozen
+// max_parallel in either direction (higher or lower than local config).
+func runConfigCompatible(existing, desired model.RunSpec, explicitMaxTasks, explicitMaxParallel bool) bool {
 	if !explicitMaxTasks && existing.Policy.MaxTasks > desired.Policy.MaxTasks {
 		desired.Policy.MaxTasks = existing.Policy.MaxTasks
+	}
+	if !explicitMaxParallel {
+		desired.Policy.MaxParallel = existing.Policy.MaxParallel
 	}
 	a, err1 := json.Marshal(configTuple(existing))
 	b, err2 := json.Marshal(configTuple(desired))

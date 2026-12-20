@@ -379,6 +379,93 @@ func memberInfos(v *api.RunView, selfID string, now time.Time) []MemberInfo {
 	return out
 }
 
+// callerOverlapsForScope checks a peer's scope strictly against selfID's own
+// active claimed scope and selfID's own unapplied patches (ignoring third-party
+// members' scopes and patches).
+func callerOverlapsForScope(run *model.Run, selfID string, peerScope []string) []model.ScopeOverlap {
+	if run == nil || selfID == "" {
+		return nil
+	}
+	scope := model.NormalizeScope(peerScope)
+	if len(scope) == 0 {
+		return nil
+	}
+	var overlaps []model.ScopeOverlap
+	if sm := run.Members[selfID]; sm != nil && sm.Left == nil && len(sm.Scope) > 0 {
+		var hits []string
+		for _, theirs := range scope {
+			for _, ours := range sm.Scope {
+				if model.PathsOverlap(theirs, ours) {
+					if len(theirs) >= len(ours) {
+						hits = append(hits, theirs)
+					} else {
+						hits = append(hits, ours)
+					}
+				}
+			}
+		}
+		if len(hits) > 0 {
+			slices.Sort(hits)
+			hits = slices.Compact(hits)
+			overlaps = append(overlaps, model.ScopeOverlap{
+				With:  model.ActorMember(selfID),
+				Kind:  "scope",
+				Paths: hits,
+			})
+		}
+	}
+	selfActor := model.ActorMember(selfID)
+	for _, id := range run.Order {
+		t := run.Tasks[id]
+		if t.Spec.Kind != model.KindAgent || t.Spec.ReadOnly || t.Applied {
+			continue
+		}
+		if t.By != selfActor && !(run.Primary == selfID && t.By == model.AddrLead) {
+			continue
+		}
+		a := run.Deciding(t)
+		if a == nil || a.Result == nil || a.Result.Patch == nil || len(a.Result.Patch.Paths) == 0 {
+			continue
+		}
+		var hits []string
+		for _, theirs := range scope {
+			for _, p := range a.Result.Patch.Paths {
+				if model.PathsOverlap(theirs, p) {
+					hits = append(hits, p)
+				}
+			}
+		}
+		if len(hits) > 0 {
+			slices.Sort(hits)
+			hits = slices.Compact(hits)
+			if len(hits) > 16 {
+				hits = hits[:16]
+			}
+			overlaps = append(overlaps, model.ScopeOverlap{
+				With:  string(id),
+				Kind:  "patch",
+				Focus: t.Spec.Title,
+				Paths: hits,
+			})
+		}
+	}
+	return overlaps
+}
+
+// peerHasLiveOverlap reports whether peerID is still an active member of run
+// whose current claimed scope overlaps selfID's current scope or unapplied
+// patches. Departed peers and superseded historical scopes return false.
+func peerHasLiveOverlap(run *model.Run, selfID, peerID string) bool {
+	if run == nil || selfID == "" || peerID == "" || peerID == selfID {
+		return false
+	}
+	m := run.Members[peerID]
+	if m == nil || m.Left != nil || len(m.Scope) == 0 {
+		return false
+	}
+	return len(callerOverlapsForScope(run, selfID, m.Scope)) > 0
+}
+
 // peerUpdatesFor returns unacknowledged peer-member lifecycle updates (joins,
 // focus/scope updates, promotions, departures) for selfID after seenSeq, along
 // with the highest seq inspected.
@@ -388,10 +475,6 @@ func peerUpdatesFor(run *model.Run, selfID string, seenSeq uint64) ([]PeerUpdate
 	}
 	var out []PeerUpdateInfo
 	maxSeq := seenSeq
-	var selfScope []string
-	if sm := run.Members[selfID]; sm != nil && sm.Left == nil {
-		selfScope = sm.Scope
-	}
 	for _, pu := range run.PeerUpdates {
 		if pu.Seq <= seenSeq {
 			continue
@@ -404,38 +487,7 @@ func peerUpdatesFor(run *model.Run, selfID string, seenSeq uint64) ([]PeerUpdate
 		}
 		var overlaps []model.ScopeOverlap
 		if pu.Action != "left" && len(pu.Scope) > 0 {
-			// Check overlap between the peer's updated scope and our own scope/tasks.
-			if len(selfScope) > 0 {
-				var hits []string
-				for _, theirs := range pu.Scope {
-					for _, ours := range selfScope {
-						if model.PathsOverlap(theirs, ours) {
-							if len(theirs) >= len(ours) {
-								hits = append(hits, theirs)
-							} else {
-								hits = append(hits, ours)
-							}
-						}
-					}
-				}
-				if len(hits) > 0 {
-					slices.Sort(hits)
-					hits = slices.Compact(hits)
-					overlaps = append(overlaps, model.ScopeOverlap{
-						With:  model.ActorMember(selfID),
-						Kind:  "scope",
-						Paths: hits,
-					})
-				}
-			}
-			// Also check against unapplied patches produced by selfID.
-			if patchHits, _ := run.ScopeOverlaps(pu.Member, pu.Scope); len(patchHits) > 0 {
-				for _, ov := range patchHits {
-					if ov.Kind == "patch" {
-						overlaps = append(overlaps, ov)
-					}
-				}
-			}
+			overlaps = callerOverlapsForScope(run, selfID, pu.Scope)
 		}
 		out = append(out, PeerUpdateInfo{
 			Run:      string(run.ID),

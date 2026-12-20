@@ -271,6 +271,7 @@ func runInfoOf(v *api.RunView) RunInfo {
 		BaseHead:        shortCommit(run.Base.Head),
 		BaseDirty:       run.Base.Dirty,
 		MaxTasks:        run.Spec.Policy.MaxTasks,
+		MaxParallel:     run.Spec.Policy.MaxParallel,
 		Agents:          agents,
 		BudgetRemaining: max(0, run.Spec.Policy.MaxTasks-agents),
 		Stages:          runStages(run),
@@ -1012,6 +1013,7 @@ func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
 	}
 	req := api.RetryRequest{
 		ExpectedRev:  f.task.SpecRev,
+		Title:        r.Title,
 		Role:         r.Role,
 		Harness:      r.Harness,
 		Model:        r.Model,
@@ -1045,8 +1047,8 @@ func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
 	case f.task.Applied || len(f.task.AppliedIn) > 0:
 		return nil, fmt.Errorf("%s is already applied and cannot be retried", r.ID)
 	case f.task.State == model.StatePending:
-		if cur := f.task.Current(); cur == nil || cur.Phase != model.PhaseCreated || !req.HasOverrides() {
-			return nil, fmt.Errorf("%s is still pending; pass overrides (%s) to re-target it, or wait for a matching node", r.ID, s.hints.retryOverride(r.ID))
+		if cur := f.task.Current(); cur == nil || cur.Phase != model.PhaseCreated || !req.HasExecutionOverrides() {
+			return nil, fmt.Errorf("%s is still pending; pass execution/placement overrides (%s) to re-target it, use update if it has not started yet, or wait for a matching node", r.ID, s.hints.retryOverride(r.ID))
 		}
 	case f.task.State == model.StateBlocked:
 		return nil, fmt.Errorf("%s is blocked; edit or release it before it starts", r.ID)
