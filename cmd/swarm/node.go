@@ -19,6 +19,7 @@ import (
 	"github.com/vitarb/swarm/internal/client"
 	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/harness"
+	"github.com/vitarb/swarm/internal/install"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/node"
 	"github.com/vitarb/swarm/internal/node/spool"
@@ -222,6 +223,13 @@ func runDoctor(c *cli, args []string) int {
 	}
 	for _, f := range doctorConfigFindings(cfg, probed) {
 		report.Host = append(report.Host, doctorFinding(f))
+	}
+	for _, d := range install.CheckSkillDrift(install.Options{Getenv: c.env, Home: c.env("HOME"), LookPath: install.PathLookup(c.env)}) {
+		report.Host = append(report.Host, doctorFinding{
+			Level:  runtime.LevelWarn,
+			Name:   "skill:" + d.Harness,
+			Detail: fmt.Sprintf("%s is outdated (%s != %s); run `swarm install --skill-only`", d.Path, d.InstalledSHA, d.ExpectedSHA),
+		})
 	}
 	code := report.write(c, *asJSON)
 	if !*asJSON {

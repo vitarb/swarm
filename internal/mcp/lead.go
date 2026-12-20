@@ -38,7 +38,7 @@ func batchTaskParams() []param {
 		{name: "timeout_seconds", kind: kInt, desc: "Time limit for the agent."},
 		{name: "cpu", kind: kNumber, desc: "CPU cores to reserve."},
 		{name: "memory_mib", kind: kInt, desc: "Memory to reserve, in MiB."},
-		{name: "node", kind: kString, desc: "Run on this node."},
+		{name: "node", kind: kString, desc: "Operator hardware override: force placement onto this node (omit for normal scheduling)."},
 		{name: "labels", kind: kLabels, desc: "Run on a node with these labels."},
 	}
 }
@@ -135,7 +135,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "timeout_seconds", kind: kInt, desc: "Time limit for the agent."},
 				{name: "cpu", kind: kNumber, desc: "CPU cores to reserve."},
 				{name: "memory_mib", kind: kInt, desc: "Memory to reserve, in MiB."},
-				{name: "node", kind: kString, desc: "Run on this node."},
+				{name: "node", kind: kString, desc: "Operator hardware override: force placement onto this node (omit for normal scheduling)."},
 				{name: "labels", kind: kLabels, desc: "Run on a node with these labels."},
 				{name: "goal", kind: kString, desc: "Run goal when starting a new run."},
 				{name: "new_run", kind: kBool, desc: "Start a fresh run instead of reusing the active open run."},
@@ -175,18 +175,18 @@ func leadTools(l client.Lead) []*tool {
 		},
 		{
 			name: "spawn_flow",
-			desc: "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, implement-concurrent, scout-build, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. " +
+			desc: "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. " +
 				"Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. " +
 				"Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. " +
 				"Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
 			params: []param{
-				{name: "flow", kind: kString, desc: "Built-in flow (plan-review, implement-review, implement-accept, implement-concurrent, scout-build, compare-judge) or [flows.<name>] preset."},
+				{name: "flow", kind: kString, desc: "Built-in flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset."},
 				{name: "task", kind: kString, desc: "Overall task description for the flow."},
 				{name: "prefix", kind: kString, desc: "Optional task id prefix (auto-generated without collisions when omitted)."},
 				{
 					name:         "slices",
 					kind:         kObjects,
-					desc:         "Optional parallel slices (builders in implement-review/implement-accept/scout-build, suggested items in implement-concurrent, reviewers in plan-review, options in compare-judge).",
+					desc:         "Optional parallel slices (builders in implement-review/implement-accept, suggested items in implement-concurrent, reviewers in plan-review, options in compare-judge).",
 					itemParams:   flowSliceParams(),
 					itemRequired: []string{"task"},
 				},
@@ -200,7 +200,7 @@ func leadTools(l client.Lead) []*tool {
 					desc:       "Optional per-step resource overrides keyed by step name (e.g. {\"integrate\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
 					itemParams: flowResourceParams(),
 				},
-				{name: "gate", kind: kBool, desc: "Override the flow's default gate setting (default true for plan-review/implement-review/scout-build; false for implement-accept/implement-concurrent/compare-judge)."},
+				{name: "gate", kind: kBool, desc: "Override the flow's default gate setting (default true for plan-review/implement-review; false for implement-accept/implement-concurrent/compare-judge)."},
 				{name: "from", kind: kStrings, desc: "Upstream agent ids whose code changes this flow builds on."},
 				{name: "ref", kind: kStrings, desc: "Upstream agent ids whose published files this flow references."},
 				{name: "workspace", kind: kString, desc: "Pass \"none\" for scratch flows (plan-review, compare-judge) outside git.", enum: []string{"none"}},
@@ -293,7 +293,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "timeout_seconds", kind: kInt, desc: "New time limit."},
 				{name: "cpu", kind: kNumber, desc: "New CPU reservation."},
 				{name: "memory_mib", kind: kInt, desc: "New memory limit in MiB."},
-				{name: "node", kind: kString, desc: "New target node (or empty string to clear)."},
+				{name: "node", kind: kString, desc: "Operator hardware override: force target node (or empty string to clear; omit for normal scheduling)."},
 				{name: "labels", kind: kLabels, desc: "New node label selector (or empty object to clear)."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
@@ -318,7 +318,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "timeout_seconds", kind: kInt, desc: "Override time limit."},
 				{name: "cpu", kind: kNumber, desc: "Override CPU reservation."},
 				{name: "memory_mib", kind: kInt, desc: "Override memory limit in MiB."},
-				{name: "node", kind: kString, desc: "Override target node (or empty string to clear)."},
+				{name: "node", kind: kString, desc: "Operator hardware override: force target node (or empty string to clear; omit for normal scheduling)."},
 				{name: "labels", kind: kLabels, desc: "Override node label selector (or empty object to clear)."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},

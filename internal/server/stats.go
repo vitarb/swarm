@@ -165,13 +165,7 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 }
 
 func modelTier(harness, modelName string) string {
-	if harness == "pi" {
-		provider, _, ok := strings.Cut(modelName, "/")
-		if !ok || provider == "local" || provider == "ollama" || strings.HasSuffix(provider, "-local") {
-			return "local"
-		}
-	}
-	return "cloud"
+	return api.ModelLocality(harness, modelName, nil)
 }
 
 func wasGate(t *model.Task) bool {

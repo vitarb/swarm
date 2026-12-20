@@ -28,6 +28,31 @@ func ResolveTask(run *RunSpec, in TaskSpec) TaskSpec {
 	return ResolveTaskWith(run, in, opts)
 }
 
+// ApplyChildDefaults fills omitted execution and resource fields on a child
+// agent task from its authenticated parent's frozen ChildRole and
+// ChildResources before ResolveTaskWith runs.
+//
+// Independent per-field precedence:
+//   - Execution: explicit child role/harness > parent.ChildRole > run defaults.
+//     When a child specifies only model/models without role or harness, it
+//     inherits parent.ChildRole (preserving its harness/authority defaults)
+//     while keeping the explicit child model override.
+//   - Resources: explicit child field > parent.ChildResources > selected role > run defaults.
+func ApplyChildDefaults(parent *TaskSpec, in TaskSpec) TaskSpec {
+	out := in.Clone()
+	if parent == nil {
+		return out
+	}
+	if out.Kind != "" && out.Kind != KindAgent {
+		return out
+	}
+	if out.Role == "" && out.Harness == "" && parent.ChildRole != "" {
+		out.Role = parent.ChildRole
+	}
+	out.Resources = fillResources(out.Resources, parent.ChildResources)
+	return out
+}
+
 // ResolveTaskWith resolves a TaskSpec using presence-aware overrides with
 // strict precedence:
 //

@@ -214,40 +214,60 @@ func steps(w Want) []step {
 }
 
 // resolveNodeModel resolves a task's requested model on node n for harness h.
-// Returns (concreteModel, ok). An alias matches only when its target passes
-// harnessHasModel against the harness's advertised inventory.
+// Returns (canonicalModel, ok). An alias matches only when its target resolves
+// cleanly against the harness's advertised inventory. A bare model ID matching
+// one advertised "provider/id" canonicalizes to that concrete selector; if it
+// matches multiple providers on the same node, it is rejected as ambiguous.
 func resolveNodeModel(n Offer, harness, want string) (string, bool) {
+	concrete, _, ok := resolveNodeModelDetailed(n, harness, want)
+	return concrete, ok
+}
+
+func resolveNodeModelDetailed(n Offer, harness, want string) (concrete string, ambiguous []string, ok bool) {
 	if harness == "" || want == "" {
-		return want, true
+		return want, nil, true
 	}
 	hs := n.Info.Harnesses[harness]
 	if target, isAlias := hs.Aliases[want]; isAlias {
-		if harnessHasModel(hs.Models, target) {
-			return target, true
-		}
-		return "", false
+		return resolveHarnessModelDetailed(hs.Models, target)
 	}
-	if harnessHasModel(hs.Models, want) {
-		return want, true
-	}
-	return "", false
+	return resolveHarnessModelDetailed(hs.Models, want)
 }
 
-// harnessHasModel reports whether a node advertising models can take a task
-// that asks for want. An empty list restricts nothing and passes any model.
-// "provider/id" matches exactly or through the node's "provider/*"
-// wildcard; a bare id matches exactly or as the tail of an advertised
-// "provider/id".
-func harnessHasModel(models []string, want string) bool {
+func resolveHarnessModelDetailed(models []string, want string) (concrete string, ambiguous []string, ok bool) {
 	if len(models) == 0 {
-		return true
+		return want, nil, true
 	}
-	if p, _, ok := strings.Cut(want, "/"); ok {
-		return slices.Contains(models, want) || slices.Contains(models, p+"/*")
+	if p, _, hasSlash := strings.Cut(want, "/"); hasSlash {
+		if slices.Contains(models, want) || slices.Contains(models, p+"/*") {
+			return want, nil, true
+		}
+		return "", nil, false
 	}
-	return slices.Contains(models, want) || slices.ContainsFunc(models, func(m string) bool {
-		return strings.HasSuffix(m, "/"+want)
-	})
+	if slices.Contains(models, want) {
+		return want, nil, true
+	}
+	var matches []string
+	for _, m := range models {
+		if strings.HasSuffix(m, "/"+want) && !slices.Contains(matches, m) {
+			matches = append(matches, m)
+		}
+	}
+	slices.Sort(matches)
+	if len(matches) == 1 {
+		return matches[0], nil, true
+	}
+	if len(matches) > 1 {
+		return "", matches, false
+	}
+	return "", nil, false
+}
+
+// harnessHasModel reports whether a node advertising models can unambiguously
+// take a task that asks for want.
+func harnessHasModel(models []string, want string) bool {
+	_, _, ok := resolveHarnessModelDetailed(models, want)
+	return ok
 }
 
 // modelsReason names the requested model(s) and every distinct model (and valid
@@ -255,6 +275,7 @@ func harnessHasModel(models []string, want string) bool {
 func modelsReason(h string, ms []string, before []Offer) string {
 	seen := map[string]bool{}
 	aliases := map[string]bool{}
+	ambig := map[string]bool{}
 	for _, n := range before {
 		hs := n.Info.Harnesses[h]
 		for _, s := range hs.Models {
@@ -265,6 +286,17 @@ func modelsReason(h string, ms []string, before []Offer) string {
 				aliases[a] = true
 			}
 		}
+		for _, want := range ms {
+			if _, matches, ok := resolveNodeModelDetailed(n, h, want); !ok && len(matches) > 1 {
+				for _, m := range matches {
+					ambig[m] = true
+				}
+			}
+		}
+	}
+	if len(ambig) > 0 && len(ms) == 1 {
+		return fmt.Sprintf("model %q on %s is ambiguous (matches %s); pass an explicit provider/model selector",
+			ms[0], h, strings.Join(slices.Sorted(maps.Keys(ambig)), ", "))
 	}
 	adv := slices.Sorted(maps.Keys(seen))
 	var msg string

@@ -317,6 +317,7 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 				Ref: stripRunPrefixes(v.Run.ID, t.Ref), OptionalRef: stripRunPrefixes(v.Run.ID, t.OptionalRef), Base: base,
 				DiffBase: t.DiffBase, DiffInputs: slices.Clone(diffCache[t.DiffBase]),
 				ReadOnly: t.ReadOnly, SkipChecks: t.SkipChecks, MaxChildren: t.MaxChildren,
+				ChildRole: t.ChildRole, ChildResources: t.ChildResources,
 				Resources: model.Resources{CPU: t.CPU, MemoryMiB: t.MemoryMiB, TimeoutSeconds: t.TimeoutSeconds},
 				Placement: model.Placement{Node: model.NodeID(t.Node), Labels: t.Labels},
 			}

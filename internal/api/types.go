@@ -545,34 +545,36 @@ type EventsResponse struct {
 // TaskRequest declares a task. Empty fields are filled from the role and run's
 // defaults; the parent is always taken from the caller's identity.
 type TaskRequest struct {
-	ID           model.TaskID    `json:"id"`
-	Kind         model.TaskKind  `json:"kind,omitempty"`
-	Title        string          `json:"title,omitempty"`
-	Role         string          `json:"role,omitempty"`
-	Track        string          `json:"track,omitempty"`
-	Stage        string          `json:"stage,omitempty"`
-	Isolated     bool            `json:"isolated,omitempty"`
-	Hold         bool            `json:"hold,omitempty"`
-	Base         *model.Base     `json:"base,omitempty"`
-	From         []model.TaskID  `json:"from,omitempty"`
-	FromConflict string          `json:"from_conflict,omitempty"`
-	Ref          []model.TaskID  `json:"ref,omitempty"`
-	OptionalRef  []model.TaskID  `json:"optional_ref,omitempty"`
-	DiffBase     string          `json:"diff_base,omitempty"`
-	DiffInputs   []model.File    `json:"diff_inputs,omitempty"`
-	Harness      string          `json:"harness,omitempty"`
-	Model        string          `json:"model,omitempty"`
-	Effort       string          `json:"effort,omitempty"`
-	Prompt       string          `json:"prompt,omitempty"`     // assignment text; the server stores it as an artifact
-	PromptSHA    model.Digest    `json:"prompt_sha,omitempty"` // or an artifact uploaded beforehand
-	ReadOnly     *bool           `json:"read_only,omitempty"`
-	SkipChecks   bool            `json:"skip_checks,omitempty"`
-	MaxChildren  *int            `json:"max_children,omitempty"`
-	Check        string          `json:"check,omitempty"`
-	Command      string          `json:"command,omitempty"`
-	Offline      *bool           `json:"offline,omitempty"`
-	Resources    model.Resources `json:"resources"`
-	Placement    model.Placement `json:"placement"`
+	ID             model.TaskID    `json:"id"`
+	Kind           model.TaskKind  `json:"kind,omitempty"`
+	Title          string          `json:"title,omitempty"`
+	Role           string          `json:"role,omitempty"`
+	Track          string          `json:"track,omitempty"`
+	Stage          string          `json:"stage,omitempty"`
+	Isolated       bool            `json:"isolated,omitempty"`
+	Hold           bool            `json:"hold,omitempty"`
+	Base           *model.Base     `json:"base,omitempty"`
+	From           []model.TaskID  `json:"from,omitempty"`
+	FromConflict   string          `json:"from_conflict,omitempty"`
+	Ref            []model.TaskID  `json:"ref,omitempty"`
+	OptionalRef    []model.TaskID  `json:"optional_ref,omitempty"`
+	DiffBase       string          `json:"diff_base,omitempty"`
+	DiffInputs     []model.File    `json:"diff_inputs,omitempty"`
+	Harness        string          `json:"harness,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	Effort         string          `json:"effort,omitempty"`
+	Prompt         string          `json:"prompt,omitempty"`     // assignment text; the server stores it as an artifact
+	PromptSHA      model.Digest    `json:"prompt_sha,omitempty"` // or an artifact uploaded beforehand
+	ReadOnly       *bool           `json:"read_only,omitempty"`
+	SkipChecks     bool            `json:"skip_checks,omitempty"`
+	MaxChildren    *int            `json:"max_children,omitempty"`
+	ChildRole      string          `json:"child_role,omitempty"`
+	ChildResources model.Resources `json:"child_resources,omitzero"`
+	Check          string          `json:"check,omitempty"`
+	Command        string          `json:"command,omitempty"`
+	Offline        *bool           `json:"offline,omitempty"`
+	Resources      model.Resources `json:"resources"`
+	Placement      model.Placement `json:"placement"`
 }
 
 // ResourcePatch overrides individual resource limits when non-nil.
@@ -598,27 +600,29 @@ type CloseRunRequest struct {
 
 // UpdateTaskRequest updates an unstarted agent task in place.
 type UpdateTaskRequest struct {
-	ExpectedRev  uint64          `json:"expected_rev"`
-	Title        *string         `json:"title,omitempty"`
-	Role         *string         `json:"role,omitempty"`
-	Stage        *string         `json:"stage,omitempty"`
-	Harness      *string         `json:"harness,omitempty"`
-	Model        *string         `json:"model,omitempty"`
-	Effort       *string         `json:"effort,omitempty"`
-	Prompt       *string         `json:"prompt,omitempty"`
-	PromptSHA    model.Digest    `json:"prompt_sha,omitempty"`
-	PromptAppend string          `json:"prompt_append,omitempty"`
-	From         *[]model.TaskID `json:"from,omitempty"`
-	FromConflict *string         `json:"from_conflict,omitempty"`
-	Ref          *[]model.TaskID `json:"ref,omitempty"`
-	OptionalRef  *[]model.TaskID `json:"optional_ref,omitempty"`
-	Base         *model.Base     `json:"base,omitempty"`
-	DiffBase     *string         `json:"diff_base,omitempty"`
-	DiffInputs   *[]model.File   `json:"diff_inputs,omitempty"`
-	MaxChildren  *int            `json:"max_children,omitempty"`
-	Resources    *ResourcePatch  `json:"resources,omitempty"`
-	Placement    *PlacementPatch `json:"placement,omitempty"`
-	Hold         *bool           `json:"hold,omitempty"`
+	ExpectedRev    uint64          `json:"expected_rev"`
+	Title          *string         `json:"title,omitempty"`
+	Role           *string         `json:"role,omitempty"`
+	Stage          *string         `json:"stage,omitempty"`
+	Harness        *string         `json:"harness,omitempty"`
+	Model          *string         `json:"model,omitempty"`
+	Effort         *string         `json:"effort,omitempty"`
+	Prompt         *string         `json:"prompt,omitempty"`
+	PromptSHA      model.Digest    `json:"prompt_sha,omitempty"`
+	PromptAppend   string          `json:"prompt_append,omitempty"`
+	From           *[]model.TaskID `json:"from,omitempty"`
+	FromConflict   *string         `json:"from_conflict,omitempty"`
+	Ref            *[]model.TaskID `json:"ref,omitempty"`
+	OptionalRef    *[]model.TaskID `json:"optional_ref,omitempty"`
+	Base           *model.Base     `json:"base,omitempty"`
+	DiffBase       *string         `json:"diff_base,omitempty"`
+	DiffInputs     *[]model.File   `json:"diff_inputs,omitempty"`
+	MaxChildren    *int            `json:"max_children,omitempty"`
+	ChildRole      *string         `json:"child_role,omitempty"`
+	ChildResources *ResourcePatch  `json:"child_resources,omitempty"`
+	Resources      *ResourcePatch  `json:"resources,omitempty"`
+	Placement      *PlacementPatch `json:"placement,omitempty"`
+	Hold           *bool           `json:"hold,omitempty"`
 }
 
 // RetryRequest retries a terminal non-done task, optionally applying spec

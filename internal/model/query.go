@@ -355,6 +355,42 @@ func (r *Run) AgentTasks() int {
 	return n
 }
 
+// RemainingRunBudget returns how many additional agent tasks policy.max_tasks permits.
+func (r *Run) RemainingRunBudget() int {
+	return max(0, r.Spec.Policy.MaxTasks-r.AgentTasks())
+}
+
+// ActiveChildCount counts parent's non-cancelled agent children, matching the
+// fold budget rule enforced by checkBudget.
+func (r *Run) ActiveChildCount(parent TaskID) int {
+	t := r.Tasks[parent]
+	if t == nil {
+		return 0
+	}
+	return r.agentChildren(t)
+}
+
+// TaskDepth returns task id's 1-based depth in the delegation tree, or 0 if unknown.
+func (r *Run) TaskDepth(id TaskID) int {
+	t := r.Tasks[id]
+	if t == nil {
+		return 0
+	}
+	return t.Depth
+}
+
+// EffectiveChildAllowance returns how many new first-generation agent children
+// parent may currently declare given max_children, policy.max_depth, and
+// remaining run task budget.
+func (r *Run) EffectiveChildAllowance(parent TaskID) int {
+	t := r.Tasks[parent]
+	if t == nil || t.Spec.MaxChildren <= 0 || t.Depth >= r.Spec.Policy.MaxDepth {
+		return 0
+	}
+	byParent := max(0, t.Spec.MaxChildren-r.agentChildren(t))
+	return min(byParent, r.RemainingRunBudget())
+}
+
 // WinningInputs returns the required inputs a new attempt of task id must pin:
 // the winning or accepted attempt of each from and ref task. ok is false while
 // any dependency (from, ref, or optional_ref) is not ready, or if id is unknown.

@@ -122,23 +122,22 @@ func resolveLeaseModel(n *NodeState, reqModel string) (string, error) {
 	for _, h := range order {
 		hs := n.Info.Harnesses[h]
 		if target, isAlias := hs.Aliases[want]; isAlias {
-			if harnessHasModel(hs.Models, target) {
-				return target, nil
+			if concrete, ambig, ok := resolveHarnessModelDetailed(hs.Models, target); ok {
+				return concrete, nil
+			} else if len(ambig) > 1 {
+				return "", invalid("alias %q on node %s is ambiguous (matches %s)", want, n.ID, strings.Join(ambig, ", "))
 			}
 		}
 	}
 	for _, h := range order {
-		if concrete, ok := resolveNodeModel(offer, h, want); ok && concrete != "" {
-			// If want matched as a bare suffix of an advertised provider/id, resolve to exact selector.
-			hs := n.Info.Harnesses[h]
-			if !strings.Contains(concrete, "/") {
-				for _, m := range hs.Models {
-					if strings.HasSuffix(m, "/"+concrete) {
-						return m, nil
-					}
-				}
-			}
+		hs := n.Info.Harnesses[h]
+		if len(hs.Models) == 0 {
+			continue // never accept arbitrary unadvertised names via an empty cloud allowlist
+		}
+		if concrete, ambig, ok := resolveNodeModelDetailed(offer, h, want); ok && concrete != "" {
 			return concrete, nil
+		} else if len(ambig) > 1 {
+			return "", invalid("model %q on node %s is ambiguous (matches %s); specify provider/model", want, n.ID, strings.Join(ambig, ", "))
 		}
 	}
 	if _, ok := n.Info.ModelLimits[want]; ok {

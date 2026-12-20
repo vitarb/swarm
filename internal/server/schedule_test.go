@@ -64,7 +64,7 @@ func TestPlacePiInference(t *testing.T) {
 		{"one free slot beats locality and load", w, ready, "b"},
 		{"pin beats the warm node", pinned, ready, "a"},
 		{"retry avoids the warm node", retry, ready, "a"},
-		{"bare ID uses the node default provider", bare, ready, "a"},
+		{"bare ID canonicalizes to unique provider/id", bare, ready, "b"},
 		{"other harness", other, ready, "a"},
 		{"different provider", w, api.InferenceModel{Model: "other/qwen", State: api.ModelReady, Slots: 1}, "a"},
 		{"inventory wildcard", w, api.InferenceModel{Model: "local/*", State: api.ModelReady, Slots: 1}, "a"},

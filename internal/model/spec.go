@@ -154,14 +154,16 @@ type TaskSpec struct {
 	DiffInputs   []File   `json:"diff_inputs,omitempty"`   // immutable diff artifacts mounted under /inputs/_diff/
 
 	// Agent tasks.
-	Harness     string   `json:"harness,omitempty"`
-	Model       string   `json:"model,omitempty"`
-	Models      []string `json:"models,omitempty"`
-	Effort      string   `json:"effort,omitempty"`
-	Prompt      Digest   `json:"prompt,omitempty"`       // artifact holding the assignment text
-	ReadOnly    bool     `json:"read_only,omitempty"`    // mount /workspace read-only, skip checks, produce no patch
-	SkipChecks  bool     `json:"skip_checks,omitempty"`  // skip post-agent run checks (e.g. intermediate fan-out slices checked downstream)
-	MaxChildren int      `json:"max_children,omitempty"` // agent tasks this task may declare; 0 = may not delegate
+	Harness        string    `json:"harness,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	Models         []string  `json:"models,omitempty"`
+	Effort         string    `json:"effort,omitempty"`
+	Prompt         Digest    `json:"prompt,omitempty"`         // artifact holding the assignment text
+	ReadOnly       bool      `json:"read_only,omitempty"`      // mount /workspace read-only, skip checks, produce no patch
+	SkipChecks     bool      `json:"skip_checks,omitempty"`    // skip post-agent run checks (e.g. intermediate fan-out slices checked downstream)
+	MaxChildren    int       `json:"max_children,omitempty"`   // agent tasks this task may declare; 0 = may not delegate
+	ChildRole      string    `json:"child_role,omitempty"`     // default role inherited by agent children when omitted
+	ChildResources Resources `json:"child_resources,omitzero"` // default partial resources inherited by agent children
 
 	// Check tasks.
 	Check   string `json:"check,omitempty"` // name, for display and for matching required checks

@@ -160,7 +160,7 @@ effort = ""
 # timeout_seconds = 600
 
 # Flow presets bind a built-in DAG flow (plan-review, implement-review,
-# implement-accept, scout-build, compare-judge) to reusable role and gate defaults.
+# implement-accept, implement-concurrent, compare-judge) to reusable role and gate defaults.
 #
 # [flows.fast-impl]
 # flow = "implement-accept"

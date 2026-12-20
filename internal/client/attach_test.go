@@ -215,7 +215,7 @@ func TestFlowPreviewChecksRepoCompatibilityAndBind(t *testing.T) {
 		t.Fatalf("read-only bind flow preview = %+v (%v)", got, err)
 	}
 	for _, preview := range []bool{true, false} {
-		_, err = peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "scout-build", Task: "write from sibling", Preview: preview})
+		_, err = peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-review", Task: "write from sibling", Preview: preview})
 		mustErr(t, err, "deps=bind", "cross-worktree writable execution")
 	}
 	writeFile(t, filepath.Join(wt, "swarm.toml"), fakeFlowProject("none"))

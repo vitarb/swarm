@@ -236,11 +236,13 @@ type FleetNode struct {
 
 // BudgetInfo summarizes an in-sandbox manager's remaining delegation budget.
 type BudgetInfo struct {
-	MaxChildren       int `json:"max_children"`
-	UsedChildren      int `json:"used_children"`
-	RemainingChildren int `json:"remaining_children"`
-	Depth             int `json:"depth"`
-	MaxDepth          int `json:"max_depth"`
+	MaxChildren             int `json:"max_children"`
+	UsedChildren            int `json:"used_children"`
+	RemainingChildren       int `json:"remaining_children"`
+	EffectiveChildAllowance int `json:"effective_child_allowance"`
+	RemainingRunBudget      int `json:"remaining_run_budget"`
+	Depth                   int `json:"depth"`
+	MaxDepth                int `json:"max_depth"`
 }
 
 // AttentionItem summarizes one unresolved Lead action on the focused run.
@@ -351,6 +353,8 @@ type BatchTaskSpec struct {
 	ReadOnly       *bool             `json:"read_only,omitempty"`
 	SkipChecks     bool              `json:"skip_checks,omitempty"`
 	MaxChildren    *int              `json:"max_children,omitempty"`
+	ChildRole      string            `json:"child_role,omitempty"`
+	ChildResources model.Resources   `json:"child_resources,omitzero"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 	CPU            float64           `json:"cpu,omitempty"`
 	MemoryMiB      int               `json:"memory_mib,omitempty"`
@@ -401,7 +405,7 @@ type FlowSlice struct {
 }
 
 // SpawnFlowRequest expands a built-in DAG flow (plan-review, implement-review,
-// implement-accept, scout-build, compare-judge) or [flows.<name>] preset into an atomic batch.
+// implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset into an atomic batch.
 type SpawnFlowRequest struct {
 	Dir            string                   `json:"dir,omitempty"`
 	Session        string                   `json:"session,omitempty"`
@@ -429,35 +433,44 @@ type SpawnFlowRequest struct {
 
 // FlowTaskPreview summarizes one expanded task returned by SpawnFlow(preview: true).
 type FlowTaskPreview struct {
-	ID             string   `json:"id"`
-	Title          string   `json:"title"`
-	Role           string   `json:"role,omitempty"`
-	Stage          string   `json:"stage,omitempty"`
-	Track          string   `json:"track,omitempty"`
-	ReadOnly       bool     `json:"read_only,omitempty"`
-	SkipChecks     bool     `json:"skip_checks,omitempty"`
-	Hold           bool     `json:"hold,omitempty"`
-	Isolated       bool     `json:"isolated,omitempty"`
-	CPU            float64  `json:"cpu,omitempty"`
-	MemoryMiB      int      `json:"memory_mib,omitempty"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
-	From           []string `json:"from,omitempty"`
-	FromConflict   string   `json:"from_conflict,omitempty"`
-	Ref            []string `json:"ref,omitempty"`
-	OptionalRef    []string `json:"optional_ref,omitempty"`
+	ID             string          `json:"id"`
+	Title          string          `json:"title"`
+	Role           string          `json:"role,omitempty"`
+	Stage          string          `json:"stage,omitempty"`
+	Track          string          `json:"track,omitempty"`
+	Harness        string          `json:"harness,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	Models         []string        `json:"models,omitempty"`
+	Effort         string          `json:"effort,omitempty"`
+	ReadOnly       bool            `json:"read_only,omitempty"`
+	SkipChecks     bool            `json:"skip_checks,omitempty"`
+	Hold           bool            `json:"hold,omitempty"`
+	Isolated       bool            `json:"isolated,omitempty"`
+	MaxChildren    int             `json:"max_children,omitempty"`
+	ChildRole      string          `json:"child_role,omitempty"`
+	ChildResources model.Resources `json:"child_resources,omitzero"`
+	CPU            float64         `json:"cpu,omitempty"`
+	MemoryMiB      int             `json:"memory_mib,omitempty"`
+	TimeoutSeconds int             `json:"timeout_seconds,omitempty"`
+	From           []string        `json:"from,omitempty"`
+	FromConflict   string          `json:"from_conflict,omitempty"`
+	Ref            []string        `json:"ref,omitempty"`
+	OptionalRef    []string        `json:"optional_ref,omitempty"`
 }
 
 // SpawnFlowResult is returned by SpawnFlow (both preview and real declarations).
 type SpawnFlowResult struct {
-	Run             string            `json:"run,omitempty"`
-	Flow            string            `json:"flow"`
-	Prefix          string            `json:"prefix"`
-	Preview         bool              `json:"preview,omitempty"`
-	TaskCount       int               `json:"task_count"`
-	RemainingBudget int               `json:"remaining_budget,omitempty"`
-	Tasks           []FlowTaskPreview `json:"tasks,omitempty"`
-	Agents          []Agent           `json:"agents,omitempty"`
-	Warnings        []string          `json:"warnings,omitempty"`
+	Run                       string            `json:"run,omitempty"`
+	Flow                      string            `json:"flow"`
+	Prefix                    string            `json:"prefix"`
+	Preview                   bool              `json:"preview,omitempty"`
+	TaskCount                 int               `json:"task_count"`
+	PotentialFirstGenChildren int               `json:"potential_first_gen_children,omitempty"`
+	RemainingBudget           int               `json:"remaining_budget,omitempty"`
+	EffectiveChildAllowance   int               `json:"effective_child_allowance,omitempty"`
+	Tasks                     []FlowTaskPreview `json:"tasks,omitempty"`
+	Agents                    []Agent           `json:"agents,omitempty"`
+	Warnings                  []string          `json:"warnings,omitempty"`
 }
 
 // UpdateRequest edits or releases an unstarted (blocked/held) agent in place.

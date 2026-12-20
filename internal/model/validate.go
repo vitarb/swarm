@@ -235,6 +235,8 @@ func (s *TaskSpec) validateAgent() error {
 	switch {
 	case s.Role != "" && !ValidName(s.Role):
 		return invalid("agent task %s: role %q is not a valid name", s.ID, s.Role)
+	case s.ChildRole != "" && !ValidName(s.ChildRole):
+		return invalid("agent task %s: child_role %q is not a valid name", s.ID, s.ChildRole)
 	case !ValidName(s.Harness):
 		return invalid("agent task %s: harness %q is not a valid name", s.ID, s.Harness)
 	case !s.Prompt.Valid():
@@ -247,6 +249,9 @@ func (s *TaskSpec) validateAgent() error {
 		return invalid("agent task %s: diff_base is only supported on tasks without from dependencies", s.ID)
 	case s.Check != "" || s.Command != "" || s.Offline:
 		return invalid("agent task %s: check, command and offline are for check tasks", s.ID)
+	}
+	if err := s.ChildResources.validatePartial("agent task " + string(s.ID) + " child_resources"); err != nil {
+		return err
 	}
 	if err := validateModelList("agent task "+string(s.ID), s.Model, s.Models); err != nil {
 		return err
@@ -278,7 +283,7 @@ func (s *TaskSpec) validateCheck() error {
 		return invalid("check task %s: command is empty", s.ID)
 	case s.Check != "" && !ValidName(s.Check):
 		return invalid("check task %s: check %q is not a valid name", s.ID, s.Check)
-	case s.Role != "" || s.Isolated || s.Hold || s.DiffBase != "" || len(s.DiffInputs) > 0 ||
+	case s.Role != "" || s.ChildRole != "" || s.ChildResources != (Resources{}) || s.Isolated || s.Hold || s.DiffBase != "" || len(s.DiffInputs) > 0 ||
 		s.Harness != "" || s.Model != "" || len(s.Models) > 0 || s.Effort != "" || s.Prompt != "" || s.ReadOnly || s.SkipChecks || s.MaxChildren != 0:
 		return invalid("check task %s: agent-only fields are not allowed on check tasks", s.ID)
 	}

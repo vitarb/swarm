@@ -798,10 +798,10 @@ func TestV5DepsBindCrossWorktreePolicy(t *testing.T) {
 
 // TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation covers P1 #15, P1 #16,
 // and P1 #17:
-// - scout-build preview creates zero runs/snapshots and wires top-level from onto builders.
+// - implement-review preview creates zero runs/snapshots and wires top-level from onto builders.
 // - compare-judge marks options Isolated: true so options cannot cross-message via peers.
 // - Reviewer finishing without /publish/review.md leaves upstream impl patch visible in LeadAttention.
-func TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation(t *testing.T) {
+func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 	e := newEnv(t, map[string]string{
 		"main.go":    "package main\n",
 		"swarm.toml": fakeFlowProject("none"),
@@ -811,7 +811,7 @@ func TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation(t *testing.T) {
 
 	// Preview BEFORE any run exists must be 100% side-effect-free (no runs created!).
 	prev, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "scout-build",
+		Flow:    "implement-review",
 		Prefix:  "feat",
 		Task:    "add feature",
 		Preview: true,
@@ -821,9 +821,9 @@ func TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("preview scout-build: %v", err)
+		t.Fatalf("preview implement-review: %v", err)
 	}
-	if !prev.Preview || prev.TaskCount != 6 || prev.Run != "" {
+	if !prev.Preview || prev.TaskCount != 5 || prev.Run != "" {
 		t.Fatalf("unexpected preview: %+v", prev)
 	}
 	runsAfterPreview, err := e.api.Runs(e.ctx, s.ID())
@@ -831,7 +831,7 @@ func TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation(t *testing.T) {
 		t.Fatalf("preview created side-effect runs: %+v (%v)", runsAfterPreview, err)
 	}
 
-	// Spawn an upstream base task x, then preview scout-build with top-level from: [x].
+	// Spawn an upstream base task x, then preview implement-review with top-level from: [x].
 	x, err := s.Spawn(e.ctx, SpawnRequest{
 		ID:      "x",
 		Harness: "fake",
@@ -844,8 +844,8 @@ func TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	prevFrom, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "scout-build",
-		Prefix:  "sb",
+		Flow:    "implement-review",
+		Prefix:  "ir",
 		Task:    "extend x",
 		From:    []string{"x"},
 		Preview: true,
@@ -855,16 +855,16 @@ func TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("preview scout-build with from: %v", err)
+		t.Fatalf("preview implement-review with from: %v", err)
 	}
 	for _, tk := range prevFrom.Tasks {
-		if tk.ID == "sb-a" || tk.ID == "sb-b" {
+		if tk.ID == "ir-a" || tk.ID == "ir-b" {
 			if !slices.Contains(tk.From, "x") {
 				t.Errorf("builder %s missing propagated from=[x]: %+v", tk.ID, tk)
 			}
-			if !tk.Hold {
-				t.Errorf("scout-build builder %s should default to hold=true", tk.ID)
-			}
+		}
+		if tk.ID == "ir-fix" && !tk.Hold {
+			t.Errorf("implement-review fix %s should default to hold=true", tk.ID)
 		}
 	}
 

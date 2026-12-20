@@ -18,6 +18,11 @@ func (r *Run) checkDeclare(b *TaskDeclared) error {
 			return invalid("task %s: unknown role %q", s.ID, s.Role)
 		}
 	}
+	if s.ChildRole != "" {
+		if _, ok := r.Spec.Roles[s.ChildRole]; !ok {
+			return invalid("task %s: unknown child_role %q", s.ID, s.ChildRole)
+		}
+	}
 	// Dependencies must already exist, which is what keeps initial declaration acyclic.
 	for _, d := range s.deps() {
 		if r.Tasks[d] == nil {
@@ -179,6 +184,11 @@ func (r *Run) checkUpdate(b *TaskUpdated) error {
 	if s.Role != "" {
 		if _, ok := r.Spec.Roles[s.Role]; !ok {
 			return invalid("task %s: unknown role %q", s.ID, s.Role)
+		}
+	}
+	if s.ChildRole != "" {
+		if _, ok := r.Spec.Roles[s.ChildRole]; !ok {
+			return invalid("task %s: unknown child_role %q", s.ID, s.ChildRole)
 		}
 	}
 	for _, d := range s.deps() {

@@ -166,8 +166,9 @@ Use `spawn_flow` (or `swarm flow`) for standard multi-stage graphs without hand-
 
 - **`plan-review`**: `<p>-plan` (RO, `architect`, `/publish/plan.md`) → `<p>-review` (RO, `reviewer`, or isolated parallel `slices`, `/publish/review.md`) → `[gate] <p>-revise` (RO, `architect`). Works in repo and `workspace: "none"` scratch runs.
 - **`implement-review`**: `<p>-impl` (or parallel `slices` with Hydra `peers` → `<p>-integrate` using `from_conflict: "ref"`) → `<p>-review` (RO) → `[gate] <p>-fix`. Cancel `fix` and apply immediately when the review approves.
-- **`scout-build`**: `<p>-scout` (RO, `/publish/map.md`) → `[gate] <p>-impl` / `slices` (propagating top-level `from` to builders) → `<p>-review` (RO) → `[gate] <p>-fix`.
-- **`compare-judge`**: parallel `<p>-opt-1..N` (`isolated: true`, RO, `/publish/proposal.md`) → `<p>-judge` (RO, `/publish/verdict.md`). Works in repo and `workspace: "none"` scratch runs.
+- **`implement-accept`**: `<p>-impl` (or parallel `slices` with Hydra `peers` → fused writable `<p>-accept`, or optional `<p>-integrate` when configured).
+- **`implement-concurrent`**: writable `<p>-owner` (`t=0`, `max_children=6`, inheriting `roles.impl` / `step_resources.impl` child defaults) → dynamic child workers + incremental `swarm pull` + acceptance (optional downstream `<p>-finalize` when `roles.finalize` is set).
+- **`compare-judge`**: parallel `<p>-opt-1..N` (`isolated: true`, RO, `/publish/proposal.md`) → `<p>-judge` (RO, `reviewer`, `/publish/verdict.md`). Works in repo and `workspace: "none"` scratch runs.
 
 Use `preview: true` / `--dry-run` for side-effect-free expansion and budget validation before starting a run. Configure reusable role/gate presets as flat tables in `swarm.toml`:
 

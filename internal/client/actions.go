@@ -405,28 +405,16 @@ func (s *Session) budgetInfo(run *model.Run) *BudgetInfo {
 	if self == nil {
 		return nil
 	}
-	used := 0
-	for _, id := range run.Order {
-		t := run.Tasks[id]
-		if t.Spec.Kind == model.KindAgent && t.Spec.Parent == self.Spec.ID {
-			used++
-		}
-	}
-	depth := 0
-	for p := self.Spec.Parent; p != ""; {
-		depth++
-		pt := run.Tasks[p]
-		if pt == nil {
-			break
-		}
-		p = pt.Spec.Parent
-	}
+	used := run.ActiveChildCount(self.Spec.ID)
+	depth := run.TaskDepth(self.Spec.ID)
 	return &BudgetInfo{
-		MaxChildren:       self.Spec.MaxChildren,
-		UsedChildren:      used,
-		RemainingChildren: max(0, self.Spec.MaxChildren-used),
-		Depth:             depth,
-		MaxDepth:          run.Spec.Policy.MaxDepth,
+		MaxChildren:             self.Spec.MaxChildren,
+		UsedChildren:            used,
+		RemainingChildren:       max(0, self.Spec.MaxChildren-used),
+		EffectiveChildAllowance: run.EffectiveChildAllowance(self.Spec.ID),
+		RemainingRunBudget:      run.RemainingRunBudget(),
+		Depth:                   depth,
+		MaxDepth:                run.Spec.Policy.MaxDepth,
 	}
 }
 

@@ -172,16 +172,19 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	}
 
 	// Resolve roles against target run's frozen spec (or effective config for a new run).
+	var targetSpec model.RunSpec
 	var availRoles map[string]model.RoleSpec
 	var remainingBudget int
 	var targetRunID string
 	if target != nil {
-		availRoles = target.Run.Spec.Roles
-		remainingBudget = max(0, target.Run.Spec.Policy.MaxTasks-target.Run.AgentTasks())
+		targetSpec = target.Run.Spec
+		availRoles = targetSpec.Roles
+		remainingBudget = target.Run.RemainingRunBudget()
 		targetRunID = string(target.Run.ID)
 	} else {
-		availRoles = targetInfo.spec.Roles
-		remainingBudget = targetInfo.spec.Policy.MaxTasks
+		targetSpec = targetInfo.spec
+		availRoles = targetSpec.Roles
+		remainingBudget = targetSpec.Policy.MaxTasks
 	}
 
 	// Pick collision-resistant prefix.
@@ -238,42 +241,79 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		}
 	}
 
+	resolved := resolveFlowSpecs(&targetSpec, tasks)
 	warnings := append([]string{}, roleWarnings...)
-	budgetKnown := target != nil || targetInfo.spec.Policy.MaxTasks > 0
-	if budgetKnown && len(tasks) > remainingBudget {
-		warnings = append(warnings, fmt.Sprintf("flow expands to %d tasks, exceeding remaining run budget (%d)", len(tasks), remainingBudget))
+	warnings = append(warnings, crossFamilyWarnings(resolved)...)
+
+	budgetKnown := target != nil || targetSpec.Policy.MaxTasks > 0
+	potentialChildren := 0
+	for _, sp := range resolved {
+		if sp.MaxChildren > 0 {
+			potentialChildren += sp.MaxChildren
+		}
+	}
+	effectiveAllowance := potentialChildren
+	if targetSpec.Policy.MaxDepth > 0 && targetSpec.Policy.MaxDepth <= 1 {
+		effectiveAllowance = 0
+		if potentialChildren > 0 {
+			warnings = append(warnings, fmt.Sprintf("policy.max_depth = %d prevents dynamic child delegation (up to %d requested)", targetSpec.Policy.MaxDepth, potentialChildren))
+		}
+	}
+	if budgetKnown {
+		if len(tasks) > remainingBudget {
+			warnings = append(warnings, fmt.Sprintf("flow expands to %d tasks, exceeding remaining run budget (%d)", len(tasks), remainingBudget))
+		}
+		if effectiveAllowance > 0 {
+			headroom := max(0, remainingBudget-len(tasks))
+			if effectiveAllowance > headroom {
+				warnings = append(warnings, fmt.Sprintf("flow declares %d task(s) plus up to %d first-generation children, exceeding remaining policy.max_tasks budget (%d); hard ceiling remains policy.max_tasks",
+					len(tasks), potentialChildren, remainingBudget))
+				effectiveAllowance = headroom
+			}
+		}
 	}
 
 	if r.Preview {
 		previews := make([]FlowTaskPreview, len(tasks))
 		for i, t := range tasks {
+			sp := resolved[i]
 			previews[i] = FlowTaskPreview{
 				ID:             t.ID,
 				Title:          t.Title,
-				Role:           t.Role,
+				Role:           sp.Role,
 				Stage:          t.Stage,
 				Track:          t.Track,
-				ReadOnly:       taskIsReadOnly(availRoles, t.ReadOnly, t.Role),
-				SkipChecks:     t.SkipChecks,
-				Hold:           t.Hold,
-				Isolated:       t.Isolated,
-				CPU:            t.CPU,
-				MemoryMiB:      t.MemoryMiB,
-				TimeoutSeconds: t.TimeoutSeconds,
+				Harness:        sp.Harness,
+				Model:          sp.Model,
+				Models:         slices.Clone(sp.Models),
+				Effort:         sp.Effort,
+				ReadOnly:       sp.ReadOnly,
+				SkipChecks:     sp.SkipChecks,
+				Hold:           sp.Hold,
+				Isolated:       sp.Isolated,
+				MaxChildren:    sp.MaxChildren,
+				ChildRole:      sp.ChildRole,
+				ChildResources: sp.ChildResources,
+				CPU:            sp.Resources.CPU,
+				MemoryMiB:      sp.Resources.MemoryMiB,
+				TimeoutSeconds: sp.Resources.TimeoutSeconds,
 				From:           slices.Clone(t.From),
 				FromConflict:   t.FromConflict,
 				Ref:            slices.Clone(t.Ref),
+				OptionalRef:    slices.Clone(t.OptionalRef),
 			}
 		}
 		return &SpawnFlowResult{
-			Run:             targetRunID,
-			Flow:            flowName,
-			Prefix:          prefix,
-			Preview:         true,
-			TaskCount:       len(tasks),
-			RemainingBudget: remainingBudget,
-			Tasks:           previews,
-			Warnings:        warnings,
+			Run:                       targetRunID,
+			Flow:                      flowName,
+			Prefix:                    prefix,
+			Preview:                   true,
+			TaskCount:                 len(tasks),
+			PotentialFirstGenChildren: potentialChildren,
+			RemainingBudget:           remainingBudget,
+			EffectiveChildAllowance:   effectiveAllowance,
+			Tasks:                     previews,
+			Warnings:                  warnings,
 		}, nil
 	}
 
@@ -293,16 +333,18 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	allWarnings := append(warnings, batchRes.Warnings...)
 	rem := remainingBudget
 	if nv := s.view(model.RunID(batchRes.Run)); nv != nil {
-		rem = max(0, nv.Run.Spec.Policy.MaxTasks-nv.Run.AgentTasks())
+		rem = nv.Run.RemainingRunBudget()
 	}
 	return &SpawnFlowResult{
-		Run:             batchRes.Run,
-		Flow:            flowName,
-		Prefix:          prefix,
-		TaskCount:       len(batchRes.Agents),
-		RemainingBudget: rem,
-		Agents:          batchRes.Agents,
-		Warnings:        allWarnings,
+		Run:                       batchRes.Run,
+		Flow:                      flowName,
+		Prefix:                    prefix,
+		TaskCount:                 len(batchRes.Agents),
+		PotentialFirstGenChildren: potentialChildren,
+		RemainingBudget:           rem,
+		EffectiveChildAllowance:   effectiveAllowance,
+		Agents:                    batchRes.Agents,
+		Warnings:                  allWarnings,
 	}, nil
 }
 
@@ -405,8 +447,6 @@ func buildFlowTasks(meta config.BuiltInFlowSpec, a flowBuildArgs) ([]BatchTaskSp
 		tasks, err = buildImplementAcceptFlow(a, &warnings)
 	case "implement-concurrent":
 		tasks, err = buildImplementConcurrentFlow(a, &warnings)
-	case "scout-build":
-		tasks, err = buildScoutBuildFlow(a, &warnings)
 	case "compare-judge":
 		tasks, err = buildCompareJudgeFlow(a, &warnings)
 	default:
@@ -558,7 +598,7 @@ func buildPlanReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, erro
 }
 
 func buildImplementReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	return buildCodeDeliveryChain(a, "", false, warn)
+	return buildCodeDeliveryChain(a, warn)
 }
 
 func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
@@ -567,7 +607,7 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 	if useSeparateIntegrate {
 		downstreamLabel = "integrate"
 	}
-	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, "", false, downstreamLabel, warn)
+	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, downstreamLabel, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -646,11 +686,25 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 }
 
 func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
+	for i, sl := range a.Slices {
+		if sl.Role != "" || sl.Harness != "" || sl.Model != "" || sl.Effort != "" ||
+			sl.CPU != 0 || sl.MemoryMiB != 0 || sl.TimeoutSeconds != 0 {
+			label := sl.ID
+			if label == "" {
+				label = fmt.Sprintf("slices[%d]", i)
+			}
+			return nil, fmt.Errorf("implement-concurrent slice %q cannot override role, harness, model, effort, or resources; configure child execution defaults via roles.impl and step_resources.impl", label)
+		}
+	}
 	ownerID, err := flowTaskID(a.Prefix, "owner")
 	if err != nil {
 		return nil, err
 	}
-	ownerRole, ownerRO, err := resolveFlowRole("accept", "architect", false, a.Roles["accept"], a.AvailRoles, warn)
+	defaultAcceptRole := "architect"
+	if rs, ok := a.AvailRoles["owner"]; ok && (rs.ReadOnly == nil || !*rs.ReadOnly) {
+		defaultAcceptRole = "owner"
+	}
+	ownerRole, ownerRO, err := resolveFlowRole("accept", defaultAcceptRole, false, a.Roles["accept"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -690,7 +744,7 @@ func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskS
 	}
 	prompt := fmt.Sprintf(
 		"## Delegation Target\n"+
-			"- For genuinely independent subsystems, you may batch-delegate up to %d children via `swarm plan --file /tmp/children.json` with `{\"tasks\": [{\"id\": ..., %s\"skip_checks\": true%s, \"task\": ...}]}`.\n"+
+			"- For genuinely independent subsystems, you may batch-delegate up to %d children via `swarm plan --file /tmp/children.json` with `{\"tasks\": [{\"id\": ..., %s\"skip_checks\": true%s, \"task\": ...}]}` (omitted child role/resources inherit your configured child defaults automatically).\n"+
 			"- If requirements are small or tightly coupled in the same shared files, implement them directly in `/workspace` without spawning children.\n"+
 			"- When delegating, include the relevant original requirements verbatim (never drop invariants) and keep final cross-boundary integration and requirement-by-requirement verification in `/workspace`.\n%s\n%s",
 		maxChildren, roleField, childResHint, sliceHint.String(), a.Task,
@@ -706,9 +760,15 @@ func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskS
 		SkipChecks:  hasFinalize,
 		ReadOnly:    ownerRO,
 		MaxChildren: new(maxChildren),
-		From:        slices.Clone(a.From),
-		Ref:         slices.Clone(a.Ref),
-		Task:        prompt,
+		ChildRole:   childRole,
+		ChildResources: model.Resources{
+			CPU:            childRes.CPU,
+			MemoryMiB:      childRes.MemoryMiB,
+			TimeoutSeconds: childRes.TimeoutSeconds,
+		},
+		From: slices.Clone(a.From),
+		Ref:  slices.Clone(a.Ref),
+		Task: prompt,
 	}
 	tasks := []BatchTaskSpec{ownerTask}
 	if hasFinalize {
@@ -747,38 +807,6 @@ func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskS
 	return tasks, nil
 }
 
-func buildScoutBuildFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	scoutID, err := flowTaskID(a.Prefix, "scout")
-	if err != nil {
-		return nil, err
-	}
-	scoutRole, scoutRO, err := resolveFlowRole("scout", "scout", true, a.Roles["scout"], a.AvailRoles, warn)
-	if err != nil {
-		return nil, err
-	}
-	scout := BatchTaskSpec{
-		ID:       scoutID,
-		Title:    titleOf("Scout: " + a.Task),
-		Role:     scoutRole,
-		Stage:    "scout",
-		Track:    a.Prefix,
-		ReadOnly: scoutRO,
-		From:     slices.Clone(a.From),
-		Ref:      slices.Clone(a.Ref),
-		Task: fmt.Sprintf(
-			"Map the relevant code paths, contracts, tests, and pitfalls for the task below without modifying repository files.\n"+
-				"Write a concise, evidence-grounded map (exact file paths, symbols, test commands, and recommended implementation boundaries) to /publish/map.md.\n\n"+
-				"Task:\n%s",
-			a.Task,
-		),
-	}
-	rest, err := buildCodeDeliveryChain(a, scoutID, a.Gate, warn)
-	if err != nil {
-		return nil, err
-	}
-	return append([]BatchTaskSpec{scout}, rest...), nil
-}
-
 type builtSliceSpec struct {
 	id   string
 	task string
@@ -787,13 +815,8 @@ type builtSliceSpec struct {
 // buildCodeBuilders builds the single-impl or parallel-slices builder wave
 // without appending an integrate task, so callers (such as fused
 // implement-accept) can wire downstream consumers directly or append integrate.
-func buildCodeBuilders(a flowBuildArgs, scoutID string, holdBuild bool, downstreamLabel string, warn *[]string) ([]BatchTaskSpec, []string, []string, []builtSliceSpec, error) {
+func buildCodeBuilders(a flowBuildArgs, downstreamLabel string, warn *[]string) ([]BatchTaskSpec, []string, []string, []builtSliceSpec, error) {
 	buildRefs := slices.Clone(a.Ref)
-	scoutHint := ""
-	if scoutID != "" {
-		buildRefs = append([]string{scoutID}, buildRefs...)
-		scoutHint = fmt.Sprintf("Read /inputs/%s/map.md (fallback: /inputs/%s/result.md) first for codebase context.\n", scoutID, scoutID)
-	}
 
 	var tasks []BatchTaskSpec
 	var outIDs []string
@@ -815,13 +838,12 @@ func buildCodeBuilders(a flowBuildArgs, scoutID string, holdBuild bool, downstre
 			Role:     implRole,
 			Stage:    "build",
 			Track:    a.Prefix,
-			Hold:     holdBuild,
 			ReadOnly: implRO,
 			From:     slices.Clone(a.From),
 			Ref:      buildRefs,
 			Task: fmt.Sprintf(
-				"%sImplement the task below cleanly and run targeted tests for changed packages synchronously (do not background test commands or run full-repo race suites inside the sandbox; Swarm checks run automatically).\n\nTask:\n%s",
-				scoutHint, a.Task,
+				"Implement the task below cleanly and run targeted tests for changed packages synchronously (do not background test commands or run full-repo race suites inside the sandbox; Swarm checks run automatically).\n\nTask:\n%s",
+				a.Task,
 			),
 		})
 		return tasks, outIDs, buildRefs, nil, nil
@@ -852,7 +874,6 @@ func buildCodeBuilders(a flowBuildArgs, scoutID string, holdBuild bool, downstre
 			Role:           wRole,
 			Stage:          "build",
 			Track:          a.Prefix,
-			Hold:           holdBuild,
 			ReadOnly:       wRO,
 			SkipChecks:     true, // checked downstream on accept/integrate
 			Harness:        sl.Harness,
@@ -864,9 +885,9 @@ func buildCodeBuilders(a flowBuildArgs, scoutID string, holdBuild bool, downstre
 			From:           slices.Clone(a.From), // propagate top-level from to every builder
 			Ref:            buildRefs,
 			Task: fmt.Sprintf(
-				"%sImplement your owned slice cleanly without editing unrelated files, leave concise persistent unit/regression tests covering your owned behavior (unless slice instructions restrict test file edits), run ONLY focused tests for your changed files/packages synchronously (skip unrelated subpackages and full-repo race suites; downstream %s owns full verification), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed (`peers` only reaches active siblings), and end with a terse 4-bullet handoff (to /publish/ or your final summary: requirements/symbols, tests added, focused verification results, caveats).\n\n"+
+				"Implement your owned slice cleanly without editing unrelated files, leave concise persistent unit/regression tests covering your owned behavior (unless slice instructions restrict test file edits), run ONLY focused tests for your changed files/packages synchronously (skip unrelated subpackages and full-repo race suites; downstream %s owns full verification), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed (`peers` only reaches active siblings), and end with a terse 4-bullet handoff (to /publish/ or your final summary: requirements/symbols, tests added, focused verification results, caveats).\n\n"+
 					"Your slice:\n%s\n\nOverall task:\n%s",
-				scoutHint, downstreamLabel, sl.Task, a.Task,
+				downstreamLabel, sl.Task, a.Task,
 			),
 		})
 	}
@@ -900,10 +921,10 @@ func buildIntegrateTask(a flowBuildArgs, workerIDs, buildRefs []string, warn *[]
 	}, nil
 }
 
-// buildCodeUnits builds the shared single-impl or parallel-slices + integrate
-// prefix reused by implement-review and scout-build.
-func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]string) ([]BatchTaskSpec, string, []string, []builtSliceSpec, error) {
-	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, scoutID, holdBuild, "integrate", warn)
+// buildCodeUnits builds the single-impl or parallel-slices + integrate prefix
+// used by implement-review.
+func buildCodeUnits(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, string, []string, []builtSliceSpec, error) {
+	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, "integrate", warn)
 	if err != nil {
 		return nil, "", nil, nil, err
 	}
@@ -918,9 +939,9 @@ func buildCodeUnits(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]str
 	return tasks, intTask.ID, buildRefs, sliceSpecs, nil
 }
 
-// buildCodeDeliveryChain builds the shared build -> [integrate] -> review ->
-// gated-fix chain used by both implement-review and scout-build.
-func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool, warn *[]string) ([]BatchTaskSpec, error) {
+// buildCodeDeliveryChain builds the build -> [integrate] -> review ->
+// gated-fix chain used by implement-review.
+func buildCodeDeliveryChain(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
 	reviewID, err := flowTaskID(a.Prefix, "review")
 	if err != nil {
 		return nil, err
@@ -930,7 +951,7 @@ func buildCodeDeliveryChain(a flowBuildArgs, scoutID string, holdBuild bool, war
 		return nil, err
 	}
 
-	tasks, buildOutID, buildRefs, _, err := buildCodeUnits(a, scoutID, holdBuild, warn)
+	tasks, buildOutID, buildRefs, _, err := buildCodeUnits(a, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -1044,7 +1065,7 @@ func buildCompareJudgeFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, er
 	if err != nil {
 		return nil, err
 	}
-	judgeRole, judgeRO, err := resolveFlowRole("judge", "architect", true, a.Roles["judge"], a.AvailRoles, warn)
+	judgeRole, judgeRO, err := resolveFlowRole("judge", "reviewer", true, a.Roles["judge"], a.AvailRoles, warn)
 	if err != nil {
 		return nil, err
 	}
@@ -1093,7 +1114,8 @@ func flowStepForStage(stage string) string {
 }
 
 // applyFlowResources applies optional step-level and flow-wide resource
-// overrides with precedence: slice > step_resources[step] > flow > role/defaults.
+// overrides with precedence: slice > step_resources[step] > flow > role/defaults,
+// and propagates flow-wide defaults into dynamic child resource defaults as well.
 func applyFlowResources(tasks []BatchTaskSpec, top FlowResources, byStep map[string]FlowResources) {
 	for i := range tasks {
 		t := &tasks[i]
@@ -1119,5 +1141,181 @@ func applyFlowResources(tasks []BatchTaskSpec, top FlowResources, byStep map[str
 				t.TimeoutSeconds = top.TimeoutSeconds
 			}
 		}
+		if t.MaxChildren != nil && *t.MaxChildren > 0 {
+			implRes := byStep["impl"]
+			if t.ChildResources.CPU == 0 {
+				if implRes.CPU > 0 {
+					t.ChildResources.CPU = implRes.CPU
+				} else if top.CPU > 0 {
+					t.ChildResources.CPU = top.CPU
+				}
+			}
+			if t.ChildResources.MemoryMiB == 0 {
+				if implRes.MemoryMiB > 0 {
+					t.ChildResources.MemoryMiB = implRes.MemoryMiB
+				} else if top.MemoryMiB > 0 {
+					t.ChildResources.MemoryMiB = top.MemoryMiB
+				}
+			}
+			if t.ChildResources.TimeoutSeconds == 0 {
+				if implRes.TimeoutSeconds > 0 {
+					t.ChildResources.TimeoutSeconds = implRes.TimeoutSeconds
+				} else if top.TimeoutSeconds > 0 {
+					t.ChildResources.TimeoutSeconds = top.TimeoutSeconds
+				}
+			}
+		}
 	}
+}
+
+func resolveFlowSpecs(runSpec *model.RunSpec, tasks []BatchTaskSpec) []model.TaskSpec {
+	out := make([]model.TaskSpec, len(tasks))
+	for i, t := range tasks {
+		raw := model.TaskSpec{
+			ID:             model.TaskID(t.ID),
+			Kind:           model.KindAgent,
+			Title:          t.Title,
+			Role:           t.Role,
+			Track:          t.Track,
+			Stage:          t.Stage,
+			Isolated:       t.Isolated,
+			Hold:           t.Hold,
+			From:           toTaskIDs(t.From),
+			FromConflict:   t.FromConflict,
+			Ref:            toTaskIDs(t.Ref),
+			OptionalRef:    toTaskIDs(t.OptionalRef),
+			Harness:        t.Harness,
+			Model:          t.Model,
+			Effort:         t.Effort,
+			SkipChecks:     t.SkipChecks,
+			ChildRole:      t.ChildRole,
+			ChildResources: t.ChildResources,
+			Resources: model.Resources{
+				CPU:            t.CPU,
+				MemoryMiB:      t.MemoryMiB,
+				TimeoutSeconds: t.TimeoutSeconds,
+			},
+			Placement: model.Placement{Node: model.NodeID(t.Node), Labels: maps.Clone(t.Labels)},
+		}
+		out[i] = model.ResolveTaskWith(runSpec, raw, model.ResolveOptions{
+			ReadOnly:    t.ReadOnly,
+			MaxChildren: t.MaxChildren,
+		})
+	}
+	return out
+}
+
+func toTaskIDs(in []string) []model.TaskID {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]model.TaskID, len(in))
+	for i, s := range in {
+		out[i] = model.TaskID(s)
+	}
+	return out
+}
+
+// modelFamily returns a coarse provider/model family name for cross-family
+// independence warnings (empty when unknown).
+func modelFamily(harness, sel string) string {
+	s := strings.ToLower(strings.TrimSpace(sel))
+	if s != "" {
+		if _, tail, ok := strings.Cut(s, "/"); ok {
+			s = tail
+		}
+		switch {
+		case strings.Contains(s, "gemini") || strings.Contains(s, "neon") || strings.Contains(s, "helium") || strings.Contains(s, "carbon"):
+			return "gemini"
+		case strings.Contains(s, "gpt-") || strings.Contains(s, "o1") || strings.Contains(s, "o3") || strings.Contains(s, "o4") || strings.Contains(s, "codex") || strings.Contains(s, "astra") || strings.Contains(s, "sol"):
+			return "openai"
+		case strings.Contains(s, "claude") || strings.Contains(s, "sonnet") || strings.Contains(s, "opus") || strings.Contains(s, "haiku"):
+			return "claude"
+		case strings.Contains(s, "deepseek"):
+			return "deepseek"
+		case strings.Contains(s, "mistral"):
+			return "mistral"
+		case strings.Contains(s, "qwen"):
+			return "qwen"
+		case strings.Contains(s, "muse"):
+			return "muse"
+		}
+	}
+	switch harness {
+	case "agy":
+		return "gemini"
+	case "codex":
+		return "openai"
+	case "claude":
+		return "claude"
+	}
+	return ""
+}
+
+func specSingleFamily(sp model.TaskSpec) string {
+	var cands []string
+	if len(sp.Models) > 0 {
+		cands = sp.Models
+	} else {
+		cands = []string{sp.Model}
+	}
+	fam := ""
+	for _, m := range cands {
+		f := modelFamily(sp.Harness, m)
+		if f == "" {
+			return ""
+		}
+		if fam == "" {
+			fam = f
+		} else if fam != f {
+			return ""
+		}
+	}
+	return fam
+}
+
+// crossFamilyWarnings warns when a review, judge, or finalize step resolves to
+// the same model family as its upstream producer task(s).
+func crossFamilyWarnings(specs []model.TaskSpec) []string {
+	byID := make(map[model.TaskID]model.TaskSpec, len(specs))
+	for _, sp := range specs {
+		byID[sp.ID] = sp
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, sp := range specs {
+		if sp.Stage != "review" && sp.Stage != "judge" && sp.Stage != "finalize" {
+			continue
+		}
+		vfam := specSingleFamily(sp)
+		if vfam == "" {
+			continue
+		}
+		for _, dep := range slices.Concat(sp.From, sp.Ref) {
+			up, ok := byID[dep]
+			if !ok {
+				continue
+			}
+			if up.Stage != "build" && up.Stage != "plan" && up.Stage != "option" && up.Stage != "accept" && up.Stage != "integrate" {
+				continue
+			}
+			ufam := specSingleFamily(up)
+			if ufam != "" && ufam == vfam {
+				msg := fmt.Sprintf("cross-family warning: %s (%s) shares model family %q with upstream %s (%s); independent verification works best across distinct families",
+					sp.ID, cmpOr(sp.Role, sp.Harness), vfam, up.ID, cmpOr(up.Role, up.Harness))
+				if !seen[msg] {
+					seen[msg] = true
+					out = append(out, msg)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

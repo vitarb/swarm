@@ -34,17 +34,18 @@ type Runner func(ctx context.Context, cmd Cmd) ([]byte, error)
 
 // Options is everything install and uninstall may touch.
 type Options struct {
-	Getenv   func(string) string
-	Home     string
-	LookPath func(name string) (string, error)
-	Run      Runner
-	Binary   string   // absolute path of the swarm binary the harnesses start
-	Only     []string // --harness; empty means every harness that is present
-	Force    bool     // replace skill/hook files we did not write
-	DryRun   bool
-	Service  bool
-	NoHooks  bool // --no-hooks: skip SessionStart discovery hook installation/removal
-	Out      io.Writer
+	Getenv    func(string) string
+	Home      string
+	LookPath  func(name string) (string, error)
+	Run       Runner
+	Binary    string   // absolute path of the swarm binary the harnesses start
+	Only      []string // --harness; empty means every harness that is present
+	Force     bool     // replace skill/hook files we did not write
+	DryRun    bool
+	Service   bool
+	NoHooks   bool // --no-hooks: skip SessionStart discovery hook installation/removal
+	SkillOnly bool // --skill-only: update managed SKILL.md files only (leave MCP, hooks, link, and service untouched)
+	Out       io.Writer
 }
 
 // Install registers swarm with each harness. It reports false if any action
@@ -71,7 +72,7 @@ func newJob(o Options, remove bool) *job {
 }
 
 func (j *job) run(ctx context.Context) bool {
-	if j.Binary == "" || !filepath.IsAbs(j.Binary) {
+	if !j.SkillOnly && (j.Binary == "" || !filepath.IsAbs(j.Binary)) {
 		j.fail("-", "-", fmt.Errorf("the swarm binary path %q is not absolute", j.Binary))
 		return false
 	}
@@ -87,40 +88,46 @@ func (j *job) run(ctx context.Context) bool {
 			continue
 		}
 		dir := j.harnessDir(h)
-		switch h {
-		case "claude":
-			j.claude(ctx, dir)
-		case "codex":
-			j.codex(dir)
-		case "agy":
-			j.jsonMCP(h, filepath.Join(dir, "mcp_config.json"), agyEntry{
-				Command: j.Binary, Args: []string{"mcp"}, TimeoutSeconds: 3600,
-				// wait_agents blocks for long stretches by design; AgY must not
-				// move it to the background and lose the result.
-				Tools: map[string]map[string]string{"wait_agents": {"background": "off"}},
-			})
-		case "pi":
-			j.jsonMCP(h, filepath.Join(dir, "mcp.json"), piEntry{
-				Command: j.Binary, Args: []string{"mcp"}, Exposure: "direct",
-			})
-		case "opencode":
-			j.jsonMCPAt(h, filepath.Join(dir, "opencode.json"), []string{"mcp", "servers"}, opencodeEntry{
-				Type: "local", Command: []string{j.Binary, "mcp"},
-				// wait_agents blocks for long stretches by design; give MCP
-				// tool execution a 1-hour ceiling to match AgY.
-				Timeout: &opencodeTimeout{Execution: 3600000},
-			})
+		if !j.SkillOnly {
+			switch h {
+			case "claude":
+				j.claude(ctx, dir)
+			case "codex":
+				j.codex(dir)
+			case "agy":
+				j.jsonMCP(h, filepath.Join(dir, "mcp_config.json"), agyEntry{
+					Command: j.Binary, Args: []string{"mcp"}, TimeoutSeconds: 3600,
+					// wait_agents blocks for long stretches by design; AgY must not
+					// move it to the background and lose the result.
+					Tools: map[string]map[string]string{"wait_agents": {"background": "off"}},
+				})
+			case "pi":
+				j.jsonMCP(h, filepath.Join(dir, "mcp.json"), piEntry{
+					Command: j.Binary, Args: []string{"mcp"}, Exposure: "direct",
+				})
+			case "opencode":
+				j.jsonMCPAt(h, filepath.Join(dir, "opencode.json"), []string{"mcp", "servers"}, opencodeEntry{
+					Type: "local", Command: []string{j.Binary, "mcp"},
+					// wait_agents blocks for long stretches by design; give MCP
+					// tool execution a 1-hour ceiling to match AgY.
+					Timeout: &opencodeTimeout{Execution: 3600000},
+				})
+			}
 		}
 		j.skill(h, filepath.Join(dir, "skills", config.AppName, "SKILL.md"))
-		if !j.NoHooks {
+		if !j.SkillOnly && !j.NoHooks {
 			j.hook(h, dir)
 		}
 	}
-	j.link()
-	j.service(ctx)
+	if !j.SkillOnly {
+		j.link()
+		j.service(ctx)
+	}
 	if j.changed && !j.DryRun {
 		if j.remove {
 			fmt.Fprintln(j.Out, "Restart running harness sessions to drop the tools.")
+		} else if j.SkillOnly {
+			fmt.Fprintln(j.Out, "Updated managed SKILL.md files.")
 		} else {
 			fmt.Fprintf(j.Out, "Restart running harness sessions to load the tools; `%s doctor` checks this machine.\n", config.AppName)
 		}

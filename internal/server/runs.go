@@ -258,7 +258,17 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 				return api.DeclareResponse{}, invalidf("task %s: unknown role %q", tr.ID, tr.Role)
 			}
 		}
+		if tr.ChildRole != "" {
+			if _, ok := rs.run.Spec.Roles[tr.ChildRole]; !ok {
+				return api.DeclareResponse{}, invalidf("task %s: unknown child_role %q", tr.ID, tr.ChildRole)
+			}
+		}
 		raw := taskSpec(tr, rc.task)
+		if rc.task != "" {
+			if pt := rs.run.Tasks[rc.task]; pt != nil {
+				raw = model.ApplyChildDefaults(&pt.Spec, raw)
+			}
+		}
 		if err := checkNewInputs(rs.run, nil, &raw); err != nil {
 			return api.DeclareResponse{}, err
 		}
@@ -441,16 +451,18 @@ func (e *Engine) UpdateTask(run model.RunID, c Caller, task model.TaskID, req ap
 func (e *Engine) applyUpdateSpec(run *model.Run, caller model.TaskID, t *model.Task, req api.UpdateTaskRequest) (model.TaskSpec, error) {
 	cur := t.Spec.Clone()
 	next, err := applyRoleHarnessOverrides(run, cur, specOverrides{
-		Role:         req.Role,
-		Harness:      req.Harness,
-		Model:        req.Model,
-		Effort:       req.Effort,
-		Prompt:       req.Prompt,
-		PromptSHA:    req.PromptSHA,
-		FromConflict: req.FromConflict,
-		MaxChildren:  req.MaxChildren,
-		Resources:    req.Resources,
-		Placement:    req.Placement,
+		Role:           req.Role,
+		Harness:        req.Harness,
+		Model:          req.Model,
+		Effort:         req.Effort,
+		Prompt:         req.Prompt,
+		PromptSHA:      req.PromptSHA,
+		FromConflict:   req.FromConflict,
+		MaxChildren:    req.MaxChildren,
+		ChildRole:      req.ChildRole,
+		ChildResources: req.ChildResources,
+		Resources:      req.Resources,
+		Placement:      req.Placement,
 	}, true)
 	if err != nil {
 		return model.TaskSpec{}, err
@@ -546,16 +558,18 @@ func (e *Engine) applyUpdateSpec(run *model.Run, caller model.TaskID, t *model.T
 }
 
 type specOverrides struct {
-	Role         *string
-	Harness      *string
-	Model        *string
-	Effort       *string
-	Prompt       *string
-	PromptSHA    model.Digest
-	FromConflict *string
-	MaxChildren  *int
-	Resources    *api.ResourcePatch
-	Placement    *api.PlacementPatch
+	Role           *string
+	Harness        *string
+	Model          *string
+	Effort         *string
+	Prompt         *string
+	PromptSHA      model.Digest
+	FromConflict   *string
+	MaxChildren    *int
+	ChildRole      *string
+	ChildResources *api.ResourcePatch
+	Resources      *api.ResourcePatch
+	Placement      *api.PlacementPatch
 }
 
 func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverrides, allowMaxChildren bool) (model.TaskSpec, error) {
@@ -615,6 +629,28 @@ func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverri
 	if ov.FromConflict != nil {
 		next.FromConflict = *ov.FromConflict
 	}
+	if ov.ChildRole != nil {
+		if *ov.ChildRole != "" {
+			if _, ok := run.Spec.Roles[*ov.ChildRole]; !ok {
+				return model.TaskSpec{}, invalidf("task %s: unknown child_role %q", cur.ID, *ov.ChildRole)
+			}
+		}
+		next.ChildRole = *ov.ChildRole
+	}
+	if ov.ChildResources != nil {
+		if ov.ChildResources.CPU != nil {
+			next.ChildResources.CPU = *ov.ChildResources.CPU
+		}
+		if ov.ChildResources.MemoryMiB != nil {
+			next.ChildResources.MemoryMiB = *ov.ChildResources.MemoryMiB
+		}
+		if ov.ChildResources.PIDs != nil {
+			next.ChildResources.PIDs = *ov.ChildResources.PIDs
+		}
+		if ov.ChildResources.TimeoutSeconds != nil {
+			next.ChildResources.TimeoutSeconds = *ov.ChildResources.TimeoutSeconds
+		}
+	}
 	if ov.Resources != nil {
 		if ov.Resources.CPU != nil {
 			next.Resources.CPU = *ov.Resources.CPU
@@ -656,6 +692,10 @@ func applyRoleHarnessOverrides(run *model.Run, cur model.TaskSpec, ov specOverri
 		opts.MaxChildren = &v
 	}
 	resolved := model.ResolveTaskWith(&run.Spec, next, opts)
+	if resolved.MaxChildren == 0 {
+		resolved.ChildRole = ""
+		resolved.ChildResources = model.Resources{}
+	}
 	return resolved, nil
 }
 
@@ -739,6 +779,7 @@ func taskSpec(tr api.TaskRequest, parent model.TaskID) model.TaskSpec {
 		Parent: parent, Base: base, From: slices.Clone(tr.From), FromConflict: tr.FromConflict,
 		Ref: slices.Clone(tr.Ref), OptionalRef: slices.Clone(tr.OptionalRef), DiffBase: tr.DiffBase, DiffInputs: slices.Clone(tr.DiffInputs),
 		Harness: tr.Harness, Model: tr.Model, Effort: tr.Effort, Prompt: prompt, SkipChecks: tr.SkipChecks,
+		ChildRole: tr.ChildRole, ChildResources: tr.ChildResources,
 		Check: tr.Check, Command: tr.Command, Offline: tr.Offline != nil && *tr.Offline,
 		Resources: tr.Resources, Placement: tr.Placement,
 	}
