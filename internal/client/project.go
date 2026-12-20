@@ -134,6 +134,9 @@ func projectAgent(v *api.RunView, t *model.Task, answers map[model.Digest]answer
 
 	if a != nil {
 		ag.Node = string(a.Node)
+		if reason := v.Placements[a.ID]; reason != "" {
+			ag.PlacementReason = reason
+		}
 		if a.Model != "" && a.Model != t.Spec.Model {
 			ag.ResolvedModel = a.Model
 		}

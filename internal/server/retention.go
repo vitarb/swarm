@@ -85,6 +85,12 @@ func (e *Engine) prune(gone []*runState) Pruned {
 		for _, t := range rs.run.Tasks {
 			for _, a := range t.Attempts {
 				delete(e.attempts, a.ID)
+				if _, ok := e.placements[a.ID]; ok {
+					delete(e.placements, a.ID)
+					if err := e.st.DeletePlacement(string(a.ID)); err != nil {
+						e.log.Error("retention: delete placement record", "attempt", a.ID, "err", err)
+					}
+				}
 				p.Attempts = append(p.Attempts, a.ID)
 			}
 		}

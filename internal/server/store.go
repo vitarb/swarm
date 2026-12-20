@@ -28,4 +28,9 @@ type Store interface {
 	Leases() (map[string][]byte, error)
 	SaveLease(id string, data []byte) error
 	DeleteLease(id string) error
+	// Placements, SavePlacement, and DeletePlacement persist committed placement
+	// evidence records keyed by attempt id (pruned along with their runs).
+	Placements() (map[string][]byte, error)
+	SavePlacement(id string, data []byte) error
+	DeletePlacement(id string) error
 }

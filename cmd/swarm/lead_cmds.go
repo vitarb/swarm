@@ -418,6 +418,9 @@ func runStatus(c *cli, args []string) int {
 	for _, ov := range st.Overlaps {
 		fmt.Fprintf(c.stdout, "overlap with %s (%s): %s\n", ov.With, ov.Kind, formatOverlapPaths(ov.Paths))
 	}
+	for _, al := range st.Alerts {
+		fmt.Fprintf(c.stdout, "alert [%s]: %s\n", al.Category, al.Summary)
+	}
 	for _, pu := range st.PeerUpdates {
 		fmt.Fprintf(c.stdout, "peer update: %s (%s) %s %s\n", pu.Member, pu.Status, pu.Action, quote(pu.Focus, 50))
 	}

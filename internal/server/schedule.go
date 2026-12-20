@@ -23,11 +23,12 @@ type Offer struct {
 
 // Placement assigns one attempt to a node at the node's current epoch.
 type Placement struct {
-	Run     model.RunID
-	Attempt model.AttemptID
-	Node    model.NodeID
-	Epoch   uint64
-	Model   string // resolved concrete model selector when distinct from task spec
+	Run      model.RunID
+	Attempt  model.AttemptID
+	Node     model.NodeID
+	Epoch    uint64
+	Model    string               // resolved concrete model selector when distinct from task spec
+	Evidence *api.PlacementRecord // compact decision-time explanation recorded only when committed
 }
 
 // Miss says why an attempt was not placed.
@@ -181,12 +182,155 @@ func PlaceWithLeases(wants []Want, holds []Holding, nodes []Offer, maxConcurrent
 		if picked.concrete != "" && picked.concrete != w.Model {
 			placedModel = picked.concrete
 		}
+		ev := buildPlacementEvidence(w, nodes, feasible, onlineCands, picked, ld)
 		ld.add(Holding{Run: w.Run, Node: picked.node.ID, Harness: w.Harness, Model: picked.concrete, Res: w.Res})
 		plan.Placed = append(plan.Placed, Placement{
 			Run: w.Run, Attempt: w.Attempt, Node: picked.node.ID, Epoch: picked.node.Info.Epoch, Model: placedModel,
+			Evidence: ev,
 		})
 	}
 	return plan
+}
+
+// buildPlacementEvidence constructs a compact, deterministic decision-time
+// explanation of why picked was chosen and what alternatives were available.
+func buildPlacementEvidence(w Want, allNodes, feasible []Offer, onlineCands []candidate, picked candidate, ld *load) *api.PlacementRecord {
+	chosenModel := picked.concrete
+	if chosenModel == "" {
+		chosenModel = w.Model
+	}
+	rec := &api.PlacementRecord{
+		Attempt:     w.Attempt,
+		Run:         w.Run,
+		Task:        w.Task,
+		Node:        picked.node.ID,
+		Model:       chosenModel,
+		ExplicitPin: w.Placement.Node != "" && w.Pin == "",
+	}
+	altNodes := feasible
+	altWant := w
+	if rec.ExplicitPin {
+		// When the task was explicitly pinned to one node, also evaluate what
+		// other nodes in the fleet could have accepted it without the pin.
+		altWant.Placement.Node = ""
+		if unpinnedFeasible, _ := filter(altWant, allNodes); len(unpinnedFeasible) > 0 {
+			altNodes = unpinnedFeasible
+		}
+	}
+	allExpanded := expandCandidates(altNodes, altWant)
+	// Evaluate top alternatives across feasible nodes (excluding the chosen pair).
+	type altEntry struct {
+		cand candidate
+		alt  api.PlacementAlternative
+	}
+	var alts []altEntry
+	var blockedHigher []model.NodeID
+	seenHigher := map[model.NodeID]bool{}
+	for _, c := range allExpanded {
+		if c.node.ID == picked.node.ID && c.concrete == picked.concrete {
+			continue
+		}
+		avail, why := classifyCandidateAvailability(c, w, ld)
+		alts = append(alts, altEntry{
+			cand: c,
+			alt: api.PlacementAlternative{
+				Node:         c.node.ID,
+				Model:        c.concrete,
+				Availability: avail,
+				Reason:       why,
+			},
+		})
+		// Track higher-preference/higher-priority online alternatives that did not fit.
+		if avail == "busy" || avail == "gpu_parked" || avail == "leased" || avail == "updating" {
+			better := c.rank < picked.rank ||
+				(c.rank == picked.rank && c.node.Info.Priority > picked.node.Info.Priority)
+			if better && !seenHigher[c.node.ID] {
+				seenHigher[c.node.ID] = true
+				blockedHigher = append(blockedHigher, c.node.ID)
+			}
+		}
+	}
+	slices.SortFunc(alts, func(a, b altEntry) int {
+		return cmp.Or(
+			cmp.Compare(a.cand.rank, b.cand.rank),
+			-cmp.Compare(a.cand.node.Info.Priority, b.cand.node.Info.Priority),
+			cmp.Compare(a.cand.node.ID, b.cand.node.ID),
+			cmp.Compare(a.cand.concrete, b.cand.concrete),
+		)
+	})
+	if len(alts) > 4 {
+		alts = alts[:4]
+	}
+	for _, ae := range alts {
+		rec.Alternatives = append(rec.Alternatives, ae.alt)
+	}
+
+	avoidedFeasible := false
+	if len(w.Avoid) > 0 && !w.Avoid[picked.node.ID] {
+		for _, n := range feasible {
+			if w.Avoid[n.ID] {
+				avoidedFeasible = true
+				break
+			}
+		}
+	}
+	slices.Sort(blockedHigher)
+
+	switch {
+	case w.Pin != "":
+		rec.Reason = "deps_bind"
+		rec.Summary = fmt.Sprintf("deps=bind on %s", picked.node.ID)
+	case w.Placement.Node != "":
+		rec.Reason = "explicit_pin"
+		rec.Summary = fmt.Sprintf("explicit pin to %s", picked.node.ID)
+	case avoidedFeasible:
+		rec.Reason = "retry_avoid"
+		rec.Summary = fmt.Sprintf("retry on %s (avoided prior node)", picked.node.ID)
+	case len(blockedHigher) > 0:
+		rec.Reason = "spillover_busy"
+		names := make([]string, len(blockedHigher))
+		for i, id := range blockedHigher {
+			names[i] = string(id)
+		}
+		rec.Summary = fmt.Sprintf("spillover to %s (%s busy/blocked)", picked.node.ID, strings.Join(names, ","))
+	case picked.node.residencyTierConcrete(w.Harness, picked.concrete, ld) >= 2:
+		rec.Reason = "ready_primary"
+		rec.Summary = fmt.Sprintf("ready primary %s", picked.node.ID)
+	default:
+		rec.Reason = "fallback"
+		rec.Summary = fmt.Sprintf("placed on %s", picked.node.ID)
+	}
+	_ = onlineCands
+	return rec
+}
+
+func classifyCandidateAvailability(c candidate, w Want, ld *load) (avail, why string) {
+	if w.Avoid[c.node.ID] {
+		return "avoid", "prior attempt failed/lost"
+	}
+	if c.concrete != "" && w.Harness != "" {
+		if m, ok := c.node.inferenceFor(w.Harness, c.concrete); ok && m.State == api.ModelOffline {
+			return "offline", "model offline"
+		}
+	}
+	if c.node.Updating {
+		return "updating", "node updating"
+	}
+	if ld.fitsConcrete(c.node, w, c.concrete) {
+		if c.concrete != "" && w.Harness != "" {
+			if m, ok := c.node.inferenceFor(w.Harness, c.concrete); ok && m.State == api.ModelSleeping {
+				return "sleeping", "model sleeping (on-demand wake)"
+			}
+		}
+		return "fits_now", ""
+	}
+	if gb := assessGPUConflict(c.node, ld, c.concrete); gb.blocked {
+		return "gpu_parked", gb.reason
+	}
+	if lr := ld.leaseBlockReason([]candidate{c}, w); lr != "" {
+		return "leased", lr
+	}
+	return "busy", "capacity full"
 }
 
 // older orders wants by task declaration, the fairness rule across runs.

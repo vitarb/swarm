@@ -45,19 +45,20 @@ type Engine struct {
 	log     *slog.Logger
 	decider func(*model.Run, *Cluster, time.Time) Decision // Decide; tests replace it to inject reconciler bugs
 
-	runs     map[model.RunID]*runState
-	skipped  map[model.RunID]bool // known to the store but unavailable after replay
-	order    []*runState          // by creation
-	attempts map[model.AttemptID]model.RunID
-	runKeys  map[string]model.RunID // CreateRun keys of open runs
-	nodes    map[model.NodeID]*NodeState
-	leases   map[string]api.Lease
-	conns    map[model.NodeID]*conn
-	obs      *obsStore
-	policy   PolicySnapshot
-	loading  bool
-	appended bool      // an event was applied since the last commit
-	swept    time.Time // last retention sweep
+	runs       map[model.RunID]*runState
+	skipped    map[model.RunID]bool // known to the store but unavailable after replay
+	order      []*runState          // by creation
+	attempts   map[model.AttemptID]model.RunID
+	runKeys    map[string]model.RunID // CreateRun keys of open runs
+	nodes      map[model.NodeID]*NodeState
+	leases     map[string]api.Lease
+	placements map[model.AttemptID]*api.PlacementRecord
+	conns      map[model.NodeID]*conn
+	obs        *obsStore
+	policy     PolicySnapshot
+	loading    bool
+	appended   bool      // an event was applied since the last commit
+	swept      time.Time // last retention sweep
 
 	feeds feeds
 	quit  chan struct{}
@@ -97,7 +98,8 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 	e := &Engine{
 		st: st, cfg: cfg.withDefaults(), now: now, since: now(), log: cfg.Log, decider: Decide,
 		runs: map[model.RunID]*runState{}, skipped: map[model.RunID]bool{}, attempts: map[model.AttemptID]model.RunID{},
-		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, leases: map[string]api.Lease{}, conns: map[model.NodeID]*conn{},
+		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, leases: map[string]api.Lease{},
+		placements: map[model.AttemptID]*api.PlacementRecord{}, conns: map[model.NodeID]*conn{},
 		obs: newObsStore(),
 		policy: PolicySnapshot{
 			Models:    maps.Clone(cfg.Models),
@@ -133,6 +135,9 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 		return nil, err
 	}
 	if err := e.restoreLeases(); err != nil {
+		return nil, err
+	}
+	if err := e.restorePlacements(); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()
@@ -424,6 +429,9 @@ func (e *Engine) reconcile(rs *runState) (moved bool) {
 			}
 			e.fault(rs, "the reconciler produced an illegal event: "+err.Error())
 			return true
+		}
+		if len(d.Placements) > 0 {
+			e.recordCommittedPlacements(d.Events, d.Placements)
 		}
 		moved = true
 	}

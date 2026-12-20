@@ -213,6 +213,14 @@ func (c *Client) ReloadConfig(ctx context.Context) (*ConfigReloadResponse, error
 	return fetch[ConfigReloadResponse](ctx, c, RouteConfigReload, RouteConfigReload.Expand(), nil, 0, nil)
 }
 
+func (c *Client) Insights(ctx context.Context, days int) (*InsightsResponse, error) {
+	q := url.Values{}
+	if days > 0 {
+		q.Set(ParamDays, strconv.Itoa(days))
+	}
+	return fetch[InsightsResponse](ctx, c, RouteInsights, RouteInsights.Expand(), q, 0, nil)
+}
+
 // ---- Tasks ----
 
 func (c *Client) Declare(ctx context.Context, run model.RunID, req DeclareRequest) (*DeclareResponse, error) {

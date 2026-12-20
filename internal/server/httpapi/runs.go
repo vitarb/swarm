@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -354,6 +355,19 @@ func (s *Server) economics(w http.ResponseWriter, r *http.Request) {
 	runID := model.RunID(q.Get(api.ParamRun))
 	repoKey := q.Get(api.ParamRepoKey)
 	reply(w, s.eng.Economics(runID, repoKey))
+}
+
+func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
+	days := 7
+	if raw := strings.TrimSpace(r.URL.Query().Get(api.ParamDays)); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			s.fail(w, r, invalid("days %q must be a positive integer", raw))
+			return
+		}
+		days = n
+	}
+	reply(w, s.eng.Insights(days))
 }
 
 func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request) {

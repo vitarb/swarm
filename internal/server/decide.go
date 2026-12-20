@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
 )
 
@@ -11,6 +12,9 @@ import (
 type Decision struct {
 	// Events to append, in order, with Seq and Time left for the engine.
 	Events []model.Event
+	// Placements holds decision-time evidence for AttemptPlaced events emitted
+	// in Events. Persisted by the engine only when Events actually commit.
+	Placements map[model.AttemptID]*api.PlacementRecord
 	// Pending says why each created attempt of the run is not placed. It is
 	// filled only when Events is empty, that is at the fixed point.
 	Pending map[model.TaskID]string
@@ -46,8 +50,10 @@ func Decide(run *model.Run, cl *Cluster, now time.Time) Decision {
 	if b := attemptsRule(run); len(b) > 0 {
 		return system(b)
 	}
-	if b := placeRule(run, plan); len(b) > 0 {
-		return system(b)
+	if b, recs := placeRule(run, plan); len(b) > 0 {
+		d := system(b)
+		d.Placements = recs
+		return d
 	}
 	return Decision{Pending: pendingReasons(run, plan), Starved: starvedSince(run, plan, cl.Starved, now)}
 }
@@ -207,15 +213,23 @@ func nextAttempt(run *model.Run, t *model.Task) (cause string, ok bool) {
 	return "", false
 }
 
-// Rule 7. Emit the scheduler's placements for this run.
-func placeRule(run *model.Run, plan Plan) []model.Body {
+// Rule 7. Emit the scheduler's placements for this run along with their
+// compact decision-time evidence.
+func placeRule(run *model.Run, plan Plan) ([]model.Body, map[model.AttemptID]*api.PlacementRecord) {
 	var out []model.Body
+	var recs map[model.AttemptID]*api.PlacementRecord
 	for _, p := range plan.Placed {
 		if p.Run == run.ID {
 			out = append(out, &model.AttemptPlaced{Attempt: p.Attempt, Node: p.Node, Epoch: p.Epoch, Model: p.Model})
+			if p.Evidence != nil {
+				if recs == nil {
+					recs = map[model.AttemptID]*api.PlacementRecord{}
+				}
+				recs[p.Attempt] = p.Evidence
+			}
 		}
 	}
-	return out
+	return out, recs
 }
 
 func pendingReasons(run *model.Run, plan Plan) map[model.TaskID]string {

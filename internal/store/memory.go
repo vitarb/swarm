@@ -15,11 +15,12 @@ import (
 // as JSON, like the file does, so a test sees the same round trip and no
 // caller can alias stored state.
 type Memory struct {
-	mu     sync.Mutex
-	runs   map[model.RunID]*memRun
-	nodes  map[model.NodeID][]byte
-	leases map[string][]byte
-	closed bool
+	mu         sync.Mutex
+	runs       map[model.RunID]*memRun
+	nodes      map[model.NodeID][]byte
+	leases     map[string][]byte
+	placements map[string][]byte
+	closed     bool
 }
 
 type memRun struct {
@@ -28,7 +29,12 @@ type memRun struct {
 }
 
 func NewMemory() *Memory {
-	return &Memory{runs: map[model.RunID]*memRun{}, nodes: map[model.NodeID][]byte{}, leases: map[string][]byte{}}
+	return &Memory{
+		runs:       map[model.RunID]*memRun{},
+		nodes:      map[model.NodeID][]byte{},
+		leases:     map[string][]byte{},
+		placements: map[string][]byte{},
+	}
 }
 
 func (m *Memory) Runs() ([]model.RunID, error) {
@@ -225,5 +231,38 @@ func (m *Memory) DeleteLease(id string) error {
 		return ErrClosed
 	}
 	delete(m.leases, id)
+	return nil
+}
+
+func (m *Memory) Placements() (map[string][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrClosed
+	}
+	out := make(map[string][]byte, len(m.placements))
+	for id, data := range m.placements {
+		out[id] = bytes.Clone(data)
+	}
+	return out, nil
+}
+
+func (m *Memory) SavePlacement(id string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	m.placements[id] = bytes.Clone(data)
+	return nil
+}
+
+func (m *Memory) DeletePlacement(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	delete(m.placements, id)
 	return nil
 }

@@ -115,6 +115,7 @@ var (
 	RouteMemberLeave  = Route{"POST", "/v1/runs/{run}/members/{member}/leave"}
 	RouteStats        = Route{"GET", "/v1/stats"}          // ?repo&since → StatsResponse
 	RouteEconomics    = Route{"GET", "/v1/economics"}      // ?run&repo_key → EconomicsResponse
+	RouteInsights     = Route{"GET", "/v1/insights"}       // ?days → InsightsResponse
 	RouteConfigReload = Route{"POST", "/v1/config/reload"} // → ConfigReloadResponse
 
 	// Tasks.
@@ -144,7 +145,7 @@ var Routes = []Route{
 	RouteArtifactPut, RouteArtifactGet, RouteArtifactHead,
 	RouteGitHave, RouteGitAncestry, RouteBundlePut, RouteBundleGet,
 	RouteRunCreate, RouteRuns, RouteRun, RouteRunEvents, RouteRunTitle, RouteRunSummary, RouteRunClose,
-	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteConfigReload,
+	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteInsights, RouteConfigReload,
 	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskRetry,
 	RouteMessages, RouteApplied,
 	RouteLeaseAcquire, RouteLeases, RouteLeaseRenew, RouteLeaseBind, RouteLeaseRelease,

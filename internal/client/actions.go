@@ -221,6 +221,9 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		if ls, lerr := s.api.Leases(ctx); lerr == nil && len(ls) > 0 {
 			res.Leases = ls
 		}
+		if ins, ierr := s.api.Insights(ctx, 7); ierr == nil && ins != nil && len(ins.Alerts) > 0 {
+			res.Alerts = ins.Alerts
+		}
 		if w := s.clientDriftWarning(); w != "" {
 			res.Warnings = append(res.Warnings, w)
 		}

@@ -542,6 +542,7 @@ type RunView struct {
 	Phases         map[model.AttemptID][]PhaseSpan `json:"phases,omitempty"`      // ephemeral normalized phase intervals per attempt
 	MemberSeen     map[string]time.Time            `json:"member_seen,omitempty"` // ephemeral last-seen presence per member id
 	Pending        map[model.TaskID]string         `json:"pending,omitempty"`     // why a pending task is not placed yet
+	Placements     map[model.AttemptID]string      `json:"placements,omitempty"`  // concise decision-time placement reason per attempt
 	Fault          string                          `json:"fault,omitempty"`       // the reconciler stopped on this run: a bug; the run can still be read and closed
 	Version        uint64                          `json:"version"`               // pass as `after` to wait for the next change
 	SummaryPending uint64                          `json:"summary_pending,omitempty"`

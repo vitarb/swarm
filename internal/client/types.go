@@ -311,6 +311,7 @@ type StatusResult struct {
 	Leases            []api.Lease          `json:"leases,omitempty"`
 	PolicyRev         uint64               `json:"policy_rev,omitempty"`
 	ReplayCoverage    *api.ReplayCoverage  `json:"replay_coverage,omitempty"`
+	Alerts            []api.InsightFinding `json:"alerts,omitempty"`
 	Budget            *BudgetInfo          `json:"budget,omitempty"`
 	Warnings          []string             `json:"warnings,omitempty"`
 }
@@ -588,35 +589,36 @@ type ApplyReceiptInfo struct {
 // Agent is what a Lead needs to know about one agent to decide what to do
 // next. Fields that do not apply are left out.
 type Agent struct {
-	Warnings       []string `json:"warnings,omitempty"`
-	ID             string   `json:"id"`
-	Run            string   `json:"run"`
-	Title          string   `json:"title,omitempty"`
-	Role           string   `json:"role,omitempty"`
-	Stage          string   `json:"stage,omitempty"`
-	Track          string   `json:"track,omitempty"`
-	By             string   `json:"by,omitempty"`
-	ProposedBy     string   `json:"proposed_by,omitempty"`
-	LastAuthor     string   `json:"last_author,omitempty"`
-	Hold           bool     `json:"hold,omitempty"`
-	ReadyGate      bool     `json:"ready_gate,omitempty"`
-	Accepted       bool     `json:"accepted,omitempty"`
-	AcceptedReason string   `json:"accepted_reason,omitempty"`
-	SpecRev        uint64   `json:"spec_rev,omitempty"`
-	EffectiveBase  string   `json:"effective_base,omitempty"`
-	Harness        string   `json:"harness,omitempty"`
-	Model          string   `json:"model,omitempty"`
-	Models         []string `json:"models,omitempty"`
-	ResolvedModel  string   `json:"resolved_model,omitempty"` // concrete node-local model when Model resolved from an alias or models list
-	Effort         string   `json:"effort,omitempty"`
-	ReadOnly       bool     `json:"read_only,omitempty"`
-	Parent         string   `json:"parent,omitempty"` // the agent that started it; empty for the Lead's own
-	From           []string `json:"from,omitempty"`
-	Ref            []string `json:"ref,omitempty"`
-	OptionalRef    []string `json:"optional_ref,omitempty"`
-	Demoted        []string `json:"demoted,omitempty"`  // from inputs demoted by from_conflict=ref
-	Node           string   `json:"node,omitempty"`     // the deciding attempt's node
-	Includes       []string `json:"includes,omitempty"` // unapplied inputs that would land with this patch
+	Warnings        []string `json:"warnings,omitempty"`
+	ID              string   `json:"id"`
+	Run             string   `json:"run"`
+	Title           string   `json:"title,omitempty"`
+	Role            string   `json:"role,omitempty"`
+	Stage           string   `json:"stage,omitempty"`
+	Track           string   `json:"track,omitempty"`
+	By              string   `json:"by,omitempty"`
+	ProposedBy      string   `json:"proposed_by,omitempty"`
+	LastAuthor      string   `json:"last_author,omitempty"`
+	Hold            bool     `json:"hold,omitempty"`
+	ReadyGate       bool     `json:"ready_gate,omitempty"`
+	Accepted        bool     `json:"accepted,omitempty"`
+	AcceptedReason  string   `json:"accepted_reason,omitempty"`
+	SpecRev         uint64   `json:"spec_rev,omitempty"`
+	EffectiveBase   string   `json:"effective_base,omitempty"`
+	Harness         string   `json:"harness,omitempty"`
+	Model           string   `json:"model,omitempty"`
+	Models          []string `json:"models,omitempty"`
+	ResolvedModel   string   `json:"resolved_model,omitempty"` // concrete node-local model when Model resolved from an alias or models list
+	Effort          string   `json:"effort,omitempty"`
+	ReadOnly        bool     `json:"read_only,omitempty"`
+	Parent          string   `json:"parent,omitempty"` // the agent that started it; empty for the Lead's own
+	From            []string `json:"from,omitempty"`
+	Ref             []string `json:"ref,omitempty"`
+	OptionalRef     []string `json:"optional_ref,omitempty"`
+	Demoted         []string `json:"demoted,omitempty"`          // from inputs demoted by from_conflict=ref
+	Node            string   `json:"node,omitempty"`             // the deciding attempt's node
+	PlacementReason string   `json:"placement_reason,omitempty"` // decision-time explanation of why this node was chosen
+	Includes        []string `json:"includes,omitempty"`         // unapplied inputs that would land with this patch
 
 	// State is blocked, pending, placed, running, done, failed, timed_out,
 	// oom, stopped, input_conflict or cancelled.

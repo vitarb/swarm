@@ -50,6 +50,13 @@ type Store interface {
 	SaveLease(id string, data []byte) error
 	// DeleteLease removes one lease record. Deleting a missing id is a no-op.
 	DeleteLease(id string) error
+	// Placements returns durable committed placement records by attempt id,
+	// with copies of the stored bytes.
+	Placements() (map[string][]byte, error)
+	// SavePlacement persists one committed placement record.
+	SavePlacement(id string, data []byte) error
+	// DeletePlacement removes one placement record. Deleting a missing id is a no-op.
+	DeletePlacement(id string) error
 	// Compact reclaims file space freed by deletes.
 	Compact() error
 	Close() error

@@ -89,8 +89,19 @@ func (e *Engine) publish(rs *runState, now time.Time) {
 			memberSeen[k] = v
 		}
 	}
+	var placements map[model.AttemptID]string
+	for _, tid := range rs.run.Order {
+		for _, a := range rs.run.Tasks[tid].Attempts {
+			if rec := e.placements[a.ID]; rec != nil && rec.Summary != "" {
+				if placements == nil {
+					placements = map[model.AttemptID]string{}
+				}
+				placements[a.ID] = rec.Summary
+			}
+		}
+	}
 	view, err := json.Marshal(api.RunView{
-		Run: rs.run, Live: live, Phases: rs.clonePhases(), MemberSeen: memberSeen, Pending: rs.pending, Fault: rs.fault, Version: next.version, Title: rs.title,
+		Run: rs.run, Live: live, Phases: rs.clonePhases(), MemberSeen: memberSeen, Pending: rs.pending, Placements: placements, Fault: rs.fault, Version: next.version, Title: rs.title,
 		SummaryPending: rs.pendingSummary(), History: rs.history(), Waits: currentWaits(rs.run, rs.pending, live),
 	})
 	if err != nil {

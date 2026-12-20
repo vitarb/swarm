@@ -23,12 +23,13 @@ var (
 	bucketEvents = []byte("events") // 8-byte big-endian seq → JSON event
 	bucketKeys   = []byte("keys")   // idempotency key → 8-byte big-endian seq
 
-	bucketNodes  = []byte("_nodes")
-	bucketLeases = []byte("_leases")
+	bucketNodes      = []byte("_nodes")
+	bucketLeases     = []byte("_leases")
+	bucketPlacements = []byte("_placements")
 )
 
 func isMetaBucket(name []byte) bool {
-	return bytes.Equal(name, bucketNodes) || bytes.Equal(name, bucketLeases)
+	return bytes.Equal(name, bucketNodes) || bytes.Equal(name, bucketLeases) || bytes.Equal(name, bucketPlacements)
 }
 
 const (
@@ -377,5 +378,43 @@ func (s *Bolt) DeleteLease(id string) error {
 			return nil
 		}
 		return lb.Delete([]byte(id))
+	})
+}
+
+func (s *Bolt) Placements() (map[string][]byte, error) {
+	out := map[string][]byte{}
+	err := s.view(func(tx *bolt.Tx) error {
+		pb := tx.Bucket(bucketPlacements)
+		if pb == nil {
+			return nil
+		}
+		return pb.ForEach(func(k, v []byte) error {
+			out[string(k)] = bytes.Clone(v)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Bolt) SavePlacement(id string, data []byte) error {
+	return s.update(func(tx *bolt.Tx) error {
+		pb, err := tx.CreateBucketIfNotExists(bucketPlacements)
+		if err != nil {
+			return err
+		}
+		return pb.Put([]byte(id), data)
+	})
+}
+
+func (s *Bolt) DeletePlacement(id string) error {
+	return s.update(func(tx *bolt.Tx) error {
+		pb := tx.Bucket(bucketPlacements)
+		if pb == nil {
+			return nil
+		}
+		return pb.Delete([]byte(id))
 	})
 }

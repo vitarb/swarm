@@ -71,6 +71,7 @@ type attemptObs struct {
 	workloadClass string
 	timeoutClass  string
 	attemptN      int
+	cause         string
 
 	outcome     model.Outcome
 	failureCode string
@@ -223,6 +224,7 @@ func buildAttemptObs(rs *runState, t *model.Task, a *model.Attempt, finishSeq ui
 		workloadClass:      classifyWorkload(spec, rs.run.Spec.Workspace.Scratch),
 		timeoutClass:       classifyTimeout(spec.Resources.TimeoutSeconds),
 		attemptN:           a.N,
+		cause:              a.Cause,
 		outcome:            a.Result.Outcome,
 		failureCode:        failCode,
 		infraError:         infraErr,
@@ -392,7 +394,7 @@ func (o *attemptObs) effectiveOutputTokS() (float64, bool) {
 		return 0, false
 	}
 	residual := o.agentS - o.toolS
-	if residual < 1.0 {
+	if residual <= 0 {
 		return 0, false
 	}
 	return float64(o.normUsage.OutputTokens) / residual, true

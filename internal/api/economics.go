@@ -193,3 +193,75 @@ type ConfigReloadResponse struct {
 	Scheduler   SchedulerPolicy `json:"scheduler"`
 	Note        string          `json:"note,omitempty"`
 }
+
+// PlacementAlternative records one alternative candidate considered at
+// committed placement time.
+type PlacementAlternative struct {
+	Node         model.NodeID `json:"node"`
+	Model        string       `json:"model,omitempty"`
+	Availability string       `json:"availability"` // fits_now | busy | gpu_parked | leased | sleeping | offline | avoid | updating
+	Reason       string       `json:"reason,omitempty"`
+	PredictedS   float64      `json:"predicted_s,omitempty"`
+}
+
+// PlacementRecord is the compact decision-time evidence persisted once per
+// committed AttemptPlaced event into the bounded _placements bucket.
+type PlacementRecord struct {
+	Attempt       model.AttemptID        `json:"attempt"`
+	Run           model.RunID            `json:"run"`
+	Task          model.TaskID           `json:"task"`
+	Time          time.Time              `json:"time"`
+	PolicyRev     uint64                 `json:"policy_rev"`
+	SchedulerMode string                 `json:"scheduler_mode"`
+	Node          model.NodeID           `json:"node"`
+	Model         string                 `json:"model,omitempty"`
+	Reason        string                 `json:"reason"`  // ready_primary | explicit_pin | deps_bind | spillover_busy | retry_avoid | eta_rank | eta_wait_resolved | fallback
+	Summary       string                 `json:"summary"` // concise one-line explanation for RunView/status
+	ExplicitPin   bool                   `json:"explicit_pin,omitempty"`
+	Alternatives  []PlacementAlternative `json:"alternatives,omitempty"`
+
+	// Shadow/ETA comparison evidence populated when ETA scoring is active.
+	ShadowNode       model.NodeID `json:"shadow_node,omitempty"`
+	ShadowModel      string       `json:"shadow_model,omitempty"`
+	ShadowAction     string       `json:"shadow_action,omitempty"` // place | wait
+	ShadowPredictedS float64      `json:"shadow_predicted_s,omitempty"`
+	ChosenPredictedS float64      `json:"chosen_predicted_s,omitempty"`
+}
+
+// InsightEvidence cites one exact run/attempt supporting an insight finding.
+type InsightEvidence struct {
+	Run     model.RunID     `json:"run"`
+	Attempt model.AttemptID `json:"attempt,omitempty"`
+	Node    string          `json:"node,omitempty"`
+	Model   string          `json:"model,omitempty"`
+	Detail  string          `json:"detail,omitempty"`
+}
+
+// InsightFinding is one structured, evidence-backed cross-session diagnostic
+// emitted by GET /v1/insights and `swarm insights`.
+type InsightFinding struct {
+	ID               string            `json:"id"`
+	Category         string            `json:"category"` // speed_tier_calibration | pinning_opportunity | timeout_incident | timeout_regression | throughput_drift | retry_and_error_hotspot | config_and_run_hygiene
+	Severity         string            `json:"severity"` // info | warn | high
+	Summary          string            `json:"summary"`
+	Evidence         []InsightEvidence `json:"evidence,omitempty"`
+	EvidenceRuns     int               `json:"evidence_runs"`
+	EvidenceAttempts int               `json:"evidence_attempts"`
+	SampleCoverage   string            `json:"sample_coverage,omitempty"`
+	Caveat           string            `json:"caveat,omitempty"`
+	Recommendation   string            `json:"recommendation,omitempty"`
+	ConfigSource     string            `json:"config_source,omitempty"`    // server | node | run
+	FollowUpStatus   string            `json:"follow_up_status,omitempty"` // new | persisting | improved | insufficient_followup
+}
+
+// InsightsResponse answers GET /v1/insights?days=N.
+type InsightsResponse struct {
+	Days           int              `json:"days"`
+	WindowStart    time.Time        `json:"window_start"`
+	WindowEnd      time.Time        `json:"window_end"`
+	RetentionHours int              `json:"retention_hours"`
+	PolicyRev      uint64           `json:"policy_rev"`
+	ReplayCoverage ReplayCoverage   `json:"replay_coverage"`
+	Findings       []InsightFinding `json:"findings"`
+	Alerts         []InsightFinding `json:"alerts,omitempty"` // at most 3 high-severity alerts; empty when healthy
+}
