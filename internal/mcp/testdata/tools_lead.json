@@ -166,6 +166,13 @@
               "type": "string"
             }
           },
+          "optional_ref": {
+            "type": "array",
+            "description": "Advisory agent ids mounted best-effort under /inputs/<id>/ (result.md and /publish/* only) once settled, even if they timed out, failed, or were cancelled.",
+            "items": {
+              "type": "string"
+            }
+          },
           "diff_base": {
             "type": "string",
             "description": "Git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without from)."
@@ -321,6 +328,13 @@
                 "ref": {
                   "type": "array",
                   "description": "Agent ids whose reports and published files this agent may read, under /inputs/<id>/.",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "optional_ref": {
+                  "type": "array",
+                  "description": "Advisory agent ids mounted best-effort under /inputs/<id>/ (result.md and /publish/* only) once settled, even if they timed out, failed, or were cancelled.",
                   "items": {
                     "type": "string"
                   }
@@ -790,6 +804,13 @@
           "ref": {
             "type": "array",
             "description": "Replace ref dependencies.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "optional_ref": {
+            "type": "array",
+            "description": "Replace optional_ref dependencies (empty array clears).",
             "items": {
               "type": "string"
             }

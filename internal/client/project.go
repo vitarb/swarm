@@ -110,6 +110,9 @@ func projectAgent(v *api.RunView, t *model.Task, answers map[model.Digest]answer
 	for _, r := range t.Spec.Ref {
 		ag.Ref = append(ag.Ref, string(r))
 	}
+	for _, r := range t.Spec.OptionalRef {
+		ag.OptionalRef = append(ag.OptionalRef, string(r))
+	}
 	if n := len(t.Attempts); n > 1 {
 		ag.Attempts = n
 	}

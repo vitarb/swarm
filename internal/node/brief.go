@@ -221,6 +221,34 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	if len(refs) > 0 {
 		line(`The reports and files published by %s are under %s.`, agents(refs), and(refDirs))
 	}
+	if len(as.OptionalInputs) > 0 {
+		parts := make([]string, 0, len(as.OptionalInputs))
+		for _, opt := range as.OptionalInputs {
+			switch {
+			case opt.Disposition == model.OptCancelled:
+				parts = append(parts, fmt.Sprintf("%q (cancelled)", opt.Task))
+			case len(opt.Files) == 0 || opt.Disposition == model.OptAbsent:
+				parts = append(parts, fmt.Sprintf("%q (no output)", opt.Task))
+			default:
+				names := make([]string, 0, min(3, len(opt.Files)))
+				for i, f := range opt.Files {
+					if i >= 3 {
+						break
+					}
+					names = append(names, sanitizeDisplay(f.Path))
+				}
+				if extra := len(opt.Files) - len(names); extra > 0 {
+					names = append(names, fmt.Sprintf("+%d more", extra))
+				}
+				label := ""
+				if opt.Disposition == model.OptPartial {
+					label = ", partial"
+				}
+				parts = append(parts, fmt.Sprintf("%q (/inputs/%s/: %s%s)", opt.Task, opt.Task, strings.Join(names, ", "), label))
+			}
+		}
+		line(`Optional inputs: %s; proceed independently if missing or partial.`, strings.Join(parts, "; "))
+	}
 	if as.Task.ReadOnly {
 		line(`Write any reports or artifacts you want to hand over in /publish/.`)
 	} else {

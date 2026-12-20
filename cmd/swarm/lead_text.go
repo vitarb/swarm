@@ -203,6 +203,7 @@ func agentDetail(w io.Writer, ag client.Agent, attempts []client.Attempt) {
 	line("parent", ag.Parent)
 	line("from", strings.Join(ag.From, ", "))
 	line("ref", strings.Join(ag.Ref, ", "))
+	line("optional_ref", strings.Join(ag.OptionalRef, ", "))
 	line("demoted", strings.Join(ag.Demoted, ", "))
 	line("node", ag.Node)
 	if a := ag.Activity; a != nil {

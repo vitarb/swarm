@@ -184,12 +184,48 @@ func (r *Run) Descendants(id TaskID) []TaskID {
 	return out
 }
 
-// Dependents returns the tasks that name id in from or ref, in declaration
-// order. Only direct dependents are listed.
+// OptionalInputReady reports whether an optional_ref producer has settled
+// (won, accepted, cancelled, or reached a terminal non-done state that will
+// not auto-retry). It reads raw fold fields only (never t.State) so single-pass
+// Run.derive stays exact even after out-of-order rewiring.
+func (r *Run) OptionalInputReady(id TaskID) (OptionalInput, uint64, bool) {
+	t := r.Tasks[id]
+	if t == nil {
+		return OptionalInput{}, 0, false
+	}
+	if t.Cancelled != nil {
+		return OptionalInput{Task: id, Disposition: OptCancelled}, t.CancelledSeq, true
+	}
+	if t.Winner != "" {
+		var seq uint64
+		if a := r.attempts[t.Winner]; a != nil {
+			seq = a.FinishedSeq
+		}
+		return OptionalInput{Task: id, Attempt: t.Winner, Disposition: OptUsable}, seq, true
+	}
+	if t.Accepted != nil && t.AcceptedAttempt != "" {
+		return OptionalInput{Task: id, Attempt: t.AcceptedAttempt, Disposition: OptUsable}, t.AcceptedSeq, true
+	}
+	cur := t.GoverningAttempt()
+	if cur == nil || cur.Active() || cur.Result == nil {
+		return OptionalInput{}, 0, false
+	}
+	if r.AutoRetryable(t) {
+		return OptionalInput{}, 0, false
+	}
+	if cur.SpecRev == t.SpecRev && (cur.Result.Result != "" || len(cur.Result.Published) > 0) {
+		return OptionalInput{Task: id, Attempt: cur.ID, Disposition: OptPartial}, cur.FinishedSeq, true
+	}
+	return OptionalInput{Task: id, Attempt: cur.ID, Disposition: OptAbsent}, cur.FinishedSeq, true
+}
+
+// Dependents returns the tasks that name id in required inputs (from or ref),
+// in declaration order. OptionalRef edges are excluded so cancelling an
+// optional producer never cascade-cancels downstream consumers.
 func (r *Run) Dependents(id TaskID) []TaskID {
 	var out []TaskID
 	for _, c := range r.Order {
-		if slices.Contains(r.Tasks[c].Spec.deps(), id) {
+		if slices.Contains(r.Tasks[c].Spec.requiredDeps(), id) {
 			out = append(out, c)
 		}
 	}
@@ -319,21 +355,54 @@ func (r *Run) AgentTasks() int {
 	return n
 }
 
-// WinningInputs returns the inputs a new attempt of task id must pin: the
-// winning or accepted attempt of each from and ref task. ok is false while any
-// dependency is not usable, or if id is unknown.
+// WinningInputs returns the required inputs a new attempt of task id must pin:
+// the winning or accepted attempt of each from and ref task. ok is false while
+// any dependency (from, ref, or optional_ref) is not ready, or if id is unknown.
 func (r *Run) WinningInputs(id TaskID) (from, ref []Input, ok bool) {
+	from, ref, _, ok = r.ResolveAttemptInputs(id, CauseInitial)
+	return from, ref, ok
+}
+
+// ResolveAttemptInputs returns the full pinned inputs (from, ref, and
+// optional_ref) for a new attempt of task id under cause. Automatic infra
+// retries and lost-attempt replacements (CauseRetry, CauseLost) retain the
+// previous governing attempt's pinned optional_ref list so a later manual
+// retry of an optional producer never faults or mutates the consumer.
+func (r *Run) ResolveAttemptInputs(id TaskID, cause string) (from, ref []Input, opt []OptionalInput, ok bool) {
 	t := r.Tasks[id]
 	if t == nil {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if from, ok = r.pinInputs(t.Spec.From, true); !ok {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	if ref, ok = r.pinInputs(t.Spec.Ref, false); !ok {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
-	return from, ref, true
+	if cause == CauseRetry || cause == CauseLost {
+		if prev := t.GoverningAttempt(); prev != nil && prev.SpecRev == t.SpecRev {
+			return from, ref, slices.Clone(prev.OptionalRef), true
+		}
+	}
+	if opt, ok = r.pinOptionalInputs(t.Spec.OptionalRef); !ok {
+		return nil, nil, nil, false
+	}
+	return from, ref, opt, true
+}
+
+func (r *Run) pinOptionalInputs(ids []TaskID) ([]OptionalInput, bool) {
+	if len(ids) == 0 {
+		return nil, true
+	}
+	in := make([]OptionalInput, 0, len(ids))
+	for _, id := range ids {
+		pin, _, ok := r.OptionalInputReady(id)
+		if !ok {
+			return nil, false
+		}
+		in = append(in, pin)
+	}
+	return in, true
 }
 
 func (r *Run) pinInputs(ids []TaskID, requireCommit bool) ([]Input, bool) {
@@ -461,7 +530,7 @@ func (r *Run) CanRetry(t *Task) (bool, string) {
 	if a := t.Current(); a != nil && a.Active() && a.Lost == nil {
 		return false, "task already has an active attempt"
 	}
-	if _, _, ok := r.WinningInputs(t.Spec.ID); !ok {
+	if _, _, _, ok := r.ResolveAttemptInputs(t.Spec.ID, CauseManual); !ok {
 		return false, "blocked on unfinished inputs"
 	}
 	return true, ""

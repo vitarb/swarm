@@ -737,6 +737,25 @@ func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
 		}
 		req.Ref = &refIDs
 	}
+	if r.OptionalRef != nil {
+		optIDs := make([]model.TaskID, 0, len(*r.OptionalRef))
+		for _, raw := range *r.OptionalRef {
+			id := raw
+			if runPart, taskPart, ok := strings.Cut(raw, "/"); ok {
+				if model.RunID(runPart) != run.ID {
+					return nil, fmt.Errorf("dependency %s is in run %s, not %s", raw, runPart, run.ID)
+				}
+				id = taskPart
+			}
+			tid := model.TaskID(id)
+			dt := run.Tasks[tid]
+			if dt == nil || dt.Spec.Kind != model.KindAgent || !s.visible(f.view, tid) {
+				return nil, unknownf("no agent %q in run %s", raw, run.ID)
+			}
+			optIDs = append(optIDs, tid)
+		}
+		req.OptionalRef = &optIDs
+	}
 
 	if r.DiffBase != nil {
 		hasFrom := len(f.task.Spec.From) > 0

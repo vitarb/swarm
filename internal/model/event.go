@@ -200,6 +200,24 @@ type Input struct {
 	Patch   Digest    `json:"patch,omitempty"` // empty when the dependency produced no patch
 }
 
+// OptionalInput dispositions record how an optional_ref producer settled when
+// the consumer's attempt was created.
+const (
+	OptUsable    = "usable"    // producer won or was accepted
+	OptPartial   = "partial"   // producer ended terminal non-done with advisory outputs (result.md or /publish/*)
+	OptAbsent    = "absent"    // producer ended terminal non-done with no advisory outputs
+	OptCancelled = "cancelled" // producer was cancelled
+)
+
+// OptionalInput pins one optional_ref dependency of an attempt at creation
+// time. Automatic retries retain the pinned optional inputs so a later manual
+// retry of the producer never mutates or faults the consumer.
+type OptionalInput struct {
+	Task        TaskID    `json:"task"`
+	Attempt     AttemptID `json:"attempt,omitempty"`
+	Disposition string    `json:"disposition"`
+}
+
 // Why an attempt was created.
 const (
 	CauseInitial = "initial"
@@ -209,12 +227,13 @@ const (
 )
 
 type AttemptCreated struct {
-	Task    TaskID    `json:"task"`
-	Attempt AttemptID `json:"attempt"`
-	Cause   string    `json:"cause"`
-	SpecRev uint64    `json:"spec_rev"`       // task SpecRev this attempt executes
-	From    []Input   `json:"from,omitempty"` // same order as the task's From
-	Ref     []Input   `json:"ref,omitempty"`  // same order as the task's Ref
+	Task        TaskID          `json:"task"`
+	Attempt     AttemptID       `json:"attempt"`
+	Cause       string          `json:"cause"`
+	SpecRev     uint64          `json:"spec_rev"`               // task SpecRev this attempt executes
+	From        []Input         `json:"from,omitempty"`         // same order as the task's From
+	Ref         []Input         `json:"ref,omitempty"`          // same order as the task's Ref
+	OptionalRef []OptionalInput `json:"optional_ref,omitempty"` // same order as the task's OptionalRef
 }
 
 type AttemptPlaced struct {

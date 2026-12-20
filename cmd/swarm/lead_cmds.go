@@ -20,7 +20,7 @@ import (
 func runSpawn(c *cli, args []string) int {
 	fs, lf := c.leadFlags("spawn")
 	var r client.SpawnRequest
-	var from, ref idsFlag
+	var from, ref, optionalRef idsFlag
 	labels := labelFlag{}
 	file := fs.String("file", "", "read the task from this file")
 	var readOnly bool
@@ -40,6 +40,7 @@ func runSpawn(c *cli, args []string) int {
 	fs.Var(&from, "from", "start from these agents' results (repeatable or comma-separated)")
 	fs.StringVar(&r.FromConflict, "from-conflict", "", "when multiple --from inputs conflict: fail (default) or ref (mount conflicting diff.patch under /inputs/<id>/)")
 	fs.Var(&ref, "ref", "let the agent read these agents' reports and published files, under /inputs/<id>/")
+	fs.Var(&optionalRef, "optional-ref", "advisory upstream agents mounted best-effort once settled (usable, partial, absent, or cancelled)")
 	fs.StringVar(&r.DiffBase, "diff-base", "", "git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without --from)")
 	fs.BoolVar(&readOnly, "read-only", false, "mount the repository read-only (for audits and reviews)")
 	fs.BoolVar(&r.SkipChecks, "skip-checks", false, "skip post-agent run checks on this task (for intermediate slices checked downstream)")
@@ -64,7 +65,7 @@ func runSpawn(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm spawn:", err)
 		return exitUsage
 	}
-	r.Task, r.From, r.Ref = task, from, ref
+	r.Task, r.From, r.Ref, r.OptionalRef = task, from, ref, optionalRef
 	if set["read-only"] {
 		r.ReadOnly = &readOnly
 	}
@@ -739,7 +740,7 @@ func runUpdate(c *cli, args []string) int {
 		maxChildren, timeout, memMiB                     int
 		expectedRev                                      uint64
 		cpu                                              float64
-		from, ref                                        idsFlag
+		from, ref, optionalRef                           idsFlag
 		labels                                           = labelFlag{}
 		clearLabels                                      bool
 	)
@@ -759,6 +760,7 @@ func runUpdate(c *cli, args []string) int {
 	fs.Var(&from, "from", "replace from dependencies (pass --from '' to clear)")
 	fs.StringVar(&fromConflict, "from-conflict", "", "new conflict policy: fail or ref")
 	fs.Var(&ref, "ref", "replace ref dependencies (pass --ref '' to clear)")
+	fs.Var(&optionalRef, "optional-ref", "replace optional_ref dependencies (pass --optional-ref '' to clear)")
 	fs.StringVar(&diffBase, "diff-base", "", "update diff_base (pass --diff-base '' to clear)")
 	fs.IntVar(&maxChildren, "max-children", 0, "new child delegation cap")
 	fs.IntVar(&timeout, "timeout", 0, "new wall-clock limit in seconds")
@@ -835,6 +837,10 @@ func runUpdate(c *cli, args []string) int {
 	if set["ref"] {
 		cp := append([]string{}, ref...)
 		r.Ref = &cp
+	}
+	if set["optional-ref"] {
+		cp := append([]string{}, optionalRef...)
+		r.OptionalRef = &cp
 	}
 	if set["diff-base"] {
 		r.DiffBase = &diffBase

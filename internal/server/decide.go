@@ -168,10 +168,14 @@ func attemptsRule(run *model.Run) []model.Body {
 		if !ok {
 			continue
 		}
-		from, ref, _ := run.WinningInputs(id)
+		from, ref, opt, ok := run.ResolveAttemptInputs(id, cause)
+		if !ok {
+			continue
+		}
 		n++
 		out = append(out, &model.AttemptCreated{
-			Task: id, Attempt: attemptID(run.ID, n), Cause: cause, SpecRev: t.SpecRev, From: from, Ref: ref,
+			Task: id, Attempt: attemptID(run.ID, n), Cause: cause, SpecRev: t.SpecRev,
+			From: from, Ref: ref, OptionalRef: opt,
 		})
 	}
 	return out
@@ -189,7 +193,7 @@ func nextAttempt(run *model.Run, t *model.Task) (cause string, ok bool) {
 	a := t.GoverningAttempt()
 	switch {
 	case a == nil:
-		_, _, ready := run.WinningInputs(t.Spec.ID)
+		_, _, _, ready := run.ResolveAttemptInputs(t.Spec.ID, model.CauseInitial)
 		return model.CauseInitial, ready
 	case a.Active() && a.Lost == nil:
 		return "", false

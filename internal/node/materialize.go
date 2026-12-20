@@ -160,11 +160,12 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 			return runtime.Unit{}, fmt.Errorf("downloading diff input %s: %w", f.Path, err)
 		}
 	}
-	// Optional _prev salvage happens BEFORE the brief: the brief may only
-	// name files that actually mounted, and a missing, corrupt or otherwise
-	// unusable salvage file is skipped with a warning instead of failing the
-	// retry (digest verification inside download still applies).
+	// Optional _prev and optional_ref salvage happen BEFORE the brief: the brief
+	// may only name files that actually mounted, and a missing, corrupt or
+	// otherwise unusable optional file is skipped with a warning instead of
+	// failing materialization (digest verification inside download still applies).
 	asMounted := as
+	asMounted.OptionalInputs = a.salvageOptionalInputs(ctx)
 	salvaged := a.salvagePrev(ctx, startTree)
 	if !salvaged.empty() {
 		asMounted.PrevResult, asMounted.PrevPatch, asMounted.PrevPublished = salvaged.result, salvaged.patch, salvaged.published
@@ -370,6 +371,58 @@ func (a *attempt) writeStartRelativePrevPatch(ctx context.Context, startTree, pr
 // published files) must never stall retry materialization indefinitely.
 // A variable so fast tests can shrink it.
 var prevSalvageTimeout = 10 * time.Second
+
+// optionalInputSalvageTimeout bounds total best-effort optional_ref artifact
+// downloads per attempt so missing or slow advisory artifacts never fail or
+// stall materialization.
+var optionalInputSalvageTimeout = 10 * time.Second
+
+// salvageOptionalInputs downloads advisory files for optional_ref inputs
+// best-effort under one shared deadline. Unsafe paths, download errors, and
+// digest mismatches skip only that file with a warning; the returned slice
+// reflects only files that actually mounted on disk.
+func (a *attempt) salvageOptionalInputs(ctx context.Context) []api.OptionalRef {
+	if len(a.asg.OptionalInputs) == 0 {
+		return nil
+	}
+	sctx, cancel := context.WithTimeout(ctx, optionalInputSalvageTimeout)
+	defer cancel()
+	d := a.dir
+	out := make([]api.OptionalRef, 0, len(a.asg.OptionalInputs))
+	budgetWarned := false
+	for _, in := range a.asg.OptionalInputs {
+		mounted := api.OptionalRef{
+			Task:        in.Task,
+			Attempt:     in.Attempt,
+			Disposition: in.Disposition,
+		}
+		for _, f := range in.Files {
+			if sctx.Err() != nil {
+				if !budgetWarned {
+					budgetWarned = true
+					a.log.Warn("stopping optional_ref input salvage: total budget exhausted")
+				}
+				break
+			}
+			if !model.ValidRelPath(f.Path) {
+				a.log.Warn("skipping an optional input with an unsafe path", "task", in.Task, "path", f.Path)
+				continue
+			}
+			dst, ok := inputPath(d, in.Task, f.Path)
+			if !ok {
+				a.log.Warn("skipping an optional input with an unsafe path", "task", in.Task, "path", f.Path)
+				continue
+			}
+			if err := a.download(sctx, f.Digest, dst); err != nil {
+				a.log.Warn("skipping an optional input file", "task", in.Task, "path", f.Path, "err", err)
+				continue
+			}
+			mounted.Files = append(mounted.Files, f)
+		}
+		out = append(out, mounted)
+	}
+	return out
+}
 
 // downloadPrev downloads one optional salvage artifact within the shared
 // salvage context: strict digest verification stays, and any failure skips

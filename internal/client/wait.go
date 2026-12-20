@@ -402,7 +402,7 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		if t == nil {
 			return
 		}
-		deps := append(slices.Clone(t.Spec.From), t.Spec.Ref...)
+		deps := slices.Concat(t.Spec.From, t.Spec.Ref, t.Spec.OptionalRef)
 		for _, depID := range deps {
 			key := target{v.Run.ID, depID}
 			if visited[key] {

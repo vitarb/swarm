@@ -133,8 +133,8 @@ func (s *RunSpec) Check(name string) (CheckSpec, bool) {
 
 // TaskSpec is declared work. Two relations tie tasks together and are never
 // inferred from each other: Parent is the org tree (who declared the task; it
-// drives budgets and cancellation), From and Ref are the data graph (which
-// results the task builds on).
+// drives budgets and cancellation), From, Ref and OptionalRef are the data
+// graph (which results the task builds on).
 type TaskSpec struct {
 	ID           TaskID   `json:"id"`
 	Kind         TaskKind `json:"kind"`
@@ -149,6 +149,7 @@ type TaskSpec struct {
 	From         []TaskID `json:"from,omitempty"`          // their patches, applied in order, make the start tree
 	FromConflict string   `json:"from_conflict,omitempty"` // "fail" (default) or "ref" (demote conflicting inputs to /inputs/<id>/)
 	Ref          []TaskID `json:"ref,omitempty"`           // their published files are visible under /inputs
+	OptionalRef  []TaskID `json:"optional_ref,omitempty"`  // advisory inputs mounted best-effort once settled (usable, partial, absent, or cancelled)
 	DiffBase     string   `json:"diff_base,omitempty"`     // git ref or "run_base" for checkout review diff context
 	DiffInputs   []File   `json:"diff_inputs,omitempty"`   // immutable diff artifacts mounted under /inputs/_diff/
 
@@ -187,6 +188,11 @@ func (s TaskSpec) Clone() TaskSpec {
 		out.Ref = append([]TaskID(nil), s.Ref...)
 	} else {
 		out.Ref = nil
+	}
+	if len(s.OptionalRef) > 0 {
+		out.OptionalRef = append([]TaskID(nil), s.OptionalRef...)
+	} else {
+		out.OptionalRef = nil
 	}
 	if len(s.DiffInputs) > 0 {
 		out.DiffInputs = append([]File(nil), s.DiffInputs...)

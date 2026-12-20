@@ -48,16 +48,17 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 		title = titleOf(r.Task)
 	}
 	selection, err := s.selectOrCreateRun(ctx, views, runSelectOpts{
-		Goal:         r.Goal,
-		DefaultGoal:  title,
-		NewRun:       r.NewRun,
-		Run:          r.Run,
-		MaxTasks:     r.MaxTasks,
-		Workspace:    r.Workspace,
-		Lease:        r.Lease,
-		ExternalFrom: r.From,
-		ExternalRef:  r.Ref,
-		NeedSnapshot: len(r.From) == 0,
+		Goal:                r.Goal,
+		DefaultGoal:         title,
+		NewRun:              r.NewRun,
+		Run:                 r.Run,
+		MaxTasks:            r.MaxTasks,
+		Workspace:           r.Workspace,
+		Lease:               r.Lease,
+		ExternalFrom:        r.From,
+		ExternalRef:         r.Ref,
+		ExternalOptionalRef: r.OptionalRef,
+		NeedSnapshot:        len(r.From) == 0,
 		ReadOnly: func(roles map[string]model.RoleSpec) bool {
 			return taskIsReadOnly(roles, r.ReadOnly, r.Role)
 		},
@@ -86,7 +87,7 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 		Title: title, Role: r.Role, Stage: r.Stage, Track: r.Track, Isolated: r.Isolated, Hold: r.Hold,
 		Harness: r.Harness, Model: r.Model, Effort: r.Effort, Prompt: r.Task,
 		From: stripRunPrefixes(v.Run.ID, r.From), FromConflict: r.FromConflict,
-		Ref: stripRunPrefixes(v.Run.ID, r.Ref), Base: taskBase,
+		Ref: stripRunPrefixes(v.Run.ID, r.Ref), OptionalRef: stripRunPrefixes(v.Run.ID, r.OptionalRef), Base: taskBase,
 		DiffBase: r.DiffBase, DiffInputs: diffInputs,
 		ReadOnly: r.ReadOnly, SkipChecks: r.SkipChecks, MaxChildren: r.MaxChildren,
 		Resources: model.Resources{CPU: r.CPU, MemoryMiB: r.MemoryMiB, TimeoutSeconds: r.TimeoutSeconds},
@@ -163,7 +164,7 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 		return nil, err
 	}
 
-	var extFrom, extRef []string
+	var extFrom, extRef, extOptRef []string
 	needSnapshot := false
 	for _, t := range r.Tasks {
 		if len(t.From) == 0 {
@@ -177,6 +178,11 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 		for _, d := range t.Ref {
 			if _, ok := inBatch[d]; !ok {
 				extRef = append(extRef, d)
+			}
+		}
+		for _, d := range t.OptionalRef {
+			if _, ok := inBatch[d]; !ok {
+				extOptRef = append(extOptRef, d)
 			}
 		}
 	}
@@ -194,16 +200,17 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 		defaultGoal = titleOf(r.Tasks[0].Task)
 	}
 	selection, err := s.selectOrCreateRun(ctx, views, runSelectOpts{
-		Goal:         r.Goal,
-		DefaultGoal:  defaultGoal,
-		NewRun:       r.NewRun,
-		Run:          r.Run,
-		MaxTasks:     r.MaxTasks,
-		Workspace:    r.Workspace,
-		Lease:        r.Lease,
-		ExternalFrom: extFrom,
-		ExternalRef:  extRef,
-		NeedSnapshot: needSnapshot,
+		Goal:                r.Goal,
+		DefaultGoal:         defaultGoal,
+		NewRun:              r.NewRun,
+		Run:                 r.Run,
+		MaxTasks:            r.MaxTasks,
+		Workspace:           r.Workspace,
+		Lease:               r.Lease,
+		ExternalFrom:        extFrom,
+		ExternalRef:         extRef,
+		ExternalOptionalRef: extOptRef,
+		NeedSnapshot:        needSnapshot,
 		ReadOnly: func(roles map[string]model.RoleSpec) bool {
 			return batchIsReadOnly(roles, r.Tasks)
 		},
@@ -307,7 +314,7 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 				ID: id, Title: title, Role: t.Role, Stage: t.Stage, Track: track, Isolated: t.Isolated, Hold: t.Hold,
 				Harness: t.Harness, Model: t.Model, Effort: t.Effort, Prompt: t.Task,
 				From: stripRunPrefixes(v.Run.ID, t.From), FromConflict: t.FromConflict,
-				Ref: stripRunPrefixes(v.Run.ID, t.Ref), Base: base,
+				Ref: stripRunPrefixes(v.Run.ID, t.Ref), OptionalRef: stripRunPrefixes(v.Run.ID, t.OptionalRef), Base: base,
 				DiffBase: t.DiffBase, DiffInputs: slices.Clone(diffCache[t.DiffBase]),
 				ReadOnly: t.ReadOnly, SkipChecks: t.SkipChecks, MaxChildren: t.MaxChildren,
 				Resources: model.Resources{CPU: t.CPU, MemoryMiB: t.MemoryMiB, TimeoutSeconds: t.TimeoutSeconds},
@@ -485,7 +492,7 @@ func topoSortBatch(tasks []BatchTaskSpec, inBatch map[string]int) ([]int, error)
 	adj := make([][]int, n)
 	for i, t := range tasks {
 		seenDep := map[int]bool{}
-		for _, d := range append(slices.Clone(t.From), t.Ref...) {
+		for _, d := range slices.Concat(t.From, t.Ref, t.OptionalRef) {
 			j, ok := inBatch[d]
 			if !ok {
 				continue

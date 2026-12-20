@@ -72,6 +72,19 @@ func assignment(run *model.Run, a *model.Attempt) api.Assignment {
 			asg.Inputs = append(asg.Inputs, api.PublishedRef{Task: in.Task, Attempt: in.Attempt, Files: files})
 		}
 	}
+	for _, in := range a.OptionalRef {
+		opt := api.OptionalRef{
+			Task:        in.Task,
+			Attempt:     in.Attempt,
+			Disposition: in.Disposition,
+		}
+		if (in.Disposition == model.OptUsable || in.Disposition == model.OptPartial) && in.Attempt != "" {
+			if inAtt := run.Attempt(in.Attempt); inAtt != nil && inAtt.Result != nil {
+				opt.Files = advisoryInputFiles(inAtt.Result)
+			}
+		}
+		asg.OptionalInputs = append(asg.OptionalInputs, opt)
+	}
 	// A retry starts on a clean workspace; mount the most recent prior
 	// attempt's partial outputs for salvage. Captured outputs keep their
 	// fixed names (/inputs/_prev/diff.patch, /inputs/_prev/result.md) while
@@ -175,6 +188,28 @@ func inputFilesWithSpec(spec model.TaskSpec, r *model.AttemptFinished) []model.F
 		if (hasAnswer && collidesReserved(f.Path, AnswerFile)) ||
 			(hasPatch && collidesReserved(f.Path, DiffFile)) ||
 			(hasPrompt && collidesReserved(f.Path, PromptFile)) {
+			continue
+		}
+		files = append(files, f)
+	}
+	return files
+}
+
+// advisoryInputFiles returns strictly advisory artifacts for optional_ref
+// consumers: final result text (result.md) and files published to /publish/.
+// Partial or broken code diffs (diff.patch) and prompts (prompt.md) are
+// intentionally excluded.
+func advisoryInputFiles(r *model.AttemptFinished) []model.File {
+	if r == nil {
+		return nil
+	}
+	var files []model.File
+	hasAnswer := r.Result != ""
+	if hasAnswer {
+		files = append(files, model.File{Path: AnswerFile, Digest: r.Result})
+	}
+	for _, f := range r.Published {
+		if hasAnswer && collidesReserved(f.Path, AnswerFile) {
 			continue
 		}
 		files = append(files, f)

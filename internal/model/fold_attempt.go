@@ -50,13 +50,13 @@ func (r *Run) checkCreateAttempt(b *AttemptCreated) error {
 	if b.SpecRev != t.SpecRev {
 		return invalid("attempt %s: spec_rev %d does not match task %s spec_rev %d", b.Attempt, b.SpecRev, t.Spec.ID, t.SpecRev)
 	}
-	from, ref, ok := r.WinningInputs(t.Spec.ID)
+	from, ref, opt, ok := r.ResolveAttemptInputs(t.Spec.ID, b.Cause)
 	if !ok {
 		return errf(ErrIllegal, "task %s is blocked on %v", t.Spec.ID, t.BlockedOn)
 	}
-	if !slices.Equal(from, b.From) || !slices.Equal(ref, b.Ref) {
-		return invalid("attempt %s: inputs %v %v are not the winning attempts %v %v",
-			b.Attempt, b.From, b.Ref, from, ref)
+	if !slices.Equal(from, b.From) || !slices.Equal(ref, b.Ref) || !slices.Equal(opt, b.OptionalRef) {
+		return invalid("attempt %s: inputs %v %v %v are not the resolved inputs %v %v %v",
+			b.Attempt, b.From, b.Ref, b.OptionalRef, from, ref, opt)
 	}
 	// A lost attempt may still be running somewhere, but it no longer holds
 	// the task: that is what lets the server replace it.
@@ -71,15 +71,16 @@ func (r *Run) checkCreateAttempt(b *AttemptCreated) error {
 func (r *Run) createAttempt(e Event, b *AttemptCreated) {
 	t := r.Tasks[b.Task]
 	a := &Attempt{
-		ID:      b.Attempt,
-		Task:    b.Task,
-		N:       len(t.Attempts) + 1,
-		Cause:   b.Cause,
-		SpecRev: b.SpecRev,
-		From:    slices.Clone(b.From),
-		Ref:     slices.Clone(b.Ref),
-		Phase:   PhaseCreated,
-		Created: e.Time,
+		ID:          b.Attempt,
+		Task:        b.Task,
+		N:           len(t.Attempts) + 1,
+		Cause:       b.Cause,
+		SpecRev:     b.SpecRev,
+		From:        slices.Clone(b.From),
+		Ref:         slices.Clone(b.Ref),
+		OptionalRef: slices.Clone(b.OptionalRef),
+		Phase:       PhaseCreated,
+		Created:     e.Time,
 	}
 	t.Attempts = append(t.Attempts, a)
 	r.attempts[a.ID] = a

@@ -319,22 +319,37 @@ func ValidRelPath(p string) bool {
 }
 
 // validateInputs rejects a task that names itself or names any task twice
-// across from and ref: a task in both lists would be applied and mounted
-// twice for no gain.
+// across from, ref and optional_ref: a task in multiple lists would be applied
+// or mounted twice for no gain.
 func (s *TaskSpec) validateInputs() error {
 	deps := s.deps()
 	for i, d := range deps {
 		if d == s.ID {
-			return invalid("task %s: from/ref names the task itself", s.ID)
+			return invalid("task %s: from/ref/optional_ref names the task itself", s.ID)
 		}
 		if slices.Contains(deps[:i], d) {
-			return invalid("task %s: from/ref names %s twice", s.ID, d)
+			return invalid("task %s: from/ref/optional_ref names %s twice", s.ID, d)
 		}
 	}
 	return nil
 }
 
-// deps returns from followed by ref.
+// deps returns all data-graph dependencies: from, ref, and optional_ref.
+// Used for cycle detection, existence checks, and live-ancestor validation.
 func (s *TaskSpec) deps() []TaskID {
-	return append(slices.Clip(s.From), s.Ref...)
+	out := make([]TaskID, 0, len(s.From)+len(s.Ref)+len(s.OptionalRef))
+	out = append(out, s.From...)
+	out = append(out, s.Ref...)
+	out = append(out, s.OptionalRef...)
+	return out
+}
+
+// requiredDeps returns only required dependencies (from and ref), excluding
+// optional_ref. Used for cancellation cascade so cancelling an optional
+// producer never cancels downstream consumers.
+func (s *TaskSpec) requiredDeps() []TaskID {
+	out := make([]TaskID, 0, len(s.From)+len(s.Ref))
+	out = append(out, s.From...)
+	out = append(out, s.Ref...)
+	return out
 }

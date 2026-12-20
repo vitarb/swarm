@@ -107,7 +107,7 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 				continue
 			}
 			m.Kind, m.Node, m.Sources = "start", a.node, []api.Evidence{a.source}
-			if len(a.created.From)+len(a.created.Ref) != 0 {
+			if len(a.created.From)+len(a.created.Ref)+len(a.created.OptionalRef) != 0 {
 				m.Kind, m.Text = "handoff", historyHandoff(&m, a.created, b.Demoted)
 			}
 		case *model.AttemptLost:
@@ -245,13 +245,23 @@ func historyHandoff(m *api.Milestone, a *model.AttemptCreated, demoted []model.T
 	if len(a.From) > 0 {
 		text = inputs(a.From) + " → " + string(a.Task)
 	}
-	if len(a.From) == 0 && len(a.Ref) > 0 {
+	if len(a.From) == 0 && len(a.Ref) > 0 && len(a.OptionalRef) == 0 {
 		return string(a.Task) + " references " + inputs(a.Ref)
 	}
 	if len(a.Ref) == 1 {
 		text += " with ref " + inputs(a.Ref)
 	} else if len(a.Ref) > 1 {
 		text += " with refs " + inputs(a.Ref)
+	}
+	if len(a.OptionalRef) > 0 {
+		optNames := make([]string, len(a.OptionalRef))
+		for i, o := range a.OptionalRef {
+			if o.Attempt != "" {
+				m.Sources = append(m.Sources, api.Evidence{Agent: string(o.Task), Attempt: string(o.Attempt)})
+			}
+			optNames[i] = fmt.Sprintf("%s (%s)", o.Task, o.Disposition)
+		}
+		text += " with optional " + historyList(optNames)
 	}
 	if len(demoted) > 0 {
 		names := make([]string, len(demoted))

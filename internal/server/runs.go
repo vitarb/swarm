@@ -467,6 +467,9 @@ func (e *Engine) applyUpdateSpec(run *model.Run, caller model.TaskID, t *model.T
 	if req.Ref != nil {
 		next.Ref = slices.Clone(*req.Ref)
 	}
+	if req.OptionalRef != nil {
+		next.OptionalRef = slices.Clone(*req.OptionalRef)
+	}
 	if req.DiffBase != nil {
 		next.DiffBase = *req.DiffBase
 	}
@@ -687,7 +690,7 @@ func (e *Engine) offlineWarning(run *model.Run, spec *model.TaskSpec) string {
 	if why == "" {
 		return ""
 	}
-	if spec.Hold || len(spec.From) > 0 || len(spec.Ref) > 0 {
+	if spec.Hold || len(spec.From) > 0 || len(spec.Ref) > 0 || len(spec.OptionalRef) > 0 {
 		return fmt.Sprintf("task %s: %s (currently held/blocked; ensure it is online before running or retarget with update)", spec.ID, why)
 	}
 	return fmt.Sprintf("task %s: %s; it will stay pending until online or retargeted with update", spec.ID, why)
@@ -734,7 +737,7 @@ func taskSpec(tr api.TaskRequest, parent model.TaskID) model.TaskSpec {
 		ID: tr.ID, Kind: tr.Kind, Title: tr.Title, Role: tr.Role, Track: tr.Track, Stage: tr.Stage,
 		Isolated: tr.Isolated, Hold: tr.Hold,
 		Parent: parent, Base: base, From: slices.Clone(tr.From), FromConflict: tr.FromConflict,
-		Ref: slices.Clone(tr.Ref), DiffBase: tr.DiffBase, DiffInputs: slices.Clone(tr.DiffInputs),
+		Ref: slices.Clone(tr.Ref), OptionalRef: slices.Clone(tr.OptionalRef), DiffBase: tr.DiffBase, DiffInputs: slices.Clone(tr.DiffInputs),
 		Harness: tr.Harness, Model: tr.Model, Effort: tr.Effort, Prompt: prompt, SkipChecks: tr.SkipChecks,
 		Check: tr.Check, Command: tr.Command, Offline: tr.Offline != nil && *tr.Offline,
 		Resources: tr.Resources, Placement: tr.Placement,
@@ -807,7 +810,7 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 	if anc, st := rs.run.SettledAncestor(task); anc != "" {
 		return 0, conflict("cannot retry %s: ancestor %s is %s", task, anc, st)
 	}
-	from, ref, ok := rs.run.WinningInputs(task)
+	from, ref, opt, ok := rs.run.ResolveAttemptInputs(task, model.CauseManual)
 	if !ok {
 		return 0, conflict("task %s is blocked on %v", task, t.BlockedOn)
 	}
@@ -851,7 +854,7 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 			model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec}},
 			model.Event{Actor: rc.actor(), Body: &model.AttemptCreated{
 				Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
-				Cause: model.CauseManual, SpecRev: newRev, From: from, Ref: ref,
+				Cause: model.CauseManual, SpecRev: newRev, From: from, Ref: ref, OptionalRef: opt,
 			}},
 		)
 		seq, err := e.appendBatch(rs, evs)
@@ -866,7 +869,7 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 	}
 	body := &model.AttemptCreated{
 		Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
-		Cause: model.CauseManual, SpecRev: t.SpecRev, From: from, Ref: ref,
+		Cause: model.CauseManual, SpecRev: t.SpecRev, From: from, Ref: ref, OptionalRef: opt,
 	}
 	return e.write(rs, model.Event{Actor: rc.actor(), Body: body})
 }

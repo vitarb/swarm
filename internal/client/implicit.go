@@ -133,17 +133,18 @@ func (s *Session) snapshot(ctx context.Context) (*repo.Store, model.Base, error)
 }
 
 type runSelectOpts struct {
-	Goal         string
-	DefaultGoal  string
-	NewRun       bool
-	Run          string
-	MaxTasks     int
-	Workspace    string   // "" or "none"
-	Lease        string   // optional pre-acquired lease ID to bind before declaring tasks
-	ExternalFrom []string // external from dependencies
-	ExternalRef  []string // external ref dependencies
-	NeedSnapshot bool     // true if at least one declared task has len(From) == 0
-	ReadOnly     func(map[string]model.RoleSpec) bool
+	Goal                string
+	DefaultGoal         string
+	NewRun              bool
+	Run                 string
+	MaxTasks            int
+	Workspace           string   // "" or "none"
+	Lease               string   // optional pre-acquired lease ID to bind before declaring tasks
+	ExternalFrom        []string // external from dependencies
+	ExternalRef         []string // external ref dependencies
+	ExternalOptionalRef []string // external optional_ref dependencies
+	NeedSnapshot        bool     // true if at least one declared task has len(From) == 0
+	ReadOnly            func(map[string]model.RoleSpec) bool
 }
 
 type runSelection struct {
@@ -386,7 +387,8 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 	if opts.MaxTasks < 0 {
 		return runTarget{}, fmt.Errorf("max_tasks must not be negative (got %d)", opts.MaxTasks)
 	}
-	deps := append(slices.Clone(opts.ExternalFrom), opts.ExternalRef...)
+	deps := slices.Concat(opts.ExternalFrom, opts.ExternalRef, opts.ExternalOptionalRef)
+	reqDepCount := len(opts.ExternalFrom) + len(opts.ExternalRef)
 	if s.attempt != nil {
 		if opts.NewRun || opts.Run != "" || opts.Goal != "" || opts.MaxTasks > 0 || opts.Workspace != "" {
 			return runTarget{}, errors.New("an agent cannot select or create a different run")
@@ -397,8 +399,10 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 			if t == nil {
 				return runTarget{}, unknownf("no agent %q in this run", d)
 			}
-			if err := s.checkDependency(v.Run, nil, t, i < len(opts.ExternalFrom)); err != nil {
-				return runTarget{}, err
+			if i < reqDepCount {
+				if err := s.checkDependency(v.Run, nil, t, i < len(opts.ExternalFrom)); err != nil {
+					return runTarget{}, err
+				}
 			}
 		}
 		return runTarget{view: v}, nil
@@ -448,8 +452,10 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 				}
 				return runTarget{}, err
 			}
-			if err := s.checkDependency(v.Run, nil, f.task, i < len(opts.ExternalFrom)); err != nil {
-				return runTarget{}, err
+			if i < reqDepCount {
+				if err := s.checkDependency(v.Run, nil, f.task, i < len(opts.ExternalFrom)); err != nil {
+					return runTarget{}, err
+				}
 			}
 		}
 		return target, nil

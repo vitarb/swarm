@@ -307,6 +307,9 @@ type SpawnRequest struct {
 	FromConflict string   `json:"from_conflict,omitempty"`
 	// Ref names agents whose published files this one may read.
 	Ref []string `json:"ref,omitempty"`
+	// OptionalRef names advisory agents whose result.md and /publish/* files
+	// are mounted best-effort once settled (usable, partial, absent, or cancelled).
+	OptionalRef []string `json:"optional_ref,omitempty"`
 	// DiffBase is a git ref or "run_base" whose immutable diff against the
 	// task's snapshot base is mounted under /inputs/_diff/ (tasks without from).
 	DiffBase string `json:"diff_base,omitempty"`
@@ -344,6 +347,7 @@ type BatchTaskSpec struct {
 	From           []string          `json:"from,omitempty"`
 	FromConflict   string            `json:"from_conflict,omitempty"`
 	Ref            []string          `json:"ref,omitempty"`
+	OptionalRef    []string          `json:"optional_ref,omitempty"`
 	ReadOnly       *bool             `json:"read_only,omitempty"`
 	SkipChecks     bool              `json:"skip_checks,omitempty"`
 	MaxChildren    *int              `json:"max_children,omitempty"`
@@ -440,6 +444,7 @@ type FlowTaskPreview struct {
 	From           []string `json:"from,omitempty"`
 	FromConflict   string   `json:"from_conflict,omitempty"`
 	Ref            []string `json:"ref,omitempty"`
+	OptionalRef    []string `json:"optional_ref,omitempty"`
 }
 
 // SpawnFlowResult is returned by SpawnFlow (both preview and real declarations).
@@ -473,6 +478,7 @@ type UpdateRequest struct {
 	From           *[]string          `json:"from,omitempty"`
 	FromConflict   *string            `json:"from_conflict,omitempty"`
 	Ref            *[]string          `json:"ref,omitempty"`
+	OptionalRef    *[]string          `json:"optional_ref,omitempty"`
 	DiffBase       *string            `json:"diff_base,omitempty"`
 	MaxChildren    *int               `json:"max_children,omitempty"`
 	TimeoutSeconds *int               `json:"timeout_seconds,omitempty"`
@@ -558,6 +564,7 @@ type Agent struct {
 	Parent         string   `json:"parent,omitempty"` // the agent that started it; empty for the Lead's own
 	From           []string `json:"from,omitempty"`
 	Ref            []string `json:"ref,omitempty"`
+	OptionalRef    []string `json:"optional_ref,omitempty"`
 	Demoted        []string `json:"demoted,omitempty"`  // from inputs demoted by from_conflict=ref
 	Node           string   `json:"node,omitempty"`     // the deciding attempt's node
 	Includes       []string `json:"includes,omitempty"` // unapplied inputs that would land with this patch

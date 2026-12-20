@@ -75,6 +75,7 @@ type Attempt struct {
 	SpecRev     uint64           `json:"spec_rev"`
 	From        []Input          `json:"from,omitempty"`
 	Ref         []Input          `json:"ref,omitempty"`
+	OptionalRef []OptionalInput  `json:"optional_ref,omitempty"`
 	Demoted     []TaskID         `json:"demoted,omitempty"`
 	Phase       AttemptPhase     `json:"phase"`
 	Node        NodeID           `json:"node,omitempty"`
@@ -163,6 +164,7 @@ type Task struct {
 	BlockedOn       []TaskID       `json:"blocked_on,omitempty"` // from/ref tasks without usable output yet
 	GateReadySeq    uint64         `json:"gate_ready_seq,omitempty"`
 	Cancelled       *Mark          `json:"cancelled,omitempty"`
+	CancelledSeq    uint64         `json:"cancelled_seq,omitempty"`
 	Accepted        *Mark          `json:"accepted,omitempty"`
 	AcceptedAttempt AttemptID      `json:"accepted_attempt,omitempty"`
 	AcceptedSeq     uint64         `json:"accepted_seq,omitempty"`

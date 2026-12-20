@@ -116,7 +116,9 @@ func (r *Run) mutate(e Event) {
 	case *TaskAccepted:
 		r.accept(e, b)
 	case *TaskCancelled:
-		r.Tasks[b.Task].Cancelled = &Mark{Time: e.Time, By: e.Actor, Reason: b.Reason}
+		t := r.Tasks[b.Task]
+		t.Cancelled = &Mark{Time: e.Time, By: e.Actor, Reason: b.Reason}
+		t.CancelledSeq = e.Seq
 	case *AttemptCreated:
 		r.createAttempt(e, b)
 	case *AttemptPlaced:
@@ -257,6 +259,13 @@ func (r *Run) taskState(t *Task) (TaskState, []TaskID, uint64) {
 	for _, d := range t.Spec.Ref {
 		if aid, ok := r.UsableInput(d); ok {
 			maxSeq = max(maxSeq, r.inputReadySeq(d, aid))
+		} else {
+			missing = append(missing, d)
+		}
+	}
+	for _, d := range t.Spec.OptionalRef {
+		if _, seq, ok := r.OptionalInputReady(d); ok {
+			maxSeq = max(maxSeq, seq)
 		} else {
 			missing = append(missing, d)
 		}

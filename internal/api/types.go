@@ -231,6 +231,15 @@ type PublishedRef struct {
 	Files   []model.File    `json:"files,omitempty"`
 }
 
+// OptionalRef describes one pinned `optional_ref` input mounted best-effort
+// under /inputs/<task>/ (advisory files only: result.md and /publish/*).
+type OptionalRef struct {
+	Task        model.TaskID    `json:"task"`
+	Attempt     model.AttemptID `json:"attempt,omitempty"`
+	Disposition string          `json:"disposition"` // usable, partial, absent, cancelled
+	Files       []model.File    `json:"files,omitempty"`
+}
+
 // PeerRef names an active same-wave sibling agent in the run.
 type PeerRef struct {
 	ID       model.TaskID `json:"id"`
@@ -249,18 +258,19 @@ type CheckRef struct {
 
 // Assignment is everything a node needs to run one attempt.
 type Assignment struct {
-	Run        model.RunID     `json:"run"`
-	Attempt    model.AttemptID `json:"attempt"`
-	N          int             `json:"n"`
-	Epoch      uint64          `json:"epoch"` // node epoch the placement was made for
-	Task       model.TaskSpec  `json:"task"`
-	Base       model.Base      `json:"base"`
-	Workspace  model.Workspace `json:"workspace"`
-	From       []ResultRef     `json:"from,omitempty"`        // merged in this order to make the start tree
-	Inputs     []PublishedRef  `json:"inputs,omitempty"`      // mounted under /inputs/<task>/
-	Peers      []PeerRef       `json:"peers,omitempty"`       // active same-wave siblings at placement time (capped at 16)
-	PeerCount  int             `json:"peer_count,omitempty"`  // total active siblings before cap
-	AutoChecks []CheckRef      `json:"auto_checks,omitempty"` // run-level checks scheduled automatically after this agent finishes
+	Run            model.RunID     `json:"run"`
+	Attempt        model.AttemptID `json:"attempt"`
+	N              int             `json:"n"`
+	Epoch          uint64          `json:"epoch"` // node epoch the placement was made for
+	Task           model.TaskSpec  `json:"task"`
+	Base           model.Base      `json:"base"`
+	Workspace      model.Workspace `json:"workspace"`
+	From           []ResultRef     `json:"from,omitempty"`            // merged in this order to make the start tree
+	Inputs         []PublishedRef  `json:"inputs,omitempty"`          // mounted under /inputs/<task>/
+	OptionalInputs []OptionalRef   `json:"optional_inputs,omitempty"` // advisory inputs mounted best-effort under /inputs/<task>/
+	Peers          []PeerRef       `json:"peers,omitempty"`           // active same-wave siblings at placement time (capped at 16)
+	PeerCount      int             `json:"peer_count,omitempty"`      // total active siblings before cap
+	AutoChecks     []CheckRef      `json:"auto_checks,omitempty"`     // run-level checks scheduled automatically after this agent finishes
 	// PrevAttempt is the 1-based number of the prior attempt whose partial
 	// outputs are mounted under /inputs/_prev/; 0 on a first attempt.
 	PrevAttempt int `json:"prev_attempt,omitempty"`
@@ -547,6 +557,7 @@ type TaskRequest struct {
 	From         []model.TaskID  `json:"from,omitempty"`
 	FromConflict string          `json:"from_conflict,omitempty"`
 	Ref          []model.TaskID  `json:"ref,omitempty"`
+	OptionalRef  []model.TaskID  `json:"optional_ref,omitempty"`
 	DiffBase     string          `json:"diff_base,omitempty"`
 	DiffInputs   []model.File    `json:"diff_inputs,omitempty"`
 	Harness      string          `json:"harness,omitempty"`
@@ -600,6 +611,7 @@ type UpdateTaskRequest struct {
 	From         *[]model.TaskID `json:"from,omitempty"`
 	FromConflict *string         `json:"from_conflict,omitempty"`
 	Ref          *[]model.TaskID `json:"ref,omitempty"`
+	OptionalRef  *[]model.TaskID `json:"optional_ref,omitempty"`
 	Base         *model.Base     `json:"base,omitempty"`
 	DiffBase     *string         `json:"diff_base,omitempty"`
 	DiffInputs   *[]model.File   `json:"diff_inputs,omitempty"`
