@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -67,6 +69,22 @@ memory_mib = 256
 		t.Fatalf("missing artifact refs: %+v", rcpt)
 	}
 
+	// A sibling is still held. Deliver the completed attempt immediately,
+	// preserving the inspection schema and a durable replay cursor.
+	run := got.Agent.Run
+	var first client.Receipt
+	raw := e.must("events", run, "--receipts")
+	if err := json.Unmarshal([]byte(raw), &first); err != nil {
+		t.Fatalf("decode receipt: %v", err)
+	}
+	if first.Seq == 0 || string(first.Run) != run || first.Task != "done1" || !first.Winner || !reflect.DeepEqual(first.Attempt, rcpt) {
+		t.Fatalf("receipt differs from inspect: %s", raw)
+	}
+	cursor := strconv.FormatUint(first.Seq, 10)
+	if tail := e.must("events", run, "--receipts", "--after", cursor); tail != "" {
+		t.Fatalf("duplicate delivery: %s", tail)
+	}
+
 	// Status JSON surfaces LeadAttention for the held ready gate and unapplied done1 patch.
 	rawStatus := e.must("status", "--json")
 	var st client.StatusResult
@@ -75,5 +93,19 @@ memory_mib = 256
 	}
 	if len(st.Attention) == 0 {
 		t.Fatalf("expected LeadAttention items in status --json, got none")
+	}
+
+	// Releasing a sibling followed by a run close must not erase the
+	// earlier receipt, even when the reader reconnects after close.
+	e.must("update", "held1", "--release")
+	e.must("wait", "held1", "--timeout", "60")
+	e.must("runs", "close", run)
+	tail := e.must("events", run, "--receipts", "--after", cursor, "--follow")
+	var second client.Receipt
+	if err := json.Unmarshal([]byte(tail), &second); err != nil || second.Task != "held1" || second.Attempt.Outcome != "done" || second.Seq <= first.Seq {
+		t.Fatalf("resume: %s %v", tail, err)
+	}
+	if replay := e.must("events", run, "--receipts"); replay != raw+tail {
+		t.Fatalf("replay drifted: %s", replay)
 	}
 }

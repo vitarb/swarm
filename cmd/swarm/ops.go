@@ -425,6 +425,7 @@ func runNodesRevoke(c *cli, args []string) int {
 func runEvents(c *cli, args []string) int {
 	fs, lf := c.leadFlags("events")
 	follow := fs.Bool("follow", false, "keep printing new events until the run closes")
+	receipts := fs.Bool("receipts", false, "emit finished attempt receipts with the original event seq")
 	execCmd := fs.String("exec", "", "run this shell command once per event, with the event on stdin")
 	after := fs.Uint64("after", 0, "start after this seq")
 	pos, code, ok := c.parseMixed(fs, args, 1, 1)
@@ -437,6 +438,12 @@ func runEvents(c *cli, args []string) int {
 	}
 	defer done()
 	run, seq, closed := model.RunID(pos[0]), *after, false
+	var stream client.ReceiptStream
+	if *receipts {
+		// --after filters output only. Earlier events define the attempt's
+		// model, task, timestamps and whether a result can still win.
+		seq = 0
+	}
 	for {
 		wait := time.Duration(0)
 		if *follow {
@@ -450,18 +457,31 @@ func runEvents(c *cli, args []string) int {
 			return c.fail(notFound(err, "`swarm runs` lists this checkout's, `swarm runs --all` every one"))
 		}
 		for _, ev := range resp.Events {
-			line, err := json.Marshal(ev)
+			seq = ev.Seq
+			closed = closed || ev.Type() == model.EvRunClosed
+			var row any = ev
+			if *receipts {
+				receipt, err := stream.Apply(ev)
+				if err != nil {
+					return c.fail(err)
+				}
+				if receipt == nil || ev.Seq <= *after {
+					continue
+				}
+				row = receipt
+			}
+			line, err := json.Marshal(row)
 			if err != nil {
 				return c.fail(err)
 			}
-			fmt.Fprintf(c.stdout, "%s\n", line)
+			if _, err := fmt.Fprintf(c.stdout, "%s\n", line); err != nil {
+				return c.fail(err)
+			}
 			if *execCmd != "" {
 				c.hook(*execCmd, line)
 			}
-			seq = ev.Seq
-			closed = closed || ev.Type() == model.EvRunClosed
 		}
-		if !*follow || (closed && len(resp.Events) == 0) {
+		if !*follow || (closed && (*receipts || len(resp.Events) == 0)) {
 			return exitOK
 		}
 	}

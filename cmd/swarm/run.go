@@ -83,7 +83,7 @@ var commands = []command{
 	{"nodes add", "add another machine: nodes add [USER@HOST] [--listen ADDR] [--url URL] [--ttl 10m] [--uses 1]", runNodesAdd},
 	{"nodes revoke", "revoke a node's scoped token and forget it: nodes revoke NODE", runNodesRevoke},
 	{"drain", "drain NODE [--off]: stop giving a node new work", runDrain},
-	{"events", "events RUN [--follow] [--exec CMD]: print a run's events as JSON lines", runEvents},
+	{"events", "events RUN [--receipts] [--follow] [--after SEQ] [--exec CMD]: print events or finished attempt receipts as JSON lines", runEvents},
 	{"top", "monitor the run timeline, live agents and fleet [--session NAME] [--run ID] [--panes-only]", runTop},
 	{"ui", "print the dashboard's address and open it [--no-open]", runUI},
 }

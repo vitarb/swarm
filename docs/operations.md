@@ -160,6 +160,29 @@ attempts and pending uploads. When the server is unreachable, only local work
 can be checked. Use
 `swarm node leave --force` only if losing results is acceptable.
 
+### Consume completions as they arrive
+
+```sh
+swarm events "$run" --receipts --follow
+swarm events "$run" --receipts --follow --after "$last_saved_seq"
+```
+
+The CLI emits one JSON line per finished attempt, including retries, failures
+and checks. Each line carries `run`, `seq`, `task`, `kind`, `winner` and the
+canonical `attempt` object from `swarm inspect ID --json`. Consumers can start
+validating a returned patch while another task is still running. A winning
+attempt may still have outstanding checks. Confirm current status and the
+patch digest before applying. Unstarted tasks without a finish event have no
+receipt.
+
+Save `(run, seq)` after durably handling each line and tolerate redelivery
+after a crash. The client replays the retained event prefix to recover model,
+revision and timing fields, then emits only newer receipts. Following ends
+when the run closes. Query the same cursor again for any late reports after
+forced closure. The feed is read-only and leaves `swarm wait` cursors alone.
+Use plain `swarm events` for non-completion events, including cancellations
+and task updates.
+
 ### Model availability
 
 Live local inference monitoring is **optional** and degrades gracefully: when no local inference profiles are configured, Pi workers still run normally using `models.json`—Swarm simply skips live residency/slot probes and background title/observation generation without errors or scheduling failures.

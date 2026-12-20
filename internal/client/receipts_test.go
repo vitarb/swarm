@@ -144,3 +144,39 @@ func TestInspectAttemptReceipts(t *testing.T) {
 		t.Fatalf("expected HasActiveAttempts=false for never-started task")
 	}
 }
+
+func TestReceiptRetryAndLateFinish(t *testing.T) {
+	b := newRunBuilder(t)
+	b.agent("fast", "")
+	b.agent("slow", "")
+	fast := b.attempt("fast", model.PhaseRunning)
+	slow := b.attempt("slow", model.PhaseRunning)
+	stream := ReceiptStream{run: *b.run}
+	step := func(body model.Body) *Receipt {
+		t.Helper()
+		b.now = b.now.Add(time.Second)
+		got, err := stream.Apply(model.Event{Seq: stream.run.Seq + 1, Time: b.now, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	fail := step(&model.AttemptFinished{Attempt: fast, Outcome: model.OutcomeFailed, Metrics: model.Metrics{CPUSeconds: 1}})
+	if fail.Winner || fail.Attempt.CPUSeconds == nil || *fail.Attempt.CPUSeconds != 1 {
+		t.Fatalf("failed attempt %+v", fail)
+	}
+	if step(&model.AttemptCreated{Task: "fast", Attempt: "retry", Cause: model.CauseManual, SpecRev: b.run.Task("fast").SpecRev}) != nil {
+		t.Fatal("creation produced a receipt")
+	}
+	win := step(&model.AttemptFinished{Attempt: "retry", Outcome: model.OutcomeDone, Result: digestOf("winner")})
+	if !win.Winner || win.Attempt.N != 2 || win.Attempt.ResultSHA != string(digestOf("winner")) {
+		t.Fatalf("retry %+v", win)
+	}
+	if step(&model.TaskCancelled{Task: "slow", Reason: "already won"}) != nil {
+		t.Fatal("cancellation produced a synthetic attempt")
+	}
+	late := step(&model.AttemptFinished{Attempt: slow, Outcome: model.OutcomeDone, Result: digestOf("late")})
+	if late.Winner || late.Attempt.ResultSHA != string(digestOf("late")) || fail.Attempt.Outcome != "failed" || !win.Winner || !(fail.Seq < win.Seq && win.Seq < late.Seq) {
+		t.Fatalf("earlier results changed or late completion won: %+v %+v %+v", fail, win, late)
+	}
+}
