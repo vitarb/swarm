@@ -254,6 +254,37 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 			t.Errorf("implement-concurrent prompt missing %q:\n%s", want, concPrompt.Text)
 		}
 	}
+
+	// 7. Opt-in cross-family writable finalize step on implement-concurrent
+	// (only emitted when roles.finalize is set; owner skips auto-checks so final
+	// verification runs once on finalize).
+	finPrev, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow: "implement-concurrent",
+		Task: "High-assurance multi-subsystem feature",
+		Roles: map[string]string{
+			"impl":     "worker",
+			"accept":   "architect",
+			"finalize": "architect",
+		},
+		StepResources: map[string]FlowResources{
+			"accept":   {CPU: 4, MemoryMiB: 8192},
+			"finalize": {CPU: 6, MemoryMiB: 12288},
+		},
+		Preview: true,
+	})
+	if err != nil {
+		t.Fatalf("implement-concurrent finalize preview: %v", err)
+	}
+	if len(finPrev.Tasks) != 2 {
+		t.Fatalf("implement-concurrent finalize preview tasks = %d, want 2: %+v", len(finPrev.Tasks), finPrev.Tasks)
+	}
+	own, fin := finPrev.Tasks[0], finPrev.Tasks[1]
+	if own.Stage != "accept" || !own.SkipChecks || own.CPU != 4 {
+		t.Fatalf("unexpected owner task with finalize: %+v", own)
+	}
+	if fin.Stage != "finalize" || fin.ReadOnly || fin.SkipChecks || fin.CPU != 6 || len(fin.From) != 1 || fin.From[0] != own.ID {
+		t.Fatalf("unexpected finalize task: %+v", fin)
+	}
 }
 
 func TestApplyRejectsConcurrentAttemptReplacementBeforeWritingCheckout(t *testing.T) {

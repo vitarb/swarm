@@ -695,21 +695,56 @@ func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskS
 			"- When delegating, include the relevant original requirements verbatim (never drop invariants) and keep final cross-boundary integration and requirement-by-requirement verification in `/workspace`.\n%s\n%s",
 		maxChildren, roleField, childResHint, sliceHint.String(), a.Task,
 	)
-	return []BatchTaskSpec{
-		{
-			ID:          ownerID,
-			Title:       titleOf("Own & deliver: " + a.Task),
-			Role:        ownerRole,
-			Stage:       "accept",
-			Track:       a.Prefix,
-			Hold:        a.Gate,
-			ReadOnly:    ownerRO,
-			MaxChildren: new(maxChildren),
-			From:        slices.Clone(a.From),
-			Ref:         slices.Clone(a.Ref),
-			Task:        prompt,
-		},
-	}, nil
+	hasFinalize := a.Roles["finalize"] != ""
+	ownerTask := BatchTaskSpec{
+		ID:          ownerID,
+		Title:       titleOf("Own & deliver: " + a.Task),
+		Role:        ownerRole,
+		Stage:       "accept",
+		Track:       a.Prefix,
+		Hold:        a.Gate && !hasFinalize,
+		SkipChecks:  hasFinalize,
+		ReadOnly:    ownerRO,
+		MaxChildren: new(maxChildren),
+		From:        slices.Clone(a.From),
+		Ref:         slices.Clone(a.Ref),
+		Task:        prompt,
+	}
+	tasks := []BatchTaskSpec{ownerTask}
+	if hasFinalize {
+		finID, err := flowTaskID(a.Prefix, "finalize")
+		if err != nil {
+			return nil, err
+		}
+		finRole, finRO, err := resolveFlowRole("finalize", "architect", false, a.Roles["finalize"], a.AvailRoles, warn)
+		if err != nil {
+			return nil, err
+		}
+		finPrompt := fmt.Sprintf(
+			"Independent cross-family final audit and repair of upstream delivery (%s).\n\n"+
+				"You are a fresh-context writable finalizer auditing the completed implementation in /workspace.\n"+
+				"Upstream changes are committed at HEAD (inspect with `git diff swarm-base..HEAD`; upstream summary is under /inputs/%s/).\n\n"+
+				"Audit discipline:\n"+
+				"1. Verify every requirement below against the actual code in /workspace, including unchanged callers, sibling code paths, lock ordering, failure/retry/timeout/cancellation/shutdown/cleanup paths, and resource bounds.\n"+
+				"2. Audit test honesty: reject or replace sleeps, loosened assertions, or skipped paths that mask real concurrency or durability defects.\n"+
+				"3. Restraint: if a subsystem is already sound and meets every requirement cleanly, leave it untouched. If everything passes with no real defects, make zero edits and report PASS concisely.\n"+
+				"4. When you find concrete defects or missing paths, fix root causes directly, strengthen targeted deterministic regression tests, and run required verification once before reporting.\n%s\n## Task Requirements\n%s",
+			ownerID, ownerID, sliceHint.String(), a.Task,
+		)
+		tasks = append(tasks, BatchTaskSpec{
+			ID:       finID,
+			Title:    titleOf("Finalize & audit: " + a.Task),
+			Role:     finRole,
+			Stage:    "finalize",
+			Track:    a.Prefix,
+			Hold:     a.Gate,
+			ReadOnly: finRO,
+			From:     []string{ownerID},
+			Ref:      slices.Clone(a.Ref),
+			Task:     finPrompt,
+		})
+	}
+	return tasks, nil
 }
 
 func buildScoutBuildFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {

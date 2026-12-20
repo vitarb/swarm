@@ -81,8 +81,8 @@ var BuiltInFlowSpecs = []BuiltInFlowSpec{
 	{
 		Name:        "implement-concurrent",
 		ShortPrefix: "own",
-		Description: "Writable frontier owner starts at t=0, delegates independent slices to workers (or works solo), pulls incrementally, and owns final acceptance",
-		Steps:       []string{"impl", "accept"},
+		Description: "Writable frontier owner starts at t=0, delegates independent slices to workers (or works solo), pulls incrementally, and owns final acceptance (optional downstream finalize step when roles.finalize is set)",
+		Steps:       []string{"impl", "accept", "finalize"},
 		ScratchOK:   false,
 		DefaultGate: false,
 	},
