@@ -184,9 +184,21 @@ func severityRank(s string) int {
 	}
 }
 
+func followUpAlertRank(status string) int {
+	switch status {
+	case "new", "persisting":
+		return 0
+	case "insufficient_followup":
+		return 1
+	default:
+		return 2
+	}
+}
+
 func compareFindings(a, b api.InsightFinding) int {
 	return cmp.Or(
 		cmp.Compare(severityRank(a.Severity), severityRank(b.Severity)),
+		cmp.Compare(followUpAlertRank(a.FollowUpStatus), followUpAlertRank(b.FollowUpStatus)),
 		-cmp.Compare(a.EvidenceAttempts, b.EvidenceAttempts),
 		cmp.Compare(a.Category, b.Category),
 		cmp.Compare(a.ID, b.ID),
@@ -629,7 +641,7 @@ func (e *Engine) detectPinningOpportunities(winObs []*attemptObs, now time.Time)
 					candNodes[nid] = true
 				}
 			}
-			// Also include nodes offering any candidate model of the same role in that run.
+			// Also include nodes offering any candidate model (or alias) of the same role in that run.
 			if rs := e.runs[o.key.run]; rs != nil && o.role != "" {
 				if rspec, ok := rs.run.Spec.Roles[o.role]; ok {
 					for _, rm := range rspec.Models {
@@ -638,18 +650,27 @@ func (e *Engine) detectPinningOpportunities(winObs []*attemptObs, now time.Time)
 								candNodes[nid] = true
 							}
 						}
+						for _, ns := range e.nodes {
+							if ns.ID == o.node {
+								continue
+							}
+							if hs, hasH := ns.Info.Harnesses[o.harness]; hasH && hs.Installed {
+								if resolved := hs.Aliases[rm]; resolved != "" {
+									candNodes[ns.ID] = true
+								}
+							}
+						}
 					}
 				}
 			}
 			for nid := range candNodes {
-				if e.nodeHadSwarmOverlap(nid, obsPlaced(o), o.finishedAt, o.key) {
+				if e.nodeHadSwarmOverlap(nid, o.harness, obsPlaced(o), o.finishedAt, o.key) {
 					continue
 				}
-				// Verify alternative is meaningfully preferable (higher priority,
-				// faster speed tier, faster observed median wall time, or pinned timed out).
-				better := e.nodeIsFasterOrHigherPriority(nid, o.node, o.harness, o.model, medianWall) ||
-					o.outcome == model.OutcomeTimedOut
-				if !better {
+				// Verify alternative is genuinely faster or higher priority (never
+				// suggest moving off a faster/higher-priority node onto a slower one
+				// merely because a short-timeout task timed out).
+				if !e.nodeIsFasterOrHigherPriority(nid, o.node, o.harness, o.model, medianWall) {
 					continue
 				}
 				if bestAlt == "" || e.nodePreferenceRank(nid, o.harness, o.model) > e.nodePreferenceRank(bestAlt, o.harness, o.model) {
@@ -717,9 +738,14 @@ func (e *Engine) detectPinningOpportunities(winObs []*attemptObs, now time.Time)
 	return out
 }
 
-func (e *Engine) nodeHadSwarmOverlap(nid model.NodeID, start, end time.Time, self obsKey) bool {
+func (e *Engine) nodeHadSwarmOverlap(nid model.NodeID, harness string, start, end time.Time, self obsKey) bool {
 	for _, o := range e.obs.order {
 		if o.key == self || o.node != nid {
+			continue
+		}
+		// Local Pi GPU capacity is unaffected by cloud CLI tasks (agy/codex/claude)
+		// running concurrently on the same host.
+		if harness == "pi" && o.harness != "pi" {
 			continue
 		}
 		if intervalsOverlap(start, end, obsPlaced(o), o.finishedAt) {
@@ -837,6 +863,30 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 		for _, ro := range runMap {
 			outcomes = append(outcomes, *ro)
 		}
+		followUp := computeFollowUp(outcomes, now)
+		rate := float64(len(tos)) / float64(len(all))
+		// Check whether any single run had a concentrated timeout burst (>=2 timeouts, >=25% of that run's attempts in this bucket).
+		runTotal := map[model.RunID]int{}
+		runTO := map[model.RunID]int{}
+		for _, o := range all {
+			runTotal[o.key.run]++
+			if isTimeoutObs(o) {
+				runTO[o.key.run]++
+			}
+		}
+		hasBurst := false
+		for rid, nTO := range runTO {
+			if nTO >= 2 && float64(nTO)/float64(runTotal[rid]) >= 0.25 {
+				hasBurst = true
+				break
+			}
+		}
+		sev := "warn"
+		if followUp == "improved" {
+			sev = "info"
+		} else if rate >= 0.15 || hasBurst {
+			sev = "high"
+		}
 		stageLabel := k.stage
 		if stageLabel == "" {
 			stageLabel = "default"
@@ -844,16 +894,16 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 		out = append(out, api.InsightFinding{
 			ID:               fmt.Sprintf("timeout_incident:%s:%s:%s:%s", k.node, k.harness, k.model, stageLabel),
 			Category:         "timeout_incident",
-			Severity:         "high",
+			Severity:         sev,
 			Summary:          fmt.Sprintf("%d timeouts on %s %s:%s (stage=%s) out of %d non-canary attempts", len(tos), k.node, k.harness, k.model, stageLabel, len(all)),
 			Evidence:         evs,
 			EvidenceRuns:     len(trigRuns),
 			EvidenceAttempts: len(tos),
 			SampleCoverage:   fmt.Sprintf("%d/%d attempts timed out across %d run(s); scratch/canary attempts excluded", len(tos), len(all), len(trigRuns)),
-			Caveat:           "Incident alert fires on >=2 timeouts even within one run; check concurrent slot contention or model speed on that node.",
+			Caveat:           "Incident alert fires on >=2 timeouts even within one run; already-improved or low-rate (<15%) patterns stay warn/info so active incidents stay visible.",
 			Recommendation:   fmt.Sprintf("Avoid stacking heavy %s slices on %s %s:%s, reduce per-node concurrency, or route to a faster candidate.", stageLabel, k.node, k.harness, k.model),
 			ConfigSource:     "node",
-			FollowUpStatus:   computeFollowUp(outcomes, now),
+			FollowUpStatus:   followUp,
 		})
 	}
 

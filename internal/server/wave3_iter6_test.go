@@ -495,3 +495,53 @@ func TestWave3HealthyFleetHasZeroAlerts(t *testing.T) {
 		t.Fatalf("expected zero alerts on healthy fleet, got %+v", ins.Alerts)
 	}
 }
+
+func TestWave3PinningRespectsCloudNonOverlapAndNeverSuggestsSlowerNode(t *testing.T) {
+	st := newMemStore()
+	clk := &clock{t: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
+	e, err := New(st, Config{Retention: 168 * time.Hour}, clk.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Shutdown()
+
+	registerPiNode(t, e, "anton", 10, []string{"local/m"}, map[string]string{"local/m": "very_fast"}, nil, nil)
+	registerPiNode(t, e, "archon", 0, []string{"local/m"}, map[string]string{"local/m": "medium"}, nil, nil)
+
+	now := clk.Now()
+	// 1. Pinned to slower archon while anton ONLY runs a cloud agy task -> MUST flag pinning_opportunity(archon -> anton)!
+	e.obs.upsert(&attemptObs{
+		key: obsKey{run: "r1", attempt: "r1-1"}, seq: 1,
+		placedAt: now.Add(-30 * time.Minute), startedAt: now.Add(-30 * time.Minute), finishedAt: now.Add(-20 * time.Minute),
+		node: "anton", harness: "agy", model: "gemini-helium-high",
+		outcome: model.OutcomeDone, wallS: 600,
+	})
+	e.obs.upsert(&attemptObs{
+		key: obsKey{run: "r1", attempt: "r1-2"}, seq: 2,
+		placedAt: now.Add(-29 * time.Minute), startedAt: now.Add(-29 * time.Minute), finishedAt: now.Add(-21 * time.Minute),
+		node: "archon", harness: "pi", model: "local/m",
+		outcome: model.OutcomeDone, wallS: 480, explicitNodePin: true,
+	})
+	// 2. Pinned to FASTER anton with a 20s timeout while slower archon is idle -> MUST NOT suggest moving to slower archon!
+	e.obs.upsert(&attemptObs{
+		key: obsKey{run: "r2", attempt: "r2-1"}, seq: 1,
+		placedAt: now.Add(-10 * time.Minute), startedAt: now.Add(-10 * time.Minute), finishedAt: now.Add(-10*time.Minute + 20*time.Second),
+		node: "anton", harness: "pi", model: "local/m",
+		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 20, explicitNodePin: true,
+	})
+	e.obs.sortOrder()
+
+	ins := e.Insights(7)
+	foundGood := false
+	for _, f := range ins.Findings {
+		if f.ID == "pinning_opportunity:archon:anton:pi:local/m" {
+			foundGood = true
+		}
+		if f.ID == "pinning_opportunity:anton:archon:pi:local/m" {
+			t.Fatalf("must never recommend moving from faster anton onto slower archon: %+v", f)
+		}
+	}
+	if !foundGood {
+		t.Fatalf("expected pinning_opportunity(archon->anton) when anton only ran cloud agy, got %+v", ins.Findings)
+	}
+}
