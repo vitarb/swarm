@@ -108,6 +108,9 @@ func codexCommand(started bool, item object) Event {
 			ev.Summary += " — " + reason
 		}
 	}
+	if rawOut := or(str(item, "aggregated_output"), str(item, "output"), str(item, "stdout"), str(item, "stderr")); rawOut != "" {
+		ev.Output = clipShellOutput(rawOut, ev.IsError)
+	}
 	return ev
 }
 

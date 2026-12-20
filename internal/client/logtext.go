@@ -22,13 +22,17 @@ var kindLabel = map[string]string{
 	"error":      "error",
 }
 
-// renderLog turns the stream log's JSON lines into one short line per event:
-// time since the first event, kind, tool and summary. A tool that completed
-// normally adds nothing to the line that started it, so only failures are
-// shown. A line that is not an event is shown as it is.
+// renderLog turns the stream log's JSON lines into readable lines: time since
+// the first event, kind, tool, elapsed duration, summary, and bounded shell
+// output tails (compact 1-line tail on success by default; full captured tail
+// on failure or when verbose is true).
 func renderLog(data []byte) string {
+	return renderLogWithOptions(data, false)
+}
+
+func renderLogWithOptions(data []byte, verbose bool) string {
 	var b strings.Builder
-	var renderer logRenderer
+	renderer := logRenderer{verbose: verbose}
 	for line := range bytes.Lines(data) {
 		renderer.line(&b, line)
 	}
@@ -36,7 +40,10 @@ func renderLog(data []byte) string {
 }
 
 // logRenderer keeps the first event's time across lines and chunks.
-type logRenderer struct{ t0 time.Time }
+type logRenderer struct {
+	t0      time.Time
+	verbose bool
+}
 
 func (r *logRenderer) line(w io.Writer, line []byte) error {
 	line = bytes.TrimSpace(line)
@@ -52,7 +59,10 @@ func (r *logRenderer) line(w io.Writer, line []byte) error {
 		r.t0 = e.T
 	}
 	if e.Kind == "tool_end" && !e.Error {
-		return nil
+		slow := e.DurationMS != nil && *e.DurationMS >= 1000
+		if e.Output == "" && !slow && !r.verbose {
+			return nil
+		}
 	}
 	kind := kindLabel[e.Kind]
 	if kind == "" {
@@ -65,8 +75,52 @@ func (r *logRenderer) line(w io.Writer, line []byte) error {
 	if e.Tool != "" {
 		text = strings.TrimSpace(e.Tool + "  " + text)
 	}
-	_, err := fmt.Fprintf(w, "%7s  %-11s %s\n", "+"+duration(int64(e.T.Sub(r.t0)/time.Second)), kind, firstLine(text))
-	return err
+	if e.Kind == "tool_end" && e.DurationMS != nil {
+		dur := formatToolDuration(*e.DurationMS)
+		if text != "" {
+			text += " (" + dur + ")"
+		} else {
+			text = "(" + dur + ")"
+		}
+	}
+	if _, err := fmt.Fprintf(w, "%7s  %-11s %s\n", "+"+duration(int64(e.T.Sub(r.t0)/time.Second)), kind, firstLine(text)); err != nil {
+		return err
+	}
+	if e.Output != "" {
+		lines := outputLines(e.Output)
+		if !e.Error && !r.verbose && len(lines) > 1 {
+			lines = lines[len(lines)-1:]
+		}
+		for _, outLine := range lines {
+			if _, err := fmt.Fprintf(w, "            | %s\n", outLine); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func outputLines(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func formatToolDuration(ms int64) string {
+	if ms < 0 {
+		ms = 0
+	}
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	if ms < 60_000 {
+		return fmt.Sprintf("%.1fs", float64(ms)/1000.0)
+	}
+	return duration(ms / 1000)
 }
 
 // duration renders whole seconds compactly: 9s, 3m05s, 1h02m.

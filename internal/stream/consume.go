@@ -91,7 +91,9 @@ func (c *Consumer) handleLine(raw []byte, oversized bool, p *Progress, t *Tracke
 		if c.Hooks.Transform != nil {
 			ev = c.Hooks.Transform(ev)
 		}
-		p.applyAt(ev, ts)
+		if durMS := p.applyAt(ev, ts); ev.Kind == KindToolEnd && ev.DurationMS == nil && durMS != nil {
+			ev.DurationMS = durMS
+		}
 		t.Observe(ev)
 		if c.Hooks.Observe != nil {
 			c.Hooks.Observe(ev, p)

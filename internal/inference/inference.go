@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -27,6 +28,10 @@ import (
 type endpoint struct {
 	selector, origin, backend, alias, file string
 	idleSeconds                            int64
+	piContextWindow                        int
+	profileContext                         int
+	profileParallel                        int
+	profileKVUnified                       bool
 	topology                               api.ModelTopology
 }
 
@@ -109,7 +114,7 @@ func endpoints(getenv func(string) string) []endpoint {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	models := harness.PiLoopbackModels(getenv)
+	models := harness.PiLoopbackModelMeta(getenv)
 	if len(models) == 0 || len(models) > 32 {
 		return nil
 	}
@@ -117,13 +122,15 @@ func endpoints(getenv func(string) string) []endpoint {
 	byName := make(map[string]*endpoint)
 	count := make(map[string]int)
 	for _, name := range slices.Sorted(maps.Keys(models)) {
+		meta := models[name]
 		out = append(out, endpoint{
-			selector: name,
-			origin:   models[name],
-			topology: api.ModelTopology{Unknown: true, Source: "unmatched"},
+			selector:        name,
+			origin:          meta.Origin,
+			piContextWindow: meta.ContextWindow,
+			topology:        api.ModelTopology{Unknown: true, Source: "unmatched"},
 		})
 		byName[name] = &out[len(out)-1]
-		count[models[name]]++
+		count[meta.Origin]++
 	}
 	home := getenv("HOME")
 	if !filepath.IsAbs(home) {
@@ -145,9 +152,12 @@ func endpoints(getenv func(string) string) []endpoint {
 			Aliases                        []string `toml:"api_aliases"`
 			GPUSlots                       any      `toml:"gpu_slots"`
 			Server                         struct {
-				Sleep  int64 `toml:"idle-sleep"`
-				Unload int64 `toml:"idle-unload"`
-				Llama  int64 `toml:"sleep-idle-seconds"`
+				Sleep     int64 `toml:"idle-sleep"`
+				Unload    int64 `toml:"idle-unload"`
+				Llama     int64 `toml:"sleep-idle-seconds"`
+				Context   int   `toml:"context"`
+				Parallel  int   `toml:"parallel"`
+				KVUnified *bool `toml:"kv-unified"`
 			}
 		}
 		if _, err := toml.DecodeFile(path, &p); err != nil || len(p.Aliases) != 1 || p.Model == "" {
@@ -166,6 +176,9 @@ func endpoints(getenv func(string) string) []endpoint {
 			continue
 		}
 		e.backend, e.alias, e.file = p.Backend, p.Aliases[0], p.Model
+		e.profileContext = p.Server.Context
+		e.profileParallel = p.Server.Parallel
+		e.profileKVUnified = p.Server.KVUnified != nil && *p.Server.KVUnified
 		e.topology = normalizeLocalModelSlots(p.GPUSlots)
 		for _, idle := range []int64{p.Server.Sleep, p.Server.Unload, p.Server.Llama} {
 			if idle > 0 && (e.idleSeconds == 0 || idle < e.idleSeconds) {
@@ -190,6 +203,69 @@ func Probe(ctx context.Context, getenv func(string) string, summaryModel string)
 		wg.Go(func() { out[i] = e.probe(ctx, summaryModel, false) })
 	}
 	wg.Wait()
+	return out
+}
+
+// ContextDiagnostic describes one local inference context-window check for
+// `swarm doctor`. Kind distinguishes:
+//   - "mismatch": Pi advertises a larger contextWindow than the verified server limit
+//   - "shared_kv_risk": llama.cpp kv-unified shares a pool across parallel > 1 slots where context/parallel < pi contextWindow
+//   - "unknown": ready server did not report a verifiable context_window
+type ContextDiagnostic struct {
+	Model  string
+	Kind   string // mismatch | shared_kv_risk | unknown
+	Warn   bool
+	Detail string
+}
+
+// DiagnoseContext checks local Pi loopback models against verified server
+// context windows (without waking sleeping servers) and llama.cpp kv-unified
+// shared-pool contention risks.
+func DiagnoseContext(ctx context.Context, getenv func(string) string) []ContextDiagnostic {
+	ctx, cancel := context.WithTimeout(ctx, api.TitleBudget)
+	defer cancel()
+	local := endpoints(getenv)
+	if len(local) == 0 {
+		return nil
+	}
+	probed := make([]api.InferenceModel, len(local))
+	var wg sync.WaitGroup
+	for i, e := range local {
+		wg.Go(func() { probed[i] = e.probe(ctx, "", false) })
+	}
+	wg.Wait()
+
+	var out []ContextDiagnostic
+	for i, e := range local {
+		m := probed[i]
+		if e.piContextWindow > 0 && m.ContextWindow > 0 && e.piContextWindow > m.ContextWindow {
+			out = append(out, ContextDiagnostic{
+				Model: e.selector,
+				Kind:  "mismatch",
+				Warn:  true,
+				Detail: fmt.Sprintf("pi models.json contextWindow=%d exceeds verified server context_window=%d (auto-compaction will trigger too late)",
+					e.piContextWindow, m.ContextWindow),
+			})
+		} else if e.backend == "llama.cpp" && e.profileKVUnified && e.profileParallel > 1 && e.profileContext > 0 && e.piContextWindow > 0 {
+			perSlot := e.profileContext / e.profileParallel
+			if perSlot < e.piContextWindow {
+				out = append(out, ContextDiagnostic{
+					Model: e.selector,
+					Kind:  "shared_kv_risk",
+					Warn:  true,
+					Detail: fmt.Sprintf("llama.cpp kv-unified with parallel=%d shares %d total context (~%d/slot < pi contextWindow=%d); concurrent long sessions can overflow KV cache or lower max_concurrent/parallel to 1",
+						e.profileParallel, e.profileContext, perSlot, e.piContextWindow),
+				})
+			}
+		} else if m.State == api.ModelReady && m.ContextWindow == 0 && e.piContextWindow > 0 {
+			out = append(out, ContextDiagnostic{
+				Model:  e.selector,
+				Kind:   "unknown",
+				Warn:   false,
+				Detail: fmt.Sprintf("server is ready but context_window is unknown (cannot verify against pi contextWindow=%d)", e.piContextWindow),
+			})
+		}
+	}
 	return out
 }
 

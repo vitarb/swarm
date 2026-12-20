@@ -31,6 +31,8 @@ type Event struct {
 	ToolCallID string // optional per-call identity pairing KindToolStart with KindToolEnd
 	File       string // target file path when a tool writes or edits a file
 	Code       string // bounded code snippet for live TUI preview
+	Output     string // bounded ANSI/control-stripped tail for shell/command tools only
+	DurationMS *int64 // per-call elapsed duration on KindToolEnd when known
 	Text       string // full message text, result text or error detail
 	IsError    bool
 	Usage      *Usage // nil when the line reported no token counts
@@ -146,6 +148,7 @@ type Outcome struct {
 	FinalText          string // last result text, else last message text, trimmed
 	ResultIsError      bool
 	LastErrorMsg       string
+	LastErrorDetail    string // fuller scrubbed error detail (up to 600 runes) for terminal classification
 	Usage              Usage
 	TurnCount          int
 	ToolCalls          int

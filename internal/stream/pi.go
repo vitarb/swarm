@@ -39,17 +39,23 @@ func (piDriver) Parse(line []byte) []Event {
 func piToolEnd(obj object) Event {
 	tool := or(str(obj, "toolName"), str(obj, "name"), "tool")
 	isErr := isTrue(obj, "isError")
-	detail := ""
-	if isErr {
+	rawOut := ""
+	if isErr || isShellTool(tool) {
 		switch res := firstOf(obj["result"], obj["error"]).(type) {
 		case object:
-			detail = or(piText(res["content"]), str(res, "message"))
+			rawOut = or(piText(res["content"]), str(res, "output"), str(res, "stdout"), str(res, "message"))
 		case string:
-			detail = res
+			rawOut = res
 		}
-		detail = runePrefix(strings.TrimSpace(detail), 300)
+	}
+	detail := ""
+	if isErr {
+		detail = runePrefix(strings.TrimSpace(rawOut), 300)
 	}
 	ev := toolEndEvent(tool, isErr, detail, "tool_execution_end")
+	if isShellTool(tool) && rawOut != "" {
+		ev.Output = clipShellOutput(rawOut, isErr)
+	}
 	ev.ToolCallID = or(str(obj, "toolCallId"), str(obj, "tool_call_id"), str(obj, "id"))
 	return ev
 }

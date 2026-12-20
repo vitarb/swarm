@@ -726,6 +726,10 @@
             "type": "integer",
             "description": "Cut the text at this size. Default 60000; a log keeps its end."
           },
+          "verbose": {
+            "type": "boolean",
+            "description": "With view log: show full captured shell output tails and fast tool durations."
+          },
           "dir": {
             "type": "string",
             "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."

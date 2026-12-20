@@ -1368,6 +1368,94 @@ func (e *Engine) detectRetryAndErrorHotspots(winObs []*attemptObs, now time.Time
 			FollowUpStatus:   computeFollowUp(outcomes, now),
 		})
 	}
+
+	// 5C. Provider safety/policy refusal hotspots (kept separate from infra/task errors).
+	type refusalKey struct {
+		harness string
+		model   string
+	}
+	type refusalStats struct {
+		total    int
+		refusals []*attemptObs
+		all      []*attemptObs
+	}
+	byRefusal := map[refusalKey]*refusalStats{}
+	for _, o := range winObs {
+		if o.scratch || o.canary || o.harness == "" {
+			continue
+		}
+		k := refusalKey{harness: o.harness, model: o.model}
+		st := byRefusal[k]
+		if st == nil {
+			st = &refusalStats{}
+			byRefusal[k] = st
+		}
+		st.total++
+		st.all = append(st.all, o)
+		if o.failureCode == model.FailRefusal {
+			st.refusals = append(st.refusals, o)
+		}
+	}
+	refKeys := slices.Collect(maps.Keys(byRefusal))
+	slices.SortFunc(refKeys, func(a, b refusalKey) int {
+		return cmp.Or(cmp.Compare(a.harness, b.harness), cmp.Compare(a.model, b.model))
+	})
+	for _, k := range refKeys {
+		st := byRefusal[k]
+		if len(st.refusals) < 2 {
+			continue
+		}
+		runs := map[model.RunID]bool{}
+		var evs []api.InsightEvidence
+		for _, o := range st.refusals {
+			runs[o.key.run] = true
+			if len(evs) < maxEvidenceCitations {
+				evs = append(evs, api.InsightEvidence{
+					Run:     o.key.run,
+					Attempt: o.key.attempt,
+					Node:    string(o.node),
+					Model:   o.model,
+					Detail:  "failure_code=refusal",
+				})
+			}
+		}
+		runMap := map[model.RunID]*runOutcome{}
+		for _, o := range st.all {
+			ro := runMap[o.key.run]
+			if ro == nil {
+				ro = &runOutcome{run: o.key.run, at: o.finishedAt}
+				runMap[o.key.run] = ro
+			}
+			if o.finishedAt.After(ro.at) {
+				ro.at = o.finishedAt
+			}
+			if o.failureCode == model.FailRefusal {
+				ro.triggered = true
+			}
+		}
+		outcomes := make([]runOutcome, 0, len(runMap))
+		for _, ro := range runMap {
+			outcomes = append(outcomes, *ro)
+		}
+		sev := "warn"
+		if len(st.refusals) >= 4 {
+			sev = "high"
+		}
+		out = append(out, api.InsightFinding{
+			ID:               fmt.Sprintf("refusal_hotspot:%s:%s", k.harness, k.model),
+			Category:         "retry_and_error_hotspot",
+			Severity:         sev,
+			Summary:          fmt.Sprintf("%d provider policy refusals on %s:%s (%d/%d attempts)", len(st.refusals), k.harness, k.model, len(st.refusals), st.total),
+			Evidence:         evs,
+			EvidenceRuns:     len(runs),
+			EvidenceAttempts: len(st.refusals),
+			SampleCoverage:   fmt.Sprintf("%d/%d attempts on %s:%s", len(st.refusals), st.total, k.harness, k.model),
+			Caveat:           "Provider safety/policy refusals are tracked separately from infrastructure retries and are not automatically escalated across providers.",
+			Recommendation:   fmt.Sprintf("Route security/RE or classifier-sensitive tasks away from %s:%s to a vetted alternative role or local model.", k.harness, k.model),
+			ConfigSource:     "server",
+			FollowUpStatus:   computeFollowUp(outcomes, now),
+		})
+	}
 	return out
 }
 

@@ -113,9 +113,13 @@ func (d *claudeDriver) toolResult(block object) Event {
 	id := str(block, "tool_use_id")
 	name := d.toolNames[id]
 	delete(d.toolNames, id)
+	rawOut := ""
+	if isErr || isShellTool(name) {
+		rawOut = claudeErrorDetail(block["content"])
+	}
 	detail := ""
 	if isErr {
-		detail = claudeErrorDetail(block["content"])
+		detail = rawOut
 	}
 	diagnostic := runePrefix(lastDiagnostic(detail), 180)
 	label := or(name, "Tool")
@@ -126,10 +130,14 @@ func (d *claudeDriver) toolResult(block object) Event {
 	case isErr:
 		summary = label + " failed"
 	}
-	return Event{
+	ev := Event{
 		Kind: KindToolEnd, ToolName: name, ToolCallID: id, IsError: isErr,
 		Summary: summary, Text: runePrefix(detail, 300), RawType: "user",
 	}
+	if isShellTool(name) && rawOut != "" {
+		ev.Output = clipShellOutput(rawOut, isErr)
+	}
+	return ev
 }
 
 // claudeErrorDetail flattens tool_result content: a string, or a list of

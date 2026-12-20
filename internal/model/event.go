@@ -289,6 +289,7 @@ const (
 	// Assigned by the supervisor, from what the worker did.
 	FailExit        = "exit"         // the command exited non-zero
 	FailResultError = "result-error" // the harness reported its own result as an error
+	FailRefusal     = "refusal"      // the provider's safety/policy classifier refused the prompt or turn
 	FailIncomplete  = "incomplete"   // the stream ended where its last answer may be partial
 	FailNoOutput    = "no-output"    // the stream ended without an answer
 )

@@ -29,6 +29,7 @@ func (r *run) readStream(rd io.Reader, driver stream.Driver, events io.Writer) {
 			Transform: func(ev stream.Event) stream.Event {
 				ev.Summary, ev.Text = r.sc.Scrub(ev.Summary), r.sc.Scrub(ev.Text)
 				ev.File, ev.Code = r.sc.Scrub(ev.File), r.sc.Scrub(ev.Code)
+				ev.Output = r.sc.Scrub(ev.Output)
 				return ev
 			},
 			Observe: func(ev stream.Event, p *stream.Progress) { r.observe(ev, p, events) },
@@ -68,16 +69,25 @@ func (r *run) observe(ev stream.Event, sp *stream.Progress, events io.Writer) {
 		r.toolErrors++
 	}
 	if ev.Kind != stream.KindUsage { // token counts go to the progress and the result
+		outText := ev.Output
+		if ev.Kind == stream.KindToolEnd && !ev.IsError && outText != "" {
+			if lf, ok := events.(*logFile); ok && lf.NearCap(75) {
+				outText = ""
+			}
+		}
 		r.writeJSONLine(events, api.LogEvent{
-			T:       r.lim.now().UTC(),
-			Kind:    string(ev.Kind),
-			Summary: bound(ev.Summary, r.lim.summaryChars),
-			Tool:    ev.ToolName,
-			File:    bound(ev.File, 160),
-			Code:    bound(ev.Code, 3600),
-			Error:   ev.IsError,
+			T:          r.lim.now().UTC(),
+			Kind:       string(ev.Kind),
+			Summary:    bound(ev.Summary, r.lim.summaryChars),
+			Tool:       ev.ToolName,
+			File:       bound(ev.File, 160),
+			Code:       bound(ev.Code, 3600),
+			Output:     bound(outText, 600),
+			DurationMS: ev.DurationMS,
+			Error:      ev.IsError,
 		})
 	}
+	activeName, activeSince, activeCount := sp.ActiveTool()
 	force := false
 	switch ev.Kind {
 	case stream.KindInit, stream.KindToolStart, stream.KindResult, stream.KindError:
@@ -89,6 +99,9 @@ func (r *run) observe(ev stream.Event, sp *stream.Progress, events io.Writer) {
 		p.LastAction = bound(sp.LastAction, r.lim.actionChars)
 		p.Turns, p.ToolCalls, p.ToolErrors = sp.TurnCount, sp.ToolCalls, r.toolErrors
 		p.Usage = modelUsage(sp.Usage)
+		p.ActiveTool = activeName
+		p.ActiveToolSince = activeSince
+		p.ActiveToolCount = activeCount
 	})
 }
 
@@ -113,16 +126,25 @@ func (r *run) judgeAgent(exit int, terminated bool) {
 	switch {
 	case exit != 0:
 		msg := fmt.Sprintf("%s exited with status %d", r.job.Harness, exit)
+		detail := cmp.Or(out.LastErrorDetail, r.exitDetail())
 		if d := r.exitDetail(); d != "" {
 			msg += ": " + d
 		}
-		r.fail(model.FailExit, msg)
+		if isProviderRefusal(detail) {
+			r.fail(model.FailRefusal, msg)
+		} else {
+			r.fail(model.FailExit, msg)
+		}
 	case out.ResultIsError:
 		msg := cmp.Or(out.LastErrorMsg, r.job.Harness+" reported an error result")
-		if out.ToolCalls == 0 && strings.TrimSpace(out.FinalText) == "" && isTransientConnReset(msg) {
+		detail := cmp.Or(out.LastErrorDetail, out.LastErrorMsg)
+		switch {
+		case isProviderRefusal(detail):
+			r.fail(model.FailRefusal, msg)
+		case out.ToolCalls == 0 && strings.TrimSpace(out.FinalText) == "" && isTransientConnReset(msg):
 			r.res.Outcome = model.OutcomeFailed
 			r.res.Error = &model.Failure{Code: model.FailResultError, Message: r.message(msg), Infra: true}
-		} else {
+		default:
 			r.fail(model.FailResultError, msg)
 		}
 	case errors.Is(invalid, stream.ErrIncomplete):
@@ -132,6 +154,44 @@ func (r *run) judgeAgent(exit int, terminated bool) {
 	default:
 		r.res.Outcome = model.OutcomeDone
 	}
+}
+
+// isProviderRefusal matches confirmed terminal provider safety/policy classifier
+// refusals (e.g. OpenAI/Codex Daybreak usage-policy blocks, Gemini safety
+// blocks, Anthropic content-filtering refusals). Checked strictly on terminal
+// harness error detail — never on model prose, tool output, recovered errors,
+// or HTTP auth/quota/rate-limit errors.
+func isProviderRefusal(detail string) bool {
+	low := strings.ToLower(strings.TrimSpace(detail))
+	if low == "" {
+		return false
+	}
+	for _, reject := range []string{
+		"http 401", "http 403", "status 401", "status 403",
+		"unauthorized", "invalid api key", "authentication",
+		"rate limit", "too many requests", "insufficient_quota", "billing",
+	} {
+		if strings.Contains(low, reject) {
+			return false
+		}
+	}
+	for _, pat := range []string{
+		"violating our usage policy",
+		"flagged as potentially violating",
+		"content_policy_violation",
+		"usage_policy_violation",
+		"blocked by safety",
+		"safety_policy",
+		"prohibited_content",
+		"content filtering policy",
+		"output blocked by content filtering",
+		"invalid_prompt",
+	} {
+		if strings.Contains(low, pat) {
+			return true
+		}
+	}
+	return false
 }
 
 // isTransientConnReset matches confirmed socket/gateway disconnects before an

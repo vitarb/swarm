@@ -34,9 +34,9 @@ func (d Dir) State() string      { return d.path("state.json") }      // the age
 func (d Dir) Prompt() string     { return d.path("prompt") }
 
 // Mounted into the sandbox.
-func (d Dir) Work() string    { return d.path("work") }    // /workspace
-func (d Dir) Home() string    { return d.path("home") }    // /worker
-func (d Dir) Inputs() string  { return d.path("inputs") }  // /inputs
+func (d Dir) Work() string     { return d.path("work") }    // /workspace
+func (d Dir) Home() string     { return d.path("home") }    // /worker
+func (d Dir) Inputs() string   { return d.path("inputs") }  // /inputs
 func (d Dir) Publish() string  { return d.path("publish") } // /publish
 func (d Dir) Inbox() string    { return d.path("inbox") }   // /inbox
 func (d Dir) Deadline() string { return d.path("inbox", "deadline.json") }
@@ -179,6 +179,9 @@ type Progress struct {
 	// Output is when the worker last wrote anything; the agent derives
 	// Progress.IdleSeconds from it.
 	Output time.Time `json:"output"`
+	// ActiveToolSince is when the oldest active tool started; the agent derives
+	// Progress.ActiveToolSeconds from it.
+	ActiveToolSince time.Time `json:"active_tool_since,omitzero"`
 }
 
 // WriteJSON replaces a file atomically, so a reader never sees half of it.

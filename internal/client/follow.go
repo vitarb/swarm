@@ -17,7 +17,13 @@ import (
 // canceled. It follows the same attempt even if the agent is retried. The id
 // may be bare or qualified "<run>/<task>"; a qualified id resolves
 // read-only across sessions, so --run works for any run the token can read.
-func (s *Session) FollowLog(ctx context.Context, id string, w io.Writer) (err error) {
+func (s *Session) FollowLog(ctx context.Context, id string, w io.Writer) error {
+	return s.FollowLogVerbose(ctx, id, w, false)
+}
+
+// FollowLogVerbose streams the deciding attempt's log like FollowLog, showing
+// full captured shell output tails and fast tool durations when verbose is true.
+func (s *Session) FollowLogVerbose(ctx context.Context, id string, w io.Writer, verbose bool) (err error) {
 	defer func() {
 		if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 			err = nil
@@ -38,7 +44,7 @@ func (s *Session) FollowLog(ctx context.Context, id string, w io.Writer) (err er
 	}
 	attemptID := a.ID
 
-	stream := logLineWriter{out: w}
+	stream := logLineWriter{out: w, renderer: logRenderer{verbose: verbose}}
 	var offset int64
 	for {
 		live := a.Active() && a.Lost == nil

@@ -119,6 +119,9 @@ func (a *attempt) report() api.AttemptReport {
 			if !since.IsZero() {
 				r.Progress.IdleSeconds = max(0, int(time.Since(since).Seconds()))
 			}
+			if p.ActiveTool != "" && !p.ActiveToolSince.IsZero() {
+				r.Progress.ActiveToolSeconds = max(0, int(time.Since(p.ActiveToolSince).Seconds()))
+			}
 		}
 	}
 	return r

@@ -263,6 +263,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "path", kind: kString, desc: "With view files: the file to show."},
 				{name: "attempt", kind: kInt, desc: "Optional 1-based attempt number to inspect instead of the deciding attempt."},
 				{name: "max_bytes", kind: kInt, desc: "Cut the text at this size. Default 60000; a log keeps its end."},
+				{name: "verbose", kind: kBool, desc: "With view log: show full captured shell output tails and fast tool durations."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},

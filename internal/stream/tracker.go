@@ -36,6 +36,7 @@ type Tracker struct {
 	LastMessageText string
 	ResultIsError   bool
 	LastErrorMsg    string
+	LastErrorDetail string // bounded terminal error detail (up to 600 runes), cleared on recovery
 	// ErrorAfterOutput: an error event arrived after the last message and no
 	// clean result followed, so the last message may be a stale partial.
 	ErrorAfterOutput bool
@@ -63,6 +64,7 @@ func (t *Tracker) Observe(ev Event) {
 	if t.codex && ev.RawType == "turn.completed" {
 		t.TurnCompleted = true
 		t.ErrorAfterOutput = false
+		t.LastErrorDetail = ""
 	}
 }
 
@@ -79,11 +81,13 @@ func (t *Tracker) observe(ev Event) {
 			t.ResultIsError = true
 			if msg := or(ev.Text, ev.Summary); msg != "" {
 				t.LastErrorMsg = msg
+				t.LastErrorDetail = runePrefix(msg, 600)
 			}
 			return
 		}
 		t.ResultIsError = false
 		t.ErrorAfterOutput = false
+		t.LastErrorDetail = ""
 		if ev.Text != "" {
 			t.LastResultText = ev.Text
 			t.OversizedAfterOutput = false
@@ -91,6 +95,9 @@ func (t *Tracker) observe(ev Event) {
 	case KindError:
 		t.ErrorAfterOutput = true
 		t.LastErrorMsg = or(ev.Summary, ev.Text, t.LastErrorMsg)
+		if detail := or(ev.Text, ev.Summary); detail != "" {
+			t.LastErrorDetail = runePrefix(detail, 600)
+		}
 	}
 }
 

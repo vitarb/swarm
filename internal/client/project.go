@@ -404,6 +404,8 @@ func activity(v *api.RunView, t *model.Task, a *model.Attempt) *Activity {
 		act = &Activity{
 			Node: string(l.Node), Phase: l.Progress.Phase, Doing: firstLine(l.Progress.LastAction),
 			Quiet: l.Progress.IdleSeconds, Waiting: l.Waiting,
+			ActiveTool: l.Progress.ActiveTool, ActiveToolSeconds: l.Progress.ActiveToolSeconds,
+			ActiveToolCount: l.Progress.ActiveToolCount,
 		}
 		if l.Stage != api.StageRunning && l.Stage != "" {
 			act.Phase = l.Stage // materializing, capturing: the node's step says more than the harness's

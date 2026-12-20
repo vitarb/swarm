@@ -160,16 +160,19 @@ type HostSample struct {
 // Progress is live telemetry of a running attempt. It is never written to the
 // event log; the last value is what attempt.finished carries in its metrics.
 type Progress struct {
-	Phase         string      `json:"phase,omitempty"` // starting, thinking, tool, ...
-	LastAction    string      `json:"last_action,omitempty"`
-	Turns         int         `json:"turns,omitempty"`
-	ToolCalls     int         `json:"tool_calls,omitempty"`
-	ToolErrors    int         `json:"tool_errors,omitempty"`
-	Usage         model.Usage `json:"usage"`
-	MemoryMiB     int         `json:"memory_mib,omitempty"`
-	PeakMemoryMiB int         `json:"peak_memory_mib,omitempty"`
-	CPUSeconds    float64     `json:"cpu_seconds,omitempty"`
-	IdleSeconds   int         `json:"idle_seconds,omitempty"` // since the worker last produced output
+	Phase             string      `json:"phase,omitempty"` // starting, thinking, tool, ...
+	LastAction        string      `json:"last_action,omitempty"`
+	Turns             int         `json:"turns,omitempty"`
+	ToolCalls         int         `json:"tool_calls,omitempty"`
+	ToolErrors        int         `json:"tool_errors,omitempty"`
+	Usage             model.Usage `json:"usage"`
+	MemoryMiB         int         `json:"memory_mib,omitempty"`
+	PeakMemoryMiB     int         `json:"peak_memory_mib,omitempty"`
+	CPUSeconds        float64     `json:"cpu_seconds,omitempty"`
+	IdleSeconds       int         `json:"idle_seconds,omitempty"` // since the worker last produced output
+	ActiveTool        string      `json:"active_tool,omitempty"`
+	ActiveToolSeconds int         `json:"active_tool_seconds,omitempty"`
+	ActiveToolCount   int         `json:"active_tool_count,omitempty"`
 }
 
 // Node-side stages of an attempt.
@@ -414,13 +417,15 @@ const (
 
 // LogEvent is one line of the stream log: a normalized worker event.
 type LogEvent struct {
-	T       time.Time `json:"t"`
-	Kind    string    `json:"kind"`              // init, thinking, tool_start, tool_end, message, result, error
-	Summary string    `json:"summary,omitempty"` // one bounded line
-	Tool    string    `json:"tool,omitempty"`
-	File    string    `json:"file,omitempty"`
-	Code    string    `json:"code,omitempty"`
-	Error   bool      `json:"error,omitempty"`
+	T          time.Time `json:"t"`
+	Kind       string    `json:"kind"`              // init, thinking, tool_start, tool_end, message, result, error
+	Summary    string    `json:"summary,omitempty"` // one bounded line
+	Tool       string    `json:"tool,omitempty"`
+	File       string    `json:"file,omitempty"`
+	Code       string    `json:"code,omitempty"`
+	Output     string    `json:"output,omitempty"`      // bounded double-scrubbed tail for shell tools
+	DurationMS *int64    `json:"duration_ms,omitempty"` // per-call tool duration on tool_end
+	Error      bool      `json:"error,omitempty"`
 }
 
 // ---- Runs and tasks -------------------------------------------------------

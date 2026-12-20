@@ -405,12 +405,13 @@ func fleetInfosWithEconomics(nodes []api.NodeView, econ *api.EconomicsResponse) 
 				continue
 			}
 			fm := FleetModel{
-				Model:       inf.Model,
-				State:       inf.State,
-				Slots:       inf.Slots,
-				Busy:        inf.Busy,
-				BusyUnknown: inf.Busy == -1,
-				Queued:      inf.Queued,
+				Model:         inf.Model,
+				State:         inf.State,
+				Slots:         inf.Slots,
+				Busy:          inf.Busy,
+				BusyUnknown:   inf.Busy == -1,
+				Queued:        inf.Queued,
+				ContextWindow: inf.ContextWindow,
 			}
 			if topo, ok := n.Info.ModelTopology[inf.Model]; ok {
 				fm.GPUSlots = slices.Clone(topo.Slots)

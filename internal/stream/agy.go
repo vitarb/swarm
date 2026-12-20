@@ -139,6 +139,11 @@ func (d *agyDriver) stepUpdate(name string, su object) []Event {
 			detail = toolErrorDetail(firstOf(errVal, result, su["summary"], lower), target)
 		}
 		ev := toolEndEvent(tool, isErr, detail, name+":tool:"+lower)
+		if isShellTool(tool) {
+			if rawOut := extractOutputText(firstOf(result, errVal)); rawOut != "" {
+				ev.Output = clipShellOutput(rawOut, isErr)
+			}
+		}
 		if hasKey {
 			ev.ToolCallID = "step:" + stepKey
 		}
@@ -181,6 +186,11 @@ func (d *agyDriver) toolResult(name string, obj object) Event {
 		detail = toolErrorDetail(firstOf(errVal, result), or(toolTarget(obj), argTarget, callTarget))
 	}
 	ev := toolEndEvent(tool, isErr, detail, name)
+	if isShellTool(tool) {
+		if rawOut := extractOutputText(firstOf(result, errVal)); rawOut != "" {
+			ev.Output = clipShellOutput(rawOut, isErr)
+		}
+	}
 	if k, ok := idKey(rawID); ok {
 		ev.ToolCallID = "call:" + k
 	}

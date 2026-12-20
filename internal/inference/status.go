@@ -34,6 +34,9 @@ func (e endpoint) basalt(ctx context.Context, m *api.InferenceModel, generate bo
 			InFlight *int  `json:"in_flight"`
 			Last     int64 `json:"last_request_at"`
 		}
+		Context struct {
+			MaxPositions int `json:"max_positions"`
+		}
 	}
 	if state := request(ctx, e.origin+"/v1/status", nil, &s); state != "" {
 		m.State = state
@@ -41,6 +44,9 @@ func (e endpoint) basalt(ctx context.Context, m *api.InferenceModel, generate bo
 	}
 	if s.Service != "basalt" || s.Model != e.alias || len(s.Models) != 1 {
 		return
+	}
+	if s.Context.MaxPositions > 0 {
+		m.ContextWindow = s.Context.MaxPositions
 	}
 	row := s.Models[0]
 	if row.ID != e.alias || row.Owner != "basalt" || s.Loading == nil || s.Loaded == nil {
@@ -92,14 +98,17 @@ func (e endpoint) basalt(ctx context.Context, m *api.InferenceModel, generate bo
 
 func (e endpoint) llama(ctx context.Context, m *api.InferenceModel, generate bool) {
 	var p struct {
-		Alias    string          `json:"model_alias"`
-		Path     string          `json:"model_path"`
-		Slots    int             `json:"total_slots"`
-		Sleeping *bool           `json:"is_sleeping"`
-		HasSlots bool            `json:"endpoint_slots"`
-		Autoload json.RawMessage `json:"models_autoload"`
-		Role     string
-		Basalt   json.RawMessage
+		Alias      string          `json:"model_alias"`
+		Path       string          `json:"model_path"`
+		Slots      int             `json:"total_slots"`
+		Sleeping   *bool           `json:"is_sleeping"`
+		HasSlots   bool            `json:"endpoint_slots"`
+		Autoload   json.RawMessage `json:"models_autoload"`
+		DefaultGen struct {
+			NCtx int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+		Role   string
+		Basalt json.RawMessage
 	}
 	if state := request(ctx, e.origin+"/props", nil, &p); state != "" {
 		m.State = state
@@ -108,6 +117,9 @@ func (e endpoint) llama(ctx context.Context, m *api.InferenceModel, generate boo
 	if p.Role != "" || p.Autoload != nil || p.Basalt != nil || p.Sleeping == nil ||
 		p.Alias != e.alias || e.file == "" || filepath.Base(p.Path) != filepath.Base(e.file) {
 		return
+	}
+	if p.DefaultGen.NCtx > 0 {
+		m.ContextWindow = p.DefaultGen.NCtx
 	}
 	if *p.Sleeping {
 		m.State = api.ModelSleeping

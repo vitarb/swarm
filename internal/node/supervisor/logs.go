@@ -52,6 +52,14 @@ func (l *logFile) Write(p []byte) (int, error) {
 
 func (l *logFile) Close() error { return l.f.Close() }
 
+// NearCap reports whether the log has reached at least pct% of its size limit.
+func (l *logFile) NearCap(pct int) bool {
+	if l == nil {
+		return false
+	}
+	return l.full || (l.limit > 0 && l.size*100 >= l.limit*int64(pct))
+}
+
 // Truncation markers: a text line, or a JSON line for the JSONL logs so
 // that every line of those still decodes.
 func textMarker(limit int64) string {

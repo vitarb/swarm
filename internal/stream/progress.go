@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+type activeToolSpan struct {
+	name  string
+	start time.Time
+}
+
 // Progress is the live state of a session as events flow. The consumer updates it before each Observe hook; it is
 // not safe for concurrent use, so a reader on another goroutine must take
 // its copy inside a hook.
@@ -23,8 +28,8 @@ type Progress struct {
 
 	// Identity-aware union tracking of active tool spans. Parallel calls never
 	// double-count wall time, and KindThinking/KindMessage never close open spans.
-	activeTools    map[string]time.Time
-	anonTools      []time.Time
+	activeTools    map[string]activeToolSpan
+	anonTools      []activeToolSpan
 	toolUnionStart time.Time
 	toolDuration   time.Duration
 	toolIncomplete bool
@@ -48,45 +53,74 @@ func (p *Progress) hasActiveTools() bool {
 	return len(p.activeTools) > 0 || len(p.anonTools) > 0
 }
 
-func (p *Progress) startToolSpan(id string, ts time.Time) {
+// ActiveTool returns the oldest currently in-flight tool's name, start time,
+// and the total count of active tool calls.
+func (p *Progress) ActiveTool() (name string, since time.Time, count int) {
+	count = len(p.activeTools) + len(p.anonTools)
+	if count == 0 {
+		return "", time.Time{}, 0
+	}
+	consider := func(s activeToolSpan) {
+		if name == "" && since.IsZero() {
+			name, since = s.name, s.start
+			return
+		}
+		if !s.start.IsZero() && (since.IsZero() || s.start.Before(since) || (s.start.Equal(since) && s.name < name)) {
+			name, since = s.name, s.start
+		}
+	}
+	for _, s := range p.activeTools {
+		consider(s)
+	}
+	for _, s := range p.anonTools {
+		consider(s)
+	}
+	return name, since, count
+}
+
+func (p *Progress) startToolSpan(id, name string, ts time.Time) {
 	wasActive := p.hasActiveTools()
+	span := activeToolSpan{name: or(name, "tool"), start: ts}
 	if id != "" {
 		if p.activeTools == nil {
-			p.activeTools = map[string]time.Time{}
+			p.activeTools = map[string]activeToolSpan{}
 		}
 		if _, dup := p.activeTools[id]; dup {
 			p.toolIncomplete = true
 		} else {
-			p.activeTools[id] = ts
+			p.activeTools[id] = span
 		}
 	} else {
-		p.anonTools = append(p.anonTools, ts)
+		p.anonTools = append(p.anonTools, span)
 	}
 	if !wasActive && !ts.IsZero() {
 		p.toolUnionStart = ts
 	}
 }
 
-func (p *Progress) endToolSpan(id string, ts time.Time) {
+func (p *Progress) endToolSpan(id string, ts time.Time) *int64 {
+	var start time.Time
 	switch {
 	case id != "":
-		if _, ok := p.activeTools[id]; ok {
+		if span, ok := p.activeTools[id]; ok {
+			start = span.start
 			delete(p.activeTools, id)
 		} else {
 			// Unmatched completion (e.g., completion-only file_change or repeated
 			// terminal): mark degraded without decrementing another active call.
 			p.toolIncomplete = true
-			return
+			return nil
 		}
 	case len(p.anonTools) > 0:
 		if len(p.activeTools) > 0 {
 			// Mixed anonymous and keyed overlap is ambiguous.
 			p.toolIncomplete = true
 		}
+		start = p.anonTools[0].start
 		p.anonTools = p.anonTools[1:]
 	default:
 		p.toolIncomplete = true
-		return
+		return nil
 	}
 	if !p.hasActiveTools() && !p.toolUnionStart.IsZero() {
 		if ts.After(p.toolUnionStart) {
@@ -94,10 +128,17 @@ func (p *Progress) endToolSpan(id string, ts time.Time) {
 		}
 		p.toolUnionStart = time.Time{}
 	}
+	if !start.IsZero() && !ts.IsZero() {
+		ms := max(int64(0), ts.Sub(start).Milliseconds())
+		return &ms
+	}
+	return nil
 }
 
-// applyAt folds one event observed at ts into progress.
-func (p *Progress) applyAt(ev Event, ts time.Time) {
+// applyAt folds one event observed at ts into progress and returns the
+// per-call tool duration in milliseconds when ev closes a tracked span.
+func (p *Progress) applyAt(ev Event, ts time.Time) *int64 {
+	var durMS *int64
 	switch ev.Kind {
 	case KindInit:
 		p.Phase = "running"
@@ -111,11 +152,11 @@ func (p *Progress) applyAt(ev Event, ts time.Time) {
 		p.ToolCalls++
 		p.LastToolName = or(ev.ToolName, p.LastToolName)
 		p.LastAction = or(ev.Summary, ev.ToolName, "Running tool")
-		p.startToolSpan(ev.ToolCallID, ts)
+		p.startToolSpan(ev.ToolCallID, ev.ToolName, ts)
 	case KindToolEnd:
 		p.Phase = "running"
 		p.LastAction = or(ev.Summary, p.LastAction)
-		p.endToolSpan(ev.ToolCallID, ts)
+		durMS = p.endToolSpan(ev.ToolCallID, ts)
 	case KindMessage:
 		p.Phase = "writing"
 		p.LastAction = or(ev.Summary, p.LastAction)
@@ -142,6 +183,7 @@ func (p *Progress) applyAt(ev Event, ts time.Time) {
 	default:
 		p.Usage.Add(ev.Usage)
 	}
+	return durMS
 }
 
 // markFirstEvent records the latency of the first stdout line, rounded to
@@ -170,6 +212,7 @@ func (p *Progress) outcomeAt(t *Tracker, endTS time.Time, streamErr bool) Outcom
 		FinalText:          t.FinalText(),
 		ResultIsError:      t.ResultIsError,
 		LastErrorMsg:       t.LastErrorMsg,
+		LastErrorDetail:    t.LastErrorDetail,
 		Usage:              p.Usage,
 		TurnCount:          p.TurnCount,
 		ToolCalls:          p.ToolCalls,

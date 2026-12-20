@@ -23,6 +23,7 @@ type InferenceModel struct {
 	Slots           int    `json:"slots,omitempty"`
 	Busy            int    `json:"busy"` // -1 if polling occupancy would disturb idle sleep
 	Queued          int    `json:"queued,omitempty"`
+	ContextWindow   int    `json:"context_window,omitempty"`   // verified per-request token context limit (0 = unknown)
 	Summary         bool   `json:"summary,omitempty"`          // operator selected this model for display summaries
 	SupportsHistory bool   `json:"supports_history,omitempty"` // worker understands indexed evidence
 }

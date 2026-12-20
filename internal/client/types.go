@@ -242,6 +242,7 @@ type FleetModel struct {
 	Busy           int      `json:"busy,omitempty"`
 	BusyUnknown    bool     `json:"busy_unknown,omitempty"`
 	Queued         int      `json:"queued,omitempty"`
+	ContextWindow  int      `json:"context_window,omitempty"`
 	ParkedBlockers []string `json:"parked_blockers,omitempty"`
 	GPUSlots       []string `json:"gpu_slots,omitempty"`
 	GPUWildcard    bool     `json:"gpu_wildcard,omitempty"`
@@ -320,15 +321,15 @@ type StatusResult struct {
 // SpawnRequest describes one agent. Only Task is required: everything else
 // defaults from the named role (if any) and swarm.toml.
 type SpawnRequest struct {
-	Dir       string `json:"dir,omitempty"`       // checkout path; defaults to the MCP/CLI directory
-	Session   string `json:"session,omitempty"`   // session name; defaults to the MCP/CLI session
-	Goal      string `json:"goal,omitempty"`      // run goal when creating a new run
-	NewRun    bool   `json:"new_run,omitempty"`   // explicitly start a fresh run
-	Run       string `json:"run,omitempty"`       // target a specific open run
+	Dir         string `json:"dir,omitempty"`          // checkout path; defaults to the MCP/CLI directory
+	Session     string `json:"session,omitempty"`      // session name; defaults to the MCP/CLI session
+	Goal        string `json:"goal,omitempty"`         // run goal when creating a new run
+	NewRun      bool   `json:"new_run,omitempty"`      // explicitly start a fresh run
+	Run         string `json:"run,omitempty"`          // target a specific open run
 	MaxTasks    int    `json:"max_tasks,omitempty"`    // run agent cap when creating a new run
 	MaxParallel *int   `json:"max_parallel,omitempty"` // max concurrent running agents when creating a new run
 	Workspace   string `json:"workspace,omitempty"`    // "" (repo checkout) or "none" (scratch run outside git)
-	Lease     string `json:"lease,omitempty"`     // optional pre-acquired lease ID to bind before declaring tasks
+	Lease       string `json:"lease,omitempty"`        // optional pre-acquired lease ID to bind before declaring tasks
 
 	Task     string `json:"task"`               // the agent's whole assignment
 	ID       string `json:"id,omitempty"`       // its name in this session; generated when empty
@@ -403,17 +404,17 @@ type BatchTaskSpec struct {
 
 // SpawnBatchRequest declares a graph of agents atomically in one run.
 type SpawnBatchRequest struct {
-	Dir       string          `json:"dir,omitempty"`
-	Session   string          `json:"session,omitempty"`
-	Goal      string          `json:"goal,omitempty"`
-	NewRun    bool            `json:"new_run,omitempty"`
-	Run       string          `json:"run,omitempty"`
+	Dir         string          `json:"dir,omitempty"`
+	Session     string          `json:"session,omitempty"`
+	Goal        string          `json:"goal,omitempty"`
+	NewRun      bool            `json:"new_run,omitempty"`
+	Run         string          `json:"run,omitempty"`
 	MaxTasks    int             `json:"max_tasks,omitempty"`
 	MaxParallel *int            `json:"max_parallel,omitempty"`
 	Workspace   string          `json:"workspace,omitempty"`
-	Lease     string          `json:"lease,omitempty"`
-	Key       string          `json:"key,omitempty"`
-	Tasks     []BatchTaskSpec `json:"tasks"`
+	Lease       string          `json:"lease,omitempty"`
+	Key         string          `json:"key,omitempty"`
+	Tasks       []BatchTaskSpec `json:"tasks"`
 }
 
 // SpawnBatchResult is the result of an atomic batch spawn.
@@ -664,11 +665,14 @@ type Agent struct {
 
 // Activity is what a running agent is doing right now.
 type Activity struct {
-	Node    string `json:"node,omitempty"`
-	Phase   string `json:"phase,omitempty"` // preparing, thinking, tool, writing, waiting, ...
-	Doing   string `json:"doing,omitempty"` // its last action, one line
-	Quiet   int    `json:"quiet_seconds,omitempty"`
-	Waiting bool   `json:"waiting,omitempty"` // blocked on its own agents or on an answer
+	Node              string `json:"node,omitempty"`
+	Phase             string `json:"phase,omitempty"` // preparing, thinking, tool, writing, waiting, ...
+	Doing             string `json:"doing,omitempty"` // its last action, one line
+	Quiet             int    `json:"quiet_seconds,omitempty"`
+	Waiting           bool   `json:"waiting,omitempty"` // blocked on its own agents or on an answer
+	ActiveTool        string `json:"active_tool,omitempty"`
+	ActiveToolSeconds int    `json:"active_tool_seconds,omitempty"`
+	ActiveToolCount   int    `json:"active_tool_count,omitempty"`
 }
 
 // Patch is an agent's deliverable in brief. SHA is what apply expects.
@@ -798,7 +802,8 @@ type InspectRequest struct {
 	Attempt int    `json:"attempt,omitempty"` // optional 1-based attempt number; 0 = deciding attempt
 	// MaxBytes bounds Text; 0 means 60000. A log is cut at its start, so
 	// its end is always shown; everything else is cut at its end.
-	MaxBytes int `json:"max_bytes,omitempty"`
+	MaxBytes int  `json:"max_bytes,omitempty"`
+	Verbose  bool `json:"verbose,omitempty"` // with view log: show full captured shell output tails and fast tool durations
 }
 
 // Inspection is one view. Text is ready to read.

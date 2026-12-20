@@ -90,7 +90,7 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 		}
 		return s.artifactView(ctx, a.Result.Result, max)
 	case ViewLog:
-		return s.logView(ctx, f.task, a, max)
+		return s.logView(ctx, f.task, a, max, r.Verbose)
 	case ViewChecks:
 		return s.checksView(ctx, f, max)
 	case ViewHistory:
@@ -273,7 +273,7 @@ func outcomeState(o model.Outcome) model.TaskState { return model.TaskState(o) }
 
 // logView renders the attempt's stream log, and its stderr tail when the
 // attempt did not end done. It is cut at its start, so the end always shows.
-func (s *Session) logView(ctx context.Context, t *model.Task, a *model.Attempt, max int) (*Inspection, error) {
+func (s *Session) logView(ctx context.Context, t *model.Task, a *model.Attempt, max int, verbose bool) (*Inspection, error) {
 	if a == nil {
 		return &Inspection{Text: noOutput(t, "never ran")}, nil
 	}
@@ -281,7 +281,7 @@ func (s *Session) logView(ctx context.Context, t *model.Task, a *model.Attempt, 
 	if err != nil {
 		return nil, err
 	}
-	text := renderLog(raw)
+	text := renderLogWithOptions(raw, verbose)
 	attemptDone := a.Result != nil && a.Result.Outcome == model.OutcomeDone
 	switch {
 	case text != "":

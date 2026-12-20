@@ -95,5 +95,21 @@ func InferenceStatus(m api.InferenceModel) string {
 	if m.Queued > 0 {
 		s += fmt.Sprintf(", %d queued", m.Queued)
 	}
+	if m.ContextWindow > 0 {
+		s += fmt.Sprintf(", ctx %s", formatContextTokens(m.ContextWindow))
+	}
 	return s
+}
+
+func formatContextTokens(n int) string {
+	if n >= 1000 && n%1000 == 0 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	if n >= 1024 && n%1024 == 0 {
+		return fmt.Sprintf("%dKi", n/1024)
+	}
+	if n >= 10000 {
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprintf("%d", n)
 }

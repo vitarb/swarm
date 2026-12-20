@@ -547,6 +547,8 @@ func runInspect(c *cli, args []string) int {
 	runID := fs.String("run", "", "target run id (inspect an agent of a specific run)")
 	follow := fs.Bool("follow", false, "stream the log until the attempt finishes")
 	fs.BoolVar(follow, "f", false, "shorthand for --follow")
+	verbose := fs.Bool("verbose", false, "with view log: show full captured shell output tails and fast tool durations")
+	fs.BoolVar(verbose, "v", false, "shorthand for --verbose")
 	pos, set, code, ok := c.parseMixedSet(fs, args, 1, 3)
 	if !ok {
 		return code
@@ -556,7 +558,7 @@ func runInspect(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm inspect:", err)
 		return exitUsage
 	}
-	r := client.InspectRequest{ID: id, Attempt: *attempt, MaxBytes: *maxBytes}
+	r := client.InspectRequest{ID: id, Attempt: *attempt, MaxBytes: *maxBytes, Verbose: *verbose}
 	if len(pos) > 1 {
 		r.View = pos[1]
 	}
@@ -586,7 +588,7 @@ func runInspect(c *cli, args []string) int {
 			return c.fail(err)
 		}
 		defer done()
-		if err := s.FollowLog(ctx, r.ID, c.stdout); err != nil {
+		if err := s.FollowLogVerbose(ctx, r.ID, c.stdout, *verbose); err != nil {
 			return c.fail(err)
 		}
 		return exitOK
@@ -928,14 +930,14 @@ func runCancel(c *cli, args []string) int {
 func runRetry(c *cli, args []string) int {
 	fs, lf := c.leadFlags("retry")
 	var (
-		runID                                  string
+		runID                                   string
 		title, role, harness, modelName, effort string
-		task, file, promptAppend, fromConflict string
-		nodeName                               string
-		timeout, memMiB                        int
-		cpu                                    float64
-		labels                                 = labelFlag{}
-		clearLabels                            bool
+		task, file, promptAppend, fromConflict  string
+		nodeName                                string
+		timeout, memMiB                         int
+		cpu                                     float64
+		labels                                  = labelFlag{}
+		clearLabels                             bool
 	)
 	fs.StringVar(&runID, "run", "", "target run id (disambiguate an agent id across runs)")
 	fs.StringVar(&title, "title", "", "override short label")
