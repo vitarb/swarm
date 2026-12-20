@@ -24,8 +24,9 @@ func (agy) Driver() stream.Driver { return newDriver("agy") }
 
 // Paths inside the sandbox.
 const (
-	agyWorkerBus    = "/run/swarm-agy/bus"
-	agyWorkerBinary = "/opt/swarm-agy/agy"
+	agyWorkerBus         = "/run/swarm-agy/bus"
+	agyWorkerBinary      = "/opt/swarm-agy/agy"
+	agyWorkerSwarmBinary = "/opt/swarm/bin/swarm"
 )
 
 func (agy) Probe(ctx context.Context, o ProbeOptions) Status {
@@ -113,6 +114,11 @@ func (agy) Prepare(ctx context.Context, r Request) (*Plan, error) {
 	if err := os.WriteFile(stdin, agyStdin(string(prompt)), 0o600); err != nil {
 		return nil, fmt.Errorf("cannot write AgY's input: %w", err)
 	}
+	if r.Home != "" {
+		if err := writeAgyWorkerHooks(r.Home); err != nil {
+			return nil, fmt.Errorf("cannot write AgY's deadline hook: %w", err)
+		}
+	}
 
 	argv := []string{agyWorkerBinary}
 	if r.Model != "" {
@@ -175,4 +181,31 @@ func agySettings(readPaths []string) string {
 		"permissions":           map[string]any{"allow": allow, "deny": deny},
 	})
 	return string(b)
+}
+
+// writeAgyWorkerHooks stages a trusted soft-deadline-only PreInvocation hook in
+// the attempt's isolated HOME (/worker/.gemini/config/hooks.json). It reads
+// only the supervisor's read-only /inbox/deadline.json and never injects
+// untrusted peer/lead messages as systemMessage.
+func writeAgyWorkerHooks(home string) error {
+	cfgDir := filepath.Join(home, ".gemini", "config")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return err
+	}
+	doc := map[string]any{
+		"swarm-deadline": map[string]any{
+			"PreInvocation": []map[string]any{
+				{
+					"type":    "command",
+					"command": agyWorkerSwarmBinary + " _worker-deadline agy",
+					"timeout": 2,
+				},
+			},
+		},
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(cfgDir, "hooks.json"), append(b, '\n'), 0o600)
 }

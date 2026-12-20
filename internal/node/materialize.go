@@ -27,8 +27,9 @@ import (
 // halfway simply runs it again. It returns the unit to launch.
 func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	d, as := a.dir, a.asg
-	// The inbox survives: what it holds was confirmed to the server.
-	for _, p := range []string{d.Work(), d.Home(), d.Inputs(), d.Publish(), d.Spool(), d.Socket(), d.Job(), d.Prompt()} {
+	// The inbox messages survive: what they hold was confirmed to the server.
+	// Clear any stale supervisor deadline.json from an aborted earlier launch.
+	for _, p := range []string{d.Work(), d.Home(), d.Inputs(), d.Publish(), d.Spool(), d.Socket(), d.Job(), d.Prompt(), d.Deadline()} {
 		if err := removeAll(p); err != nil {
 			return runtime.Unit{}, fmt.Errorf("clearing %s: %w", p, err)
 		}

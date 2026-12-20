@@ -129,6 +129,13 @@ func TestAgyPrepareReusesLiveService(t *testing.T) {
 	if plan.Stdin != filepath.Join(r.Dir, "agy-stdin.jsonl") || plan.Timeout != time.Hour || len(plan.Secrets) != 0 {
 		t.Errorf("stdin %q timeout %s secrets %q", plan.Stdin, plan.Timeout, plan.Secrets)
 	}
+	hooksData, err := os.ReadFile(filepath.Join(r.Home, ".gemini", "config", "hooks.json"))
+	if err != nil {
+		t.Fatalf("missing staged worker hooks.json: %v", err)
+	}
+	if !strings.Contains(string(hooksData), "/opt/swarm/bin/swarm _worker-deadline agy") || !strings.Contains(string(hooksData), "PreInvocation") {
+		t.Fatalf("unexpected worker hooks.json:\n%s", hooksData)
+	}
 	b, err := os.ReadFile(plan.Stdin)
 	if err != nil {
 		t.Fatal(err)

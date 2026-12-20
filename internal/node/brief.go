@@ -279,6 +279,8 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	}
 	if sec := as.Task.Resources.TimeoutSeconds; sec > 0 && sec <= 300 {
 		line(`Task limit %ds. Publish useful output early.`, sec)
+	} else if sec > 300 {
+		line(`Deadline in /inbox/deadline.json; finish and write /publish/ outputs before timeout.`)
 	}
 	switch {
 	case as.Task.ReadOnly:

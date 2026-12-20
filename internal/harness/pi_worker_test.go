@@ -122,6 +122,100 @@ assert.equal(handlers.context({ messages: cRes.messages }), undefined);
 // UTF-8 boundary check on 4-byte emoji.
 assert.equal(sliceUTF8Bytes("🔥a", 3), "");
 assert.equal(sliceUTF8Bytes("🔥a", 4), "🔥");
+
+// 5. Soft deadline delivery: independent of unread inbox messages, bounded
+//    strictly within MAX_INJECT_BYTES when combined with oversized inbox,
+//    and works via context fallback when no toolResult fires.
+{
+  const dlDir = path.join(tmp, "inbox-dl-only");
+  fs.mkdirSync(dlDir, { recursive: true });
+  process.env.SWARM_INBOX_DIR = dlDir;
+  const h = {};
+  init({ on(ev, fn) { h[ev] = fn; } });
+
+  const dlFile = path.join(dlDir, "deadline.json");
+  // Future warn_at -> undefined.
+  fs.writeFileSync(dlFile, JSON.stringify({
+    started_at: new Date(Date.now() - 10000).toISOString(),
+    warn_at: new Date(Date.now() + 60000).toISOString(),
+    hard_deadline: new Date(Date.now() + 120000).toISOString(),
+    timeout_seconds: 130,
+    warn_lead_seconds: 60,
+  }));
+  assert.equal(h.message_end({ message: { role: "toolResult", content: [{ type: "text", text: "ok" }] } }), undefined);
+  assert.equal(h.context({ messages: [{ role: "user", content: "hi" }] }), undefined);
+
+  // Past warn_at with ZERO inbox messages -> emits <swarm-deadline> once via message_end!
+  fs.writeFileSync(dlFile, JSON.stringify({
+    started_at: new Date(Date.now() - 500000).toISOString(),
+    warn_at: new Date(Date.now() - 5000).toISOString(),
+    hard_deadline: new Date(Date.now() + 90000).toISOString(),
+    timeout_seconds: 600,
+    warn_lead_seconds: 90,
+  }));
+  const dRes = h.message_end({
+    message: { role: "toolResult", content: [{ type: "text", text: "ok" }], structuredContent: { keep: 1 } },
+  });
+  assert.ok(dRes && dRes.message);
+  assert.deepEqual(dRes.message.structuredContent, { keep: 1 });
+  assert.ok(dRes.message.content[1].text.includes("<swarm-deadline"));
+  // Strictly one-shot: next message_end and context return undefined.
+  assert.equal(h.message_end({ message: { role: "toolResult", content: [{ type: "text", text: "ok" }] } }), undefined);
+  assert.equal(h.context({ messages: [{ role: "user", content: "hi" }] }), undefined);
+}
+
+// 6. Simultaneous deadline + oversized inbox message strictly <= MAX_INJECT_BYTES.
+{
+  const dlDir = path.join(tmp, "inbox-dl-combo");
+  fs.mkdirSync(dlDir, { recursive: true });
+  process.env.SWARM_INBOX_DIR = dlDir;
+  const h = {};
+  init({ on(ev, fn) { h[ev] = fn; } });
+
+  fs.writeFileSync(path.join(dlDir, "deadline.json"), JSON.stringify({
+    started_at: new Date(Date.now() - 500000).toISOString(),
+    warn_at: new Date(Date.now() - 5000).toISOString(),
+    hard_deadline: new Date(Date.now() + 60000).toISOString(),
+    timeout_seconds: 600,
+    warn_lead_seconds: 90,
+  }));
+  fs.writeFileSync(path.join(dlDir, "messages.jsonl"),
+    JSON.stringify({ seq: 1, id: "m1", from: "lead", kind: "note", body: "🔥".repeat(4500) }) + "\n" +
+    JSON.stringify({ seq: 2, id: "m2", from: "lead", kind: "note", body: "second" }) + "\n"
+  );
+  const cRes = h.message_end({ message: { role: "toolResult", content: [{ type: "text", text: "ok" }] } });
+  assert.ok(cRes && cRes.message);
+  const injected = cRes.message.content[1].text.trim();
+  assert.ok(Buffer.byteLength(injected, "utf8") <= MAX_INJECT_BYTES, "combined exceeded MAX_INJECT_BYTES: " + Buffer.byteLength(injected, "utf8"));
+  assert.ok(injected.includes("<swarm-deadline"));
+  assert.ok(injected.includes('id="m1"'));
+  // m2 must still deliver on the next toolResult!
+  const cRes2 = h.message_end({ message: { role: "toolResult", content: [{ type: "text", text: "ok" }] } });
+  assert.ok(cRes2 && cRes2.message.content[1].text.includes('id="m2"'));
+  assert.ok(!cRes2.message.content[1].text.includes("<swarm-deadline"));
+}
+
+// 7. Tool-less context fallback delivers deadline once when message_end never ran.
+{
+  const dlDir = path.join(tmp, "inbox-dl-ctx");
+  fs.mkdirSync(dlDir, { recursive: true });
+  process.env.SWARM_INBOX_DIR = dlDir;
+  const h = {};
+  init({ on(ev, fn) { h[ev] = fn; } });
+
+  fs.writeFileSync(path.join(dlDir, "deadline.json"), JSON.stringify({
+    started_at: new Date(Date.now() - 500000).toISOString(),
+    warn_at: new Date(Date.now() - 5000).toISOString(),
+    hard_deadline: new Date(Date.now() + 45000).toISOString(),
+    timeout_seconds: 600,
+    warn_lead_seconds: 90,
+  }));
+  const ctxRes = h.context({ messages: [{ role: "user", content: "think" }] });
+  assert.ok(ctxRes && ctxRes.messages.length === 2);
+  assert.ok(ctxRes.messages[1].content[0].text.includes("<swarm-deadline"));
+  assert.equal(h.context({ messages: ctxRes.messages }), undefined);
+}
+
 console.log("ALL_PI_WORKER_JS_CHECKS_PASSED");
 `
 	if err := os.WriteFile(scriptPath, []byte(script), 0o600); err != nil {

@@ -41,10 +41,15 @@ func (a *attempt) capture(ctx context.Context) (f model.AttemptFinished, ok bool
 	hasProg := !hasRes && spool.ReadJSON(d.Progress(), &prog) == nil
 	var fin spool.Final
 	spool.ReadJSON(d.Final(), &fin)
+	effTimeout := t.Resources.TimeoutSeconds
+	var job spool.Job
+	if spool.ReadJSON(d.Job(), &job) == nil && job.Resources.TimeoutSeconds > 0 {
+		effTimeout = job.Resources.TimeoutSeconds
+	}
 	exit := runtime.Exit{
 		ServiceResult: fin.ServiceResult, ExitCode: fin.ExitCode, ExitStatus: fin.ExitStatus,
 		StopRequested: exists(d.StopMarker()), OOMKilled: fin.OOM || res.OOM,
-		TimeoutSeconds: t.Resources.TimeoutSeconds, MemoryMiB: t.Resources.MemoryMiB,
+		TimeoutSeconds: effTimeout, MemoryMiB: t.Resources.MemoryMiB,
 	}
 	if hasRes && res.Outcome != "" {
 		exit.Result = &runtime.Verdict{Outcome: res.Outcome, Error: res.Error}

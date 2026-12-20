@@ -146,6 +146,12 @@ func (r *run) execute(ctx context.Context) error {
 	go r.prog.tick(r.lim.progressEvery, stopTick)
 	ready, exit, terminated, err := r.setup(ctx)
 	if err == nil && ready {
+		if r.job.Kind == model.KindAgent {
+			if dl, ok := spool.ComputeDeadline(r.res.Started, r.job.Resources.TimeoutSeconds); ok {
+				_ = os.MkdirAll(r.dir.Inbox(), 0o700)
+				_ = spool.WriteJSON(r.dir.Deadline(), dl)
+			}
+		}
 		r.prog.update(true, begin)
 		r.jobStarted = r.lim.now()
 		exit, terminated, err = r.runJob(ctx, readOut, readErr)

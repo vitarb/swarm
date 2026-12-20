@@ -37,9 +37,10 @@ func (d Dir) Prompt() string     { return d.path("prompt") }
 func (d Dir) Work() string    { return d.path("work") }    // /workspace
 func (d Dir) Home() string    { return d.path("home") }    // /worker
 func (d Dir) Inputs() string  { return d.path("inputs") }  // /inputs
-func (d Dir) Publish() string { return d.path("publish") } // /publish
-func (d Dir) Inbox() string   { return d.path("inbox") }   // /inbox
-func (d Dir) Socket() string  { return d.path("sock") }    // /run/swarm
+func (d Dir) Publish() string  { return d.path("publish") } // /publish
+func (d Dir) Inbox() string    { return d.path("inbox") }   // /inbox
+func (d Dir) Deadline() string { return d.path("inbox", "deadline.json") }
+func (d Dir) Socket() string   { return d.path("sock") } // /run/swarm
 
 // SocketFile is the attempt-scoped API socket the node agent serves.
 func (d Dir) SocketFile() string { return d.path("sock", SocketName) }
@@ -137,6 +138,38 @@ type Final struct {
 	OOM           bool    `json:"oom,omitempty"`
 	CPUSeconds    float64 `json:"cpu_seconds,omitempty"`
 	PeakMemoryMiB int     `json:"peak_memory_mib,omitempty"`
+}
+
+// Deadline is the supervisor's trusted soft wrap-up contract for an agent
+// attempt, written once atomically to /inbox/deadline.json at launch and
+// anchored to the unit's actual start time (matching systemd RuntimeMaxSec).
+type Deadline struct {
+	StartedAt       time.Time `json:"started_at"`
+	HardDeadline    time.Time `json:"hard_deadline"`
+	WarnAt          time.Time `json:"warn_at"`
+	TimeoutSeconds  int       `json:"timeout_seconds"`
+	WarnLeadSeconds int       `json:"warn_lead_seconds"`
+}
+
+// ComputeDeadline derives the soft wrap-up window for a unit that started at
+// unitStarted with effective timeoutSeconds. Tasks with timeoutSeconds < 120
+// skip soft warnings (returns false) because brief.go already carries a short
+// deadline note. Lead time is 15% of timeoutSeconds clamped to [30s, 180s].
+func ComputeDeadline(unitStarted time.Time, timeoutSeconds int) (Deadline, bool) {
+	if timeoutSeconds < 120 || unitStarted.IsZero() {
+		return Deadline{}, false
+	}
+	lead := min(max((timeoutSeconds*15)/100, 30), 180)
+	started := unitStarted.UTC()
+	hard := started.Add(time.Duration(timeoutSeconds) * time.Second)
+	warn := hard.Add(-time.Duration(lead) * time.Second)
+	return Deadline{
+		StartedAt:       started,
+		HardDeadline:    hard,
+		WarnAt:          warn,
+		TimeoutSeconds:  timeoutSeconds,
+		WarnLeadSeconds: lead,
+	}, true
 }
 
 // Progress is the supervisor's latest view of its worker, replaced in place
