@@ -14,6 +14,77 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
+type alertAck struct {
+	AckedAt          time.Time `json:"acked_at"`
+	EvidenceAttempts int       `json:"evidence_attempts"`
+}
+
+func (e *Engine) restoreAlertAcks() error {
+	raw, err := e.st.AlertAcks()
+	if err != nil {
+		return fmt.Errorf("server: restore alert acks: %w", err)
+	}
+	for id, b := range raw {
+		var ack alertAck
+		if err := json.Unmarshal(b, &ack); err != nil {
+			e.log.Error("ignoring corrupt alert ack", "alert", id, "err", err)
+			continue
+		}
+		e.alertAcks[id] = ack
+	}
+	return nil
+}
+
+// AckAlerts persists acknowledgements for specific finding IDs or all
+// currently active high-severity alerts. If a finding later accrues additional
+// evidence attempts, it automatically re-surfaces as unacked.
+func (e *Engine) AckAlerts(ids []string, all bool) (api.AckAlertsResponse, error) {
+	ins := e.Insights(defaultInsightsDays)
+	byID := make(map[string]api.InsightFinding, len(ins.Findings))
+	for _, f := range ins.Findings {
+		byID[f.ID] = f
+	}
+	var targets []api.InsightFinding
+	if all {
+		for _, f := range ins.Alerts {
+			targets = append(targets, f)
+		}
+	} else {
+		for _, id := range ids {
+			if id == "" {
+				continue
+			}
+			f, ok := byID[id]
+			if !ok {
+				return api.AckAlertsResponse{}, fmt.Errorf("%w: unknown alert %q", model.ErrUnknown, id)
+			}
+			targets = append(targets, f)
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := e.now()
+	acked := make([]string, 0, len(targets))
+	seen := map[string]bool{}
+	for _, f := range targets {
+		if seen[f.ID] {
+			continue
+		}
+		seen[f.ID] = true
+		rec := alertAck{AckedAt: now, EvidenceAttempts: f.EvidenceAttempts}
+		raw, err := json.Marshal(&rec)
+		if err != nil {
+			return api.AckAlertsResponse{}, fmt.Errorf("server: marshal alert ack: %w", err)
+		}
+		if err := e.st.SaveAlertAck(f.ID, raw); err != nil {
+			return api.AckAlertsResponse{}, fmt.Errorf("%w: save alert ack: %v", errStore, err)
+		}
+		e.alertAcks[f.ID] = rec
+		acked = append(acked, f.ID)
+	}
+	return api.AckAlertsResponse{Acked: acked}, nil
+}
+
 // restorePlacements folds persisted _placements records for runs still loaded
 // in the engine and discards orphaned entries from pruned/deleted runs.
 func (e *Engine) restorePlacements() error {
@@ -158,11 +229,16 @@ func (e *Engine) Insights(days int) api.InsightsResponse {
 	findings = append(findings, e.detectConfigAndRunHygiene(now)...)
 
 	slices.SortFunc(findings, compareFindings)
+	for i := range findings {
+		if ack, ok := e.alertAcks[findings[i].ID]; ok && findings[i].EvidenceAttempts <= ack.EvidenceAttempts {
+			findings[i].Acked = true
+		}
+	}
 	resp.Findings = findings
 
-	// Surface at most 3 high-severity alerts; completely empty when healthy.
+	// Surface at most 3 unacked high-severity alerts; completely empty when healthy.
 	for _, f := range findings {
-		if f.Severity != "high" {
+		if f.Severity != "high" || f.Acked {
 			continue
 		}
 		resp.Alerts = append(resp.Alerts, f)

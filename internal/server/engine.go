@@ -53,6 +53,7 @@ type Engine struct {
 	nodes      map[model.NodeID]*NodeState
 	leases     map[string]api.Lease
 	placements map[model.AttemptID]*api.PlacementRecord
+	alertAcks  map[string]alertAck
 	conns      map[model.NodeID]*conn
 	obs        *obsStore
 	policy     PolicySnapshot
@@ -99,7 +100,7 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 		st: st, cfg: cfg.withDefaults(), now: now, since: now(), log: cfg.Log, decider: Decide,
 		runs: map[model.RunID]*runState{}, skipped: map[model.RunID]bool{}, attempts: map[model.AttemptID]model.RunID{},
 		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, leases: map[string]api.Lease{},
-		placements: map[model.AttemptID]*api.PlacementRecord{}, conns: map[model.NodeID]*conn{},
+		placements: map[model.AttemptID]*api.PlacementRecord{}, alertAcks: map[string]alertAck{}, conns: map[model.NodeID]*conn{},
 		obs: newObsStore(),
 		policy: PolicySnapshot{
 			Models:    maps.Clone(cfg.Models),
@@ -138,6 +139,9 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 		return nil, err
 	}
 	if err := e.restorePlacements(); err != nil {
+		return nil, err
+	}
+	if err := e.restoreAlertAcks(); err != nil {
 		return nil, err
 	}
 	e.mu.Lock()

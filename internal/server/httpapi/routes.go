@@ -62,6 +62,7 @@ func (s *Server) mux() http.Handler {
 		api.RouteStats:        {s.stats, policyAdminOnly},
 		api.RouteEconomics:    {s.economics, policyAdminOnly},
 		api.RouteInsights:     {s.insights, policyAdminOnly},
+		api.RouteInsightsAck:  {s.ackAlerts, policyAdminOnly},
 		api.RouteConfigReload: {s.reloadConfig, policyAdminOnly},
 
 		api.RouteTasks:      {s.declare, policyAttemptOrAdmin},

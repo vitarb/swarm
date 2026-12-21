@@ -20,6 +20,7 @@ type Memory struct {
 	nodes      map[model.NodeID][]byte
 	leases     map[string][]byte
 	placements map[string][]byte
+	alertAcks  map[string][]byte
 	closed     bool
 }
 
@@ -34,6 +35,7 @@ func NewMemory() *Memory {
 		nodes:      map[model.NodeID][]byte{},
 		leases:     map[string][]byte{},
 		placements: map[string][]byte{},
+		alertAcks:  map[string][]byte{},
 	}
 }
 
@@ -264,5 +266,38 @@ func (m *Memory) DeletePlacement(id string) error {
 		return ErrClosed
 	}
 	delete(m.placements, id)
+	return nil
+}
+
+func (m *Memory) AlertAcks() (map[string][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, ErrClosed
+	}
+	out := make(map[string][]byte, len(m.alertAcks))
+	for id, data := range m.alertAcks {
+		out[id] = bytes.Clone(data)
+	}
+	return out, nil
+}
+
+func (m *Memory) SaveAlertAck(id string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	m.alertAcks[id] = bytes.Clone(data)
+	return nil
+}
+
+func (m *Memory) DeleteAlertAck(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	delete(m.alertAcks, id)
 	return nil
 }

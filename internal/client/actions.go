@@ -222,13 +222,58 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 			res.Leases = ls
 		}
 		if ins, ierr := s.api.Insights(ctx, 7); ierr == nil && ins != nil && len(ins.Alerts) > 0 {
-			res.Alerts = ins.Alerts
+			res.Alerts = filterAlertsForRun(ins.Alerts, res.Agents)
 		}
 		if w := s.clientDriftWarning(); w != "" {
 			res.Warnings = append(res.Warnings, w)
 		}
 	}
 	return res, nil
+}
+
+// filterAlertsForRun scopes status alert banners to models active in the
+// viewed run while keeping alerts without model specificity visible.
+func filterAlertsForRun(alerts []api.InsightFinding, agents []Agent) []api.InsightFinding {
+	if len(agents) == 0 {
+		return alerts
+	}
+	activeModels := map[string]bool{}
+	for _, ag := range agents {
+		if ag.Model != "" {
+			activeModels[ag.Model] = true
+		}
+		if ag.ResolvedModel != "" {
+			activeModels[ag.ResolvedModel] = true
+		}
+		for _, m := range ag.Models {
+			if m != "" {
+				activeModels[m] = true
+			}
+		}
+	}
+	if len(activeModels) == 0 {
+		return alerts
+	}
+	var out []api.InsightFinding
+	for _, al := range alerts {
+		var models []string
+		for _, ev := range al.Evidence {
+			if ev.Model != "" {
+				models = append(models, ev.Model)
+			}
+		}
+		if len(models) == 0 {
+			out = append(out, al)
+			continue
+		}
+		for _, m := range models {
+			if activeModels[m] {
+				out = append(out, al)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // clientDriftWarning reports when a long-lived client/MCP process is running a

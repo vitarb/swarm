@@ -15,6 +15,7 @@ type HostTools struct {
 	Toolchains    bool     // mount the toolchain directories found on this host
 	Caches        bool     // share the package caches found on this host, read-write
 	AllowBinaries []string // host binaries exposed by name at /opt/allowed-bin
+	ROMounts      []string // extra host paths mounted read-only (src or src:target)
 }
 
 // Mounts are what HostTools contribute to a Sandbox.
@@ -218,6 +219,37 @@ func (h HostTools) mounts(home, hostPATH string) Mounts {
 	}
 	if allowed {
 		m.PathDirs = append(m.PathDirs, "/opt/allowed-bin")
+	}
+	for _, entry := range h.ROMounts {
+		rawSrc, rawDst, hasDst := strings.Cut(entry, ":")
+		if rawSrc == "" {
+			continue
+		}
+		src := rawSrc
+		if rest, ok := strings.CutPrefix(src, "~/"); ok {
+			if home == "" {
+				continue
+			}
+			src = filepath.Join(home, rest)
+		}
+		if !filepath.IsAbs(src) {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(src)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(real); err != nil {
+			continue
+		}
+		dst := src
+		if hasDst {
+			if !filepath.IsAbs(rawDst) {
+				continue
+			}
+			dst = filepath.Clean(rawDst)
+		}
+		add(real, dst, false)
 	}
 	if len(m.Env) == 0 {
 		m.Env = nil

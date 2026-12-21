@@ -17,7 +17,8 @@ import (
 const (
 	defaultMaxBytes = 60000
 	// UnlimitedMaxBytes disables truncation in Inspect (pass --max-bytes -1 on the CLI;
-	// CLI `inspect diff` uses it automatically when --max-bytes is omitted).
+	// CLI `inspect diff` and explicit `inspect files PATH` use it automatically when
+	// --max-bytes is omitted).
 	UnlimitedMaxBytes = -1
 	stderrTail        = 4000 // bytes of stderr appended to the log of an attempt that did not end done
 )

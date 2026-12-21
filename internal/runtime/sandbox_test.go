@@ -405,3 +405,39 @@ func TestSandboxCommandProcessGroupPolicy(t *testing.T) {
 		t.Errorf("KillProcessGroup(0) = %v, want os.ErrProcessDone", err)
 	}
 }
+
+func TestHostToolsROMounts(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := filepath.Join(home, ".cache", "tools")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toolFile := filepath.Join(home, "pinned-bin")
+	if err := os.WriteFile(toolFile, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	m := HostTools{
+		ROMounts: []string{
+			"~/.cache/tools",
+			toolFile + ":/opt/pinned-bin",
+			"~/does-not-exist",
+			"/definitely/missing/path:/opt/missing",
+			"relative/bad",
+		},
+	}.mounts(home, "/usr/bin")
+
+	got := map[string]Bind{}
+	for _, b := range m.Binds {
+		got[b.Target] = b
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d mounts, want 2: %+v", len(got), got)
+	}
+	if b, ok := got[cacheDir]; !ok || b.Source != cacheDir || b.Writable {
+		t.Errorf("cache dir mount = %+v, want read-only %s -> %s", b, cacheDir, cacheDir)
+	}
+	if b, ok := got["/opt/pinned-bin"]; !ok || b.Source != toolFile || b.Writable {
+		t.Errorf("file mount = %+v, want read-only %s -> /opt/pinned-bin", b, toolFile)
+	}
+}

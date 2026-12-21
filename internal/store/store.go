@@ -57,6 +57,12 @@ type Store interface {
 	SavePlacement(id string, data []byte) error
 	// DeletePlacement removes one placement record. Deleting a missing id is a no-op.
 	DeletePlacement(id string) error
+	// AlertAcks returns durable alert acknowledgement records by alert id.
+	AlertAcks() (map[string][]byte, error)
+	// SaveAlertAck persists one alert acknowledgement record.
+	SaveAlertAck(id string, data []byte) error
+	// DeleteAlertAck removes one alert acknowledgement record.
+	DeleteAlertAck(id string) error
 	// Compact reclaims file space freed by deletes.
 	Compact() error
 	Close() error

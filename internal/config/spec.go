@@ -249,6 +249,15 @@ func (c *Config) validate() error {
 	case n.CPUOvercommit < 1:
 		return fail("node.cpu_overcommit", "must be at least 1.0")
 	}
+	for _, entry := range n.ROMounts {
+		src, dst, hasDst := strings.Cut(entry, ":")
+		if src == "" || (!strings.HasPrefix(src, "/") && !strings.HasPrefix(src, "~/")) {
+			return fail("node.ro_mounts", "entry %q source must be absolute or start with ~/", entry)
+		}
+		if hasDst && !strings.HasPrefix(dst, "/") {
+			return fail("node.ro_mounts", "entry %q target must be an absolute path", entry)
+		}
+	}
 	return nil
 }
 

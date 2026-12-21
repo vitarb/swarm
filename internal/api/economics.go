@@ -252,6 +252,18 @@ type InsightFinding struct {
 	Recommendation   string            `json:"recommendation,omitempty"`
 	ConfigSource     string            `json:"config_source,omitempty"`    // server | node | run
 	FollowUpStatus   string            `json:"follow_up_status,omitempty"` // new | persisting | improved | insufficient_followup
+	Acked            bool              `json:"acked,omitempty"`
+}
+
+// AckAlertsRequest acknowledges one or more insight alert IDs (or all active alerts).
+type AckAlertsRequest struct {
+	IDs []string `json:"ids,omitempty"`
+	All bool     `json:"all,omitempty"`
+}
+
+// AckAlertsResponse reports which alert IDs were acknowledged.
+type AckAlertsResponse struct {
+	Acked []string `json:"acked"`
 }
 
 // InsightsResponse answers GET /v1/insights?days=N.

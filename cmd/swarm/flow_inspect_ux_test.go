@@ -83,6 +83,9 @@ func TestCLIInspectDiffUnlimitedByDefaultAndMessagesCommand(t *testing.T) {
 						Result: &model.AttemptFinished{
 							Outcome: model.OutcomeDone,
 							Patch:   &model.Patch{Digest: digest, Bytes: int64(len(largeDiff))},
+							Published: []model.File{
+								{Path: "report.md", Digest: digest, Size: int64(len(largeDiff))},
+							},
 						},
 					}},
 				},
@@ -116,10 +119,24 @@ func TestCLIInspectDiffUnlimitedByDefaultAndMessagesCommand(t *testing.T) {
 		t.Fatalf("inspect diff default: code=%d len=%d want=%d", code, len(out), len(largeDiff))
 	}
 
-	// Explicit --max-bytes still truncates cleanly (m.sh combines stdout + stderr).
+	// Explicit --max-bytes still truncates cleanly with loud warning (m.sh combines stdout + stderr).
 	code, cutOut := m.sh("inspect", "a1", "diff", "--run", "run1", "--max-bytes", "100")
-	if code != exitOK || !strings.Contains(cutOut, "(cut to 100 of ") {
+	if code != exitOK || !strings.Contains(cutOut, "WARNING: (cut to 100 of ") {
 		t.Fatalf("inspect diff --max-bytes 100: code=%d out=%q", code, cutOut)
+	}
+
+	// `inspect files --path PATH` mirrors MCP and defaults to unlimited for single-file reads.
+	code, fileOut := m.sh("inspect", "a1", "files", "--path", "report.md", "--run", "run1")
+	if code != exitOK || len(fileOut) != len(largeDiff) {
+		t.Fatalf("inspect files --path default: code=%d len=%d want=%d", code, len(fileOut), len(largeDiff))
+	}
+	code, fileCut := m.sh("inspect", "a1", "files", "--path", "report.md", "--run", "run1", "--max-bytes", "100")
+	if code != exitOK || !strings.Contains(fileCut, "WARNING: (cut to 100 of ") {
+		t.Fatalf("inspect files --path --max-bytes 100: code=%d out=%q", code, fileCut)
+	}
+	code, conflictOut := m.sh("inspect", "a1", "files", "report.md", "--path", "report.md", "--run", "run1")
+	if code != exitUsage || !strings.Contains(conflictOut, "not both") {
+		t.Fatalf("inspect files positional + --path: code=%d out=%q", code, conflictOut)
 	}
 
 	// `swarm messages` reads messages on closed run with --task and --json support.

@@ -83,6 +83,7 @@ type memStore struct {
 	nodes      map[model.NodeID][]byte
 	leases     map[string][]byte
 	placements map[string][]byte
+	alertAcks  map[string][]byte
 	leaseErr   error
 	fail       error // when set, appends fail once allow is used up
 	allow      int
@@ -102,6 +103,7 @@ func newMemStore() *memStore {
 		nodes:      map[model.NodeID][]byte{},
 		leases:     map[string][]byte{},
 		placements: map[string][]byte{},
+		alertAcks:  map[string][]byte{},
 	}
 }
 
@@ -316,6 +318,30 @@ func (s *memStore) DeletePlacement(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.placements, id)
+	return nil
+}
+
+func (s *memStore) AlertAcks() (map[string][]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string][]byte, len(s.alertAcks))
+	for id, data := range s.alertAcks {
+		out[id] = bytes.Clone(data)
+	}
+	return out, nil
+}
+
+func (s *memStore) SaveAlertAck(id string, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alertAcks[id] = bytes.Clone(data)
+	return nil
+}
+
+func (s *memStore) DeleteAlertAck(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.alertAcks, id)
 	return nil
 }
 

@@ -80,6 +80,7 @@ var commands = []command{
 	{"runs", "list the session's runs [--all] | --stats [--repo R] [--since D]", runRuns},
 	{"runs close", "close an open run [RUN] [--reason ...] [--force]", runRunsClose},
 	{"insights", "show cross-session diagnostics, calibration advisories, and operational alerts [--days N] [--json]", runInsights},
+	{"alerts ack", "acknowledge active insight alerts [ID...] [--all] [--json]", runAlertsAck},
 	{"lease", "manage fleet inference/node reservations: lease acquire|list|renew|release", runLease},
 	{"nodes", "list the nodes [--models]", runNodes},
 	{"nodes add", "add another machine: nodes add [USER@HOST] [--listen ADDR] [--url URL] [--ttl 10m] [--uses 1]", runNodesAdd},

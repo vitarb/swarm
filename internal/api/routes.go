@@ -116,6 +116,7 @@ var (
 	RouteStats        = Route{"GET", "/v1/stats"}          // ?repo&since → StatsResponse
 	RouteEconomics    = Route{"GET", "/v1/economics"}      // ?run&repo_key → EconomicsResponse
 	RouteInsights     = Route{"GET", "/v1/insights"}       // ?days → InsightsResponse
+	RouteInsightsAck  = Route{"POST", "/v1/insights/ack"}  // AckAlertsRequest → AckAlertsResponse
 	RouteConfigReload = Route{"POST", "/v1/config/reload"} // → ConfigReloadResponse
 
 	// Tasks.

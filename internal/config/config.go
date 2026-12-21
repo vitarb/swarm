@@ -174,6 +174,7 @@ type Node struct {
 	CPUOvercommit float64                `toml:"cpu_overcommit"`
 	Toolchains    bool                   `toml:"toolchains"`
 	Caches        bool                   `toml:"caches"`
+	ROMounts      []string               `toml:"ro_mounts"`
 	Labels        map[string]string      `toml:"labels"`
 	Harness       ByHarness[NodeHarness] `toml:"harness"`
 	Model         map[string]ModelLimit  `toml:"model"`

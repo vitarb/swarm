@@ -545,6 +545,7 @@ func runInspect(c *cli, args []string) int {
 	maxBytes := fs.Int("max-bytes", 0, "cut the text at this many bytes (default 60000; unlimited for diff; -1 for unlimited)")
 	attempt := fs.Int("attempt", 0, "1-based attempt number to inspect instead of the deciding attempt")
 	runID := fs.String("run", "", "target run id (inspect an agent of a specific run)")
+	filePath := fs.String("path", "", "path to a published file (with view files; alias for positional PATH)")
 	follow := fs.Bool("follow", false, "stream the log until the attempt finishes")
 	fs.BoolVar(follow, "f", false, "shorthand for --follow")
 	verbose := fs.Bool("verbose", false, "with view log: show full captured shell output tails and fast tool durations")
@@ -563,9 +564,15 @@ func runInspect(c *cli, args []string) int {
 		r.View = pos[1]
 	}
 	if len(pos) > 2 {
+		if set["path"] {
+			fmt.Fprintln(c.stderr, "swarm inspect: give the file path positionally or with --path, not both")
+			return exitUsage
+		}
 		r.Path = pos[2]
+	} else if set["path"] {
+		r.Path = *filePath
 	}
-	if !set["max-bytes"] && r.View == client.ViewDiff {
+	if !set["max-bytes"] && (r.View == client.ViewDiff || (r.View == client.ViewFiles && r.Path != "")) {
 		r.MaxBytes = client.UnlimitedMaxBytes
 	}
 	if *follow {
@@ -633,7 +640,7 @@ func (c *cli) inspect(lf *leadFlags, r client.InspectRequest) int {
 		}
 	}
 	if in.Truncated {
-		fmt.Fprintf(c.stderr, "(cut to %d of %d bytes; --max-bytes shows more)\n", len(in.Text), in.Bytes)
+		fmt.Fprintf(c.stderr, "WARNING: (cut to %d of %d bytes; --max-bytes -1 shows all)\n", len(in.Text), in.Bytes)
 	}
 	return exitOK
 }

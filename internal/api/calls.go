@@ -221,6 +221,10 @@ func (c *Client) Insights(ctx context.Context, days int) (*InsightsResponse, err
 	return fetch[InsightsResponse](ctx, c, RouteInsights, RouteInsights.Expand(), q, 0, nil)
 }
 
+func (c *Client) AckAlerts(ctx context.Context, req AckAlertsRequest) (*AckAlertsResponse, error) {
+	return fetch[AckAlertsResponse](ctx, c, RouteInsightsAck, RouteInsightsAck.Expand(), nil, 0, req)
+}
+
 // ---- Tasks ----
 
 func (c *Client) Declare(ctx context.Context, run model.RunID, req DeclareRequest) (*DeclareResponse, error) {

@@ -33,6 +33,39 @@ func runInsights(c *cli, args []string) int {
 	return exitOK
 }
 
+func runAlertsAck(c *cli, args []string) int {
+	fs, lf := c.leadFlags("alerts ack")
+	all := fs.Bool("all", false, "acknowledge all currently active high-severity alerts")
+	pos, code, ok := c.parseMixed(fs, args, 0, -1)
+	if !ok {
+		return code
+	}
+	if !*all && len(pos) == 0 {
+		fmt.Fprintln(c.stderr, "swarm alerts ack: give one or more alert IDs or pass --all")
+		return exitUsage
+	}
+	ctx, s, done, err := c.lead(lf)
+	if err != nil {
+		return c.fail(err)
+	}
+	defer done()
+	resp, err := s.API().AckAlerts(ctx, api.AckAlertsRequest{IDs: pos, All: *all})
+	if err != nil {
+		return c.fail(err)
+	}
+	if lf.json {
+		return c.emit(resp)
+	}
+	if len(resp.Acked) == 0 {
+		fmt.Fprintln(c.stdout, "no active alerts to acknowledge")
+		return exitOK
+	}
+	for _, id := range resp.Acked {
+		fmt.Fprintf(c.stdout, "acked %s\n", id)
+	}
+	return exitOK
+}
+
 func printInsights(c *cli, resp *api.InsightsResponse) {
 	fmt.Fprintf(c.stdout, "insights: %dd window (policy rev %d, replay coverage %d/%d runs)\n",
 		resp.Days, resp.PolicyRev, resp.ReplayCoverage.LoadedRuns, resp.ReplayCoverage.StoredRuns)
@@ -45,6 +78,9 @@ func printInsights(c *cli, resp *api.InsightsResponse) {
 		follow := ""
 		if f.FollowUpStatus != "" {
 			follow = " [" + f.FollowUpStatus + "]"
+		}
+		if f.Acked {
+			follow += " [acked]"
 		}
 		fmt.Fprintf(c.stdout, "\n[%s] %s%s (%s)\n", sev, f.Category, follow, f.ID)
 		fmt.Fprintf(c.stdout, "  %s\n", f.Summary)

@@ -33,4 +33,8 @@ type Store interface {
 	Placements() (map[string][]byte, error)
 	SavePlacement(id string, data []byte) error
 	DeletePlacement(id string) error
+	// AlertAcks, SaveAlertAck, and DeleteAlertAck persist acknowledged insight alerts.
+	AlertAcks() (map[string][]byte, error)
+	SaveAlertAck(id string, data []byte) error
+	DeleteAlertAck(id string) error
 }

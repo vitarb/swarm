@@ -98,6 +98,9 @@ toolchains = true
 # Share the host's package caches (cargo, Go modules and build cache, uv, pip,
 # npm) read-write with the sandbox, so one agent's downloads serve the next.
 caches = true
+# Extra host directories or files mounted read-only into sandboxes (absolute
+# paths or ~/..., optionally "src:target"). Missing host paths are skipped.
+ro_mounts = []
 # Labels tasks can require through [placement.labels], e.g. { gpu = "a100" }.
 labels = {}
 

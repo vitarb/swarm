@@ -31,6 +31,7 @@ func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit
 		Toolchains:    cfg.Toolchains,
 		Caches:        cfg.Caches && !a.asg.Workspace.IsolateCaches,
 		AllowBinaries: a.asg.Workspace.AllowBinaries,
+		ROMounts:      cfg.ROMounts,
 	}.Mounts()
 	var runCacheMounts runtime.Mounts
 	if cfg.Caches && a.asg.Workspace.IsolateCaches && a.asg.Workspace.RunBuildCache {

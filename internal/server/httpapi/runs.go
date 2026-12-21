@@ -370,6 +370,24 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	reply(w, s.eng.Insights(days))
 }
 
+func (s *Server) ackAlerts(w http.ResponseWriter, r *http.Request) {
+	var req api.AckAlertsRequest
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !req.All && len(req.IDs) == 0 {
+		s.fail(w, r, invalid("pass at least one alert id or all=true"))
+		return
+	}
+	resp, err := s.eng.AckAlerts(req.IDs, req.All)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, resp)
+}
+
 func (s *Server) reloadConfig(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.eng.ReloadPolicy()
 	if err != nil {

@@ -26,10 +26,11 @@ var (
 	bucketNodes      = []byte("_nodes")
 	bucketLeases     = []byte("_leases")
 	bucketPlacements = []byte("_placements")
+	bucketAlertAcks  = []byte("_alert_acks")
 )
 
 func isMetaBucket(name []byte) bool {
-	return bytes.Equal(name, bucketNodes) || bytes.Equal(name, bucketLeases) || bytes.Equal(name, bucketPlacements)
+	return bytes.Equal(name, bucketNodes) || bytes.Equal(name, bucketLeases) || bytes.Equal(name, bucketPlacements) || bytes.Equal(name, bucketAlertAcks)
 }
 
 const (
@@ -416,5 +417,43 @@ func (s *Bolt) DeletePlacement(id string) error {
 			return nil
 		}
 		return pb.Delete([]byte(id))
+	})
+}
+
+func (s *Bolt) AlertAcks() (map[string][]byte, error) {
+	out := map[string][]byte{}
+	err := s.view(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketAlertAcks)
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, v []byte) error {
+			out[string(k)] = bytes.Clone(v)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Bolt) SaveAlertAck(id string, data []byte) error {
+	return s.update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists(bucketAlertAcks)
+		if err != nil {
+			return err
+		}
+		return b.Put([]byte(id), data)
+	})
+}
+
+func (s *Bolt) DeleteAlertAck(id string) error {
+	return s.update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketAlertAcks)
+		if b == nil {
+			return nil
+		}
+		return b.Delete([]byte(id))
 	})
 }
