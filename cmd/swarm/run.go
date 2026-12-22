@@ -64,7 +64,7 @@ var commands = []command{
 	{"leave", "leave the joined run (or remove a stale member with --member ID [--expected-rev N]) [RUN]", runLeave},
 	{"spawn", "start an agent: spawn \"task...\" | --file F | - [--role R] [--stage S] [--hold] [--from ID] ...", runSpawn},
 	{"plan", "declare a multi-agent DAG atomically from JSON: plan --file F | -", runPlan},
-	{"flow", "run or preview a built-in DAG flow: flow plan-review|implement-review|implement-accept|implement-concurrent|compare-judge \"task...\" [--dry-run]", runFlow},
+	{"flow", "run or preview a built-in DAG recipe: flow implement-accept|implement-concurrent \"task...\" [--dry-run]", runFlow},
 	{"wait", "wait until agents settle, a gate is ready, a peer updates, or a message arrives [ID...] [--all] [--run ID] [--wait-messages] [--timeout S]", runWait},
 	{"status", "show active run, repo runs, members, agents, roles, flows and fleet; status ID shows one [--run ID]", runStatus},
 	{"inspect", "inspect ID [" + strings.Join(client.Views, "|") + "] [PATH] [--attempt N] [--live]", runInspect},

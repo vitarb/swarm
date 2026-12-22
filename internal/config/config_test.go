@@ -96,7 +96,7 @@ func TestDefaultRunSpec(t *testing.T) {
 			AllowBinaries: []string{"uv"}, GitBaseline: true,
 		},
 		Policy: model.Policy{
-			MaxParallel: 4, MaxTasks: 64, MaxDepth: 2, MaxAttempts: 2,
+			MaxParallel: 4, MaxTasks: 64, MaxDepth: 3, MaxAttempts: 2,
 			PendingTimeoutSeconds: 600,
 		},
 	}
@@ -150,7 +150,7 @@ func TestPrecedenceAndOrigin(t *testing.T) {
 		{"later call wins", setup{overrides: []string{"defaults.cpu=4", "defaults.cpu=5"}}, "defaults.cpu", 5.0, LayerCall},
 		{"title selector", setup{machine: "[node]\nsummary_model = 'local/qwen4'"}, "node.summary_model", "local/qwen4", LayerMachine},
 		{"machine-only from machine", setup{machine: "[node]\nmax_tasks = 9"}, "node.max_tasks", int64(9), LayerMachine},
-		{"untouched key keeps default", setup{project: "[policy]\nmax_tasks = 3"}, "policy.max_depth", int64(2), LayerDefault},
+		{"untouched key keeps default", setup{project: "[policy]\nmax_tasks = 3"}, "policy.max_depth", int64(3), LayerDefault},
 		{"array replaced whole", setup{machine: `[workspace]` + "\n" + `bind_dirs = ["a", "b"]`, project: `[workspace]` + "\n" + `bind_dirs = ["c"]`},
 			"workspace.bind_dirs", []string{"c"}, LayerProject},
 		{"labels replaced whole", setup{machine: "[placement.labels]\na = \"1\"\nb = \"2\"", project: "[placement]\nlabels = { c = \"3\" }"},

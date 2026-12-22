@@ -292,9 +292,8 @@ func scoreCandidateETA(w Want, c candidate, ld *load, opts PlaceOptions, probedT
 		to, ok := opts.Telemetry.timeoutByKey[tk]
 		if ok && to.distinctTimeoutRuns >= 2 && to.timeouts >= 2 && to.total >= 3 && !to.recentSuccessAfter && !to.lastTimeoutAt.IsZero() {
 			ageH := math.Max(0, opts.Now.Sub(to.lastTimeoutAt).Hours())
-			nm := nodeModel{c.node.ID, modelName}
 			// Deterministic non-speculative recovery probe after cooldown when idle.
-			if ageH >= etaProbeCooldownHours && ld.nodeModel[nm] == 0 && !probedThisPass[nm] {
+			if ageH >= etaProbeCooldownHours && canProbeIdle(w, c, modelName, ld, probedThisPass) {
 				probed = true
 			} else {
 				decay := math.Pow(0.5, ageH/etaTimeoutHalfLifeHours)
@@ -320,35 +319,99 @@ func scoreCandidateETA(w Want, c candidate, ld *load, opts PlaceOptions, probedT
 	}
 }
 
-// pickBestETAFit selects the winning fitting candidate using global-minimum
-// transitive tie-breaking: candidates within minETA * etaMargin fall back
-// deterministically to models[] rank -> node.Priority -> Near -> lower load -> node ID.
+// canProbeIdle verifies that a timed-out candidate is eligible for a single
+// non-speculative recovery probe. For local Pi models, it requires a matching
+// ready inference report with verified idle occupancy (Busy == 0 && Queued == 0),
+// preserving unknown-occupancy (Busy == -1) semantics.
+func canProbeIdle(w Want, c candidate, modelName string, ld *load, probedThisPass map[nodeModel]bool) bool {
+	nm := nodeModel{c.node.ID, modelName}
+	if ld.nodeModel[nm] != 0 || probedThisPass[nm] {
+		return false
+	}
+	if w.Harness == "pi" {
+		m, ok := c.node.inferenceFor(w.Harness, modelName)
+		if !ok || m.State != api.ModelReady || m.Busy != 0 || m.Queued != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// pickBestETAFit selects the winning fitting candidate in two transitive steps:
+//  1. Within each models[] rank, select the best candidate inside the
+//     minRankETA * etaMargin band using the shared legacy comparator
+//     (residency tier -> rank -> priority -> locality -> load -> node ID).
+//  2. Across ranks, never let an uncalibrated cold speed prior cause a
+//     lower-preference models[] entry to eject a higher-preference entry from
+//     eligibility; cross-rank ejection requires either comparable calibrated
+//     evidence or an active timeout penalty on the higher-preference entry.
 func pickBestETAFit(w Want, scored []scoredCandidate, ld *load, etaMargin float64) scoredCandidate {
 	if etaMargin < 1.0 {
 		etaMargin = 1.25
 	}
-	minETA := scored[0].etaS
-	for _, s := range scored[1:] {
-		if s.etaS < minETA {
-			minETA = s.etaS
-		}
-	}
-	cutoff := minETA * etaMargin
-	var band []scoredCandidate
+	byRank := map[int][]scoredCandidate{}
+	var ranks []int
 	for _, s := range scored {
-		if s.etaS <= cutoff {
-			band = append(band, s)
+		if _, ok := byRank[s.cand.rank]; !ok {
+			ranks = append(ranks, s.cand.rank)
+		}
+		byRank[s.cand.rank] = append(byRank[s.cand.rank], s)
+	}
+	slices.Sort(ranks)
+
+	reps := make([]scoredCandidate, 0, len(ranks))
+	for _, r := range ranks {
+		group := byRank[r]
+		minETA := group[0].etaS
+		for _, s := range group[1:] {
+			if s.etaS < minETA {
+				minETA = s.etaS
+			}
+		}
+		cutoff := minETA * etaMargin
+		var band []scoredCandidate
+		for _, s := range group {
+			if s.etaS <= cutoff {
+				band = append(band, s)
+			}
+		}
+		winner := slices.MinFunc(band, func(a, b scoredCandidate) int {
+			return compareCandidates(w, ld, a.cand, b.cand)
+		})
+		reps = append(reps, winner)
+	}
+	if len(reps) == 1 {
+		return reps[0]
+	}
+
+	var eligible []scoredCandidate
+	for i, a := range reps {
+		ejected := false
+		for j, b := range reps {
+			if i == j || b.etaS*etaMargin >= a.etaS {
+				continue
+			}
+			// A higher-preference model that is also strictly faster always
+			// wins; a lower-preference model may eject a higher-preference
+			// model only on comparable calibrated evidence or an active
+			// empirical timeout penalty on the higher-preference model.
+			canCross := b.cand.rank < a.cand.rank ||
+				(a.calibrated && b.calibrated) ||
+				(a.penaltyS > 0 && b.penaltyS == 0 && (b.wakeS+b.penaltyS) < (a.wakeS+a.penaltyS))
+			if canCross {
+				ejected = true
+				break
+			}
+		}
+		if !ejected {
+			eligible = append(eligible, a)
 		}
 	}
-	return slices.MinFunc(band, func(a, b scoredCandidate) int {
-		return cmp.Or(
-			cmp.Compare(a.cand.rank, b.cand.rank),
-			-cmp.Compare(a.cand.node.Info.Priority, b.cand.node.Info.Priority),
-			-cmp.Compare(boolInt(a.cand.node.ID == w.Near), boolInt(b.cand.node.ID == w.Near)),
-			cmp.Compare(ld.level(a.cand.node), ld.level(b.cand.node)),
-			cmp.Compare(a.cand.node.ID, b.cand.node.ID),
-			cmp.Compare(a.cand.concrete, b.cand.concrete),
-		)
+	if len(eligible) == 0 {
+		eligible = reps
+	}
+	return slices.MinFunc(eligible, func(a, b scoredCandidate) int {
+		return compareCandidates(w, ld, a.cand, b.cand)
 	})
 }
 
@@ -516,6 +579,9 @@ func evaluateETA(
 	ev := etaEvaluation{
 		bestFit:     bestFit,
 		chosenScore: chosenScore,
+	}
+	if policy.Mode == "rank_fit" {
+		return ev
 	}
 
 	// Evaluate whether waiting for a busy online candidate beats placing now on

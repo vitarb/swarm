@@ -273,27 +273,35 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	} else {
 		line(`Put reusable contracts, test scripts or reports to hand over in /publish/.`)
 	}
-	if len(as.Peers) > 0 || as.Task.MaxChildren > 0 {
+	canDelegate := as.Task.MaxChildren
+	if as.EffectiveChildAllowance != nil {
+		canDelegate = *as.EffectiveChildAllowance
+	}
+	if len(as.Peers) > 0 || canDelegate > 0 {
 		line(`Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).`)
 	} else {
 		line(`If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code); lead replies arrive in /inbox/messages.md.`)
 	}
 	if len(as.Peers) > 0 {
-		if as.Task.MaxChildren > 0 {
+		if canDelegate > 0 {
 			line(`Peers: %s; swarm message peers 'note'.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers))
 		} else {
 			line(`Peers: %s; swarm message peers 'note' or swarm inspect <id> result.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers+1))
 		}
 	}
-	if n := as.Task.MaxChildren; n > 0 {
+	if n := canDelegate; n > 0 {
 		noun := "agents"
 		if n == 1 {
 			noun = "agent"
 		}
+		budgetHint := ""
+		if as.RemainingRunBudget > 0 {
+			budgetHint = fmt.Sprintf(" (run budget: %d remaining; avoid unnecessary fan-out and keep time for integration)", as.RemainingRunBudget)
+		}
 		if as.Task.ReadOnly {
-			line(`You may start up to %d %s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].`, n, noun)
+			line(`You may start up to %d %s%s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].`, n, noun, budgetHint)
 		} else {
-			line(`Spawn up to %d %s via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.`, n, noun)
+			line(`Spawn up to %d %s%s via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.`, n, noun, budgetHint)
 		}
 	}
 	if sec := as.Task.Resources.TimeoutSeconds; sec > 0 && sec <= 300 {
@@ -315,9 +323,9 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		}
 	case as.Task.SkipChecks:
 		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; end with a terse 4-bullet handoff: requirements/symbols, tests added, focused verification results, caveats.`)
-	case as.Task.MaxChildren > 0 && len(as.AutoChecks) > 0:
+	case canDelegate > 0 && len(as.AutoChecks) > 0:
 		line(`Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, run targeted checks (auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
-	case as.Task.MaxChildren > 0:
+	case canDelegate > 0:
 		line(`Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.`)
 	case as.Task.Stage == "accept" && len(as.AutoChecks) > 0:
 		line(`Batch independent reads/searches in parallel; audit requirements, conflicts, shared interfaces, fix root causes, run targeted checks (post-run auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))

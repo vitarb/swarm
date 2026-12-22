@@ -13,35 +13,40 @@ import (
 
 // Snapshot is the immutable input to Render for one frame.
 type Snapshot struct {
-	Page        *ui.Page
-	Nodes       []api.NodeView
-	hosts       hostScope
-	knownNodes  []string
-	NodesStale  bool
-	LocalNode   string
-	Fleet       bool
-	FleetID     string
-	Streams     map[string]*AgentStream // keyed by agent ID
-	Now         time.Time
-	PinnedID    string
-	SelectedID  string
-	HideSidebar bool
-	Manual      bool
-	Session     string
-	Picking     bool
-	PickerID    string
-	PickerSort  runSort
-	Runs        []api.RunSummary
-	Help        bool
-	history     historySelection
-	ShowFault   bool
-	MessageID   string
-	ItemID      string
-	View        string
-	CheckIndex  int
-	Scroll      int
-	Artifact    *artifact
-	ErrText     string
+	Page            *ui.Page
+	Nodes           []api.NodeView
+	hosts           hostScope
+	knownNodes      []string
+	NodesStale      bool
+	LocalNode       string
+	Fleet           bool
+	FleetID         string
+	Streams         map[string]*AgentStream // keyed by agent ID
+	Now             time.Time
+	PinnedID        string
+	SelectedID      string
+	HideSidebar     bool
+	Manual          bool
+	Session         string
+	Picking         bool
+	PickerID        string
+	PickerSort      runSort
+	PickerOpenOnly  bool
+	PickerRepo      api.RepoIdentity
+	PickerRepoLabel string
+	PickerRepoCount int
+	PickerTotalRuns int
+	Runs            []api.RunSummary
+	Help            bool
+	history         historySelection
+	ShowFault       bool
+	MessageID       string
+	ItemID          string
+	View            string
+	CheckIndex      int
+	Scroll          int
+	Artifact        *artifact
+	ErrText         string
 }
 
 // Options controls visual presentation of the TUI.
@@ -282,6 +287,16 @@ func renderFrame(s Snapshot, opts Options, l layout, w int) string {
 }
 
 func (s Snapshot) emptyLabel(sc Scrubber) string {
+	if s.Picking && (s.PickerOpenOnly || s.PickerRepo.Value != "") {
+		var parts []string
+		if s.PickerOpenOnly {
+			parts = append(parts, "open")
+		}
+		if s.PickerRepoLabel != "" {
+			parts = append(parts, "repo "+sc.Text(s.PickerRepoLabel))
+		}
+		return "No runs matching " + strings.Join(parts, " · ") + " · o Open/All · r Repo"
+	}
 	if s.Session != "" && len(s.Runs) == 0 && (s.Page == nil || s.Picking) {
 		return "No runs in " + sc.Text(s.Session) + " · swarm top --all"
 	}
@@ -352,6 +367,12 @@ func renderTopBar(s Snapshot, opts Options, sc Scrubber, w int, stats runStats, 
 		if s.Session != "" {
 			scope = "Session " + sc.Text(s.Session)
 		}
+		if s.PickerOpenOnly {
+			scope += " · Open"
+		}
+		if s.PickerRepoLabel != "" {
+			scope += " · Repo " + sc.Text(s.PickerRepoLabel)
+		}
 		left += paint(ansiMuted, "  "+scope)
 		if s.ErrText != "" {
 			left += "  " + paint(ansiRed, sc.Text(s.ErrText))
@@ -396,7 +417,11 @@ func renderTopBar(s Snapshot, opts Options, sc Scrubber, w int, stats runStats, 
 	}
 	ident := sc.Text(p.Run.Session)
 	if ident == "" || strings.HasPrefix(ident, "dir-") {
-		ident = sc.Text(p.Run.Repo)
+		repo := p.Run.RepoLabel
+		if repo == "" {
+			repo = p.Run.Repo
+		}
+		ident = sc.Text(repo)
 	}
 	if space := w - visibleLen(left) - visibleLen(right) - 3; space >= 5 {
 		id := sc.Text(p.Run.ID)

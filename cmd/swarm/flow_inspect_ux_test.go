@@ -45,13 +45,13 @@ func TestSliceAndStepResourcesFlags(t *testing.T) {
 	}
 
 	sr := stepResourcesFlag{}
-	if err := sr.Set("integrate=cpu:8,mem:16384,timeout:2400"); err != nil {
+	if err := sr.Set("accept=cpu:8,mem:16384,timeout:2400"); err != nil {
 		t.Fatalf("stepResourcesFlag valid: %v", err)
 	}
-	if got := sr["integrate"]; got != (client.FlowResources{CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400}) {
-		t.Fatalf("sr[integrate] = %+v", got)
+	if got := sr["accept"]; got != (client.FlowResources{CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400}) {
+		t.Fatalf("sr[accept] = %+v", got)
 	}
-	if err := sr.Set("integrate=bogus:1"); err == nil {
+	if err := sr.Set("accept=bogus:1"); err == nil {
 		t.Fatal("expected error for unknown resource key")
 	}
 }

@@ -44,6 +44,13 @@ func (h Hints) apply(id, sha string) string {
 	return fmt.Sprintf("`swarm apply %s %s`", id, sha)
 }
 
+func (h Hints) accept(id string) string {
+	if h == HintsMCP {
+		return fmt.Sprintf("`accept_agent(id: %q)`", id)
+	}
+	return fmt.Sprintf("`swarm accept %s`", id)
+}
+
 func (h Hints) cancel(id string) string {
 	if h == HintsMCP {
 		return fmt.Sprintf("`cancel_agent(%s)`", id)

@@ -264,9 +264,11 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 			}
 		}
 		raw := taskSpec(tr, rc.task)
+		var parentSpec *model.TaskSpec
 		if rc.task != "" {
 			if pt := rs.run.Tasks[rc.task]; pt != nil {
-				raw = model.ApplyChildDefaults(&pt.Spec, raw)
+				parentSpec = &pt.Spec
+				raw = model.ApplyChildDefaults(parentSpec, raw)
 			}
 		}
 		if err := checkNewInputs(rs.run, nil, &raw); err != nil {
@@ -285,6 +287,9 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 			ReadOnly:    tr.ReadOnly,
 			MaxChildren: tr.MaxChildren,
 		})
+		if parentSpec != nil {
+			spec = model.PropagateChildDefaults(parentSpec, spec)
+		}
 		if why := e.unrunnable(rs.run, &spec); why != "" {
 			return api.DeclareResponse{}, invalidf("%s", why)
 		}
@@ -427,8 +432,19 @@ func (e *Engine) UpdateTask(run model.RunID, c Caller, task model.TaskID, req ap
 	if err != nil {
 		return 0, err
 	}
+	if t.Spec.Parent != "" && t.Spec.MaxChildren == 0 && spec.MaxChildren > 0 && req.ChildRole == nil {
+		if pt := rs.run.Tasks[t.Spec.Parent]; pt != nil {
+			spec = model.PropagateChildDefaults(&pt.Spec, spec)
+		}
+	}
 	if err := checkNewInputs(rs.run, t, &spec); err != nil {
 		return 0, err
+	}
+	if consumer, anc := rs.run.UpdateViolatesLiveAncestor(task, spec.From, spec.Ref, spec.OptionalRef); anc != "" {
+		if consumer == task {
+			return 0, invalidf("task %s: cannot depend on live ancestor %s", task, anc)
+		}
+		return 0, invalidf("task %s: updating dependencies would cause %s to depend on live ancestor %s", task, consumer, anc)
 	}
 	if why := e.unrunnable(rs.run, &spec); why != "" {
 		return 0, invalidf("%s", why)

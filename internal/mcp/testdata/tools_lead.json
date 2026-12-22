@@ -196,6 +196,10 @@
             "type": "integer",
             "description": "Lets it start up to this many agents of its own."
           },
+          "child_role": {
+            "type": "string",
+            "description": "Optional default [roles.<name>] inherited by agent children spawned by this task (not an authority boundary)."
+          },
           "timeout_seconds": {
             "type": "integer",
             "description": "Time limit for the agent."
@@ -369,6 +373,10 @@
                   "type": "integer",
                   "description": "Lets it start up to this many agents of its own."
                 },
+                "child_role": {
+                  "type": "string",
+                  "description": "Optional default [roles.<name>] inherited by agent children spawned by this task (not an authority boundary)."
+                },
                 "timeout_seconds": {
                   "type": "integer",
                   "description": "Time limit for the agent."
@@ -447,13 +455,13 @@
     },
     {
       "name": "spawn_flow",
-      "description": "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
+      "description": "Expand a built-in DAG recipe (implement-accept, implement-concurrent) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks, budget impact, and bounded warm-slot capacity advice without creating a run or uploading snapshots. Pass slices for parallel implementation workers (implement-accept, with peers coordination) or advisory work items (implement-concurrent).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "flow": {
             "type": "string",
-            "description": "Built-in flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset."
+            "description": "Built-in recipe (implement-accept, implement-concurrent) or [flows.<name>] preset."
           },
           "task": {
             "type": "string",
@@ -465,7 +473,7 @@
           },
           "slices": {
             "type": "array",
-            "description": "Optional parallel slices (builders in implement-review/implement-accept, suggested items in implement-concurrent, reviewers in plan-review, options in compare-judge).",
+            "description": "Optional parallel slices (builders in implement-accept; advisory items with optional resource hints in implement-concurrent).",
             "items": {
               "type": "object",
               "properties": {
@@ -514,7 +522,7 @@
           },
           "roles": {
             "type": "object",
-            "description": "Optional per-step [roles.<name>] overrides (e.g. {\"review\": \"reviewer\", \"impl\": \"worker\"}).",
+            "description": "Optional per-step [roles.<name>] overrides (e.g. {\"impl\": \"worker\", \"accept\": \"owner\"}).",
             "additionalProperties": {
               "type": "string"
             }
@@ -533,7 +541,7 @@
           },
           "step_resources": {
             "type": "object",
-            "description": "Optional per-step resource overrides keyed by step name (e.g. {\"integrate\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
+            "description": "Optional per-step resource overrides keyed by step name (e.g. {\"accept\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
             "additionalProperties": {
               "type": "object",
               "properties": {
@@ -555,7 +563,7 @@
           },
           "gate": {
             "type": "boolean",
-            "description": "Override the flow's default gate setting (default true for plan-review/implement-review; false for implement-accept/implement-concurrent/compare-judge)."
+            "description": "Hold the accept (or finalize) task at a gate before running (default false)."
           },
           "from": {
             "type": "array",
@@ -571,16 +579,9 @@
               "type": "string"
             }
           },
-          "workspace": {
-            "type": "string",
-            "description": "Pass \"none\" for scratch flows (plan-review, compare-judge) outside git.",
-            "enum": [
-              "none"
-            ]
-          },
           "preview": {
             "type": "boolean",
-            "description": "Side-effect-free dry-run: return expanded tasks and budget check without creating a run or declaring tasks."
+            "description": "Side-effect-free dry-run: return expanded tasks, budget check, and capacity advice without creating a run or declaring tasks."
           },
           "goal": {
             "type": "string",

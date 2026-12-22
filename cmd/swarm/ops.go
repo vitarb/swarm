@@ -24,8 +24,8 @@ func runRuns(c *cli, args []string) int {
 	fs, lf := c.leadFlags("runs")
 	all := fs.Bool("all", false, "every run on the server, not only this session's")
 	stats := fs.Bool("stats", false, "show attempt-attributed reliability, duration and token telemetry")
-	repoFilter := fs.String("repo", "", "filter --stats to one repo")
-	sinceFlag := fs.String("since", "", "filter --stats to runs/attempts since a duration (e.g. 7d, 24h) or RFC3339/YYYY-MM-DD date")
+	repoFilter := fs.String("repo", "", "filter --stats to one repo (canonical key, display label, or worktree name)")
+	sinceFlag := fs.String("since", "", "filter --stats to runs created since a duration (e.g. 7d, 24h) or RFC3339/YYYY-MM-DD date")
 	if _, code, ok := c.parseMixed(fs, args, 0, 0); !ok {
 		return code
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/node"
 )
@@ -269,7 +270,7 @@ func added(diff, path string) string {
 // allowed to delegate, and one below max_depth are refused; the agent's shell
 // sees a failed command and why on stderr.
 func TestBudgets(t *testing.T) {
-	e, bin := orgEnv(t, map[string]string{"f": "x\n"})
+	e, bin := orgEnv(t, map[string]string{"f": "x\n", "swarm.toml": defaultProject + "[policy]\nmax_depth = 2\n"})
 	e.orgNode("n1", bin, nil)
 	s := e.session("lead")
 	if _, err := s.Spawn(e.ctx, SpawnRequest{ID: "solo", Task: script(refusal("refused.txt")), Harness: "fake"}); err != nil {
@@ -457,5 +458,141 @@ func TestManagerMixedChildOutcomes(t *testing.T) {
 	}
 	if got := added(diff, "owner.txt"); got != "from owner\n" {
 		t.Errorf("owner.txt = %q", got)
+	}
+}
+
+// TestDepth3OrganizationEndToEnd verifies a full 3-level organization inside
+// ONE Run using the real swarm CLI: root (Depth 1) -> two sub-leads (Depth 2,
+// inheriting ChildRole) -> leaf workers (Depth 3, effective_child_allowance=0,
+// refusing Depth 4), concurrent edits, bottom-up `swarm pull`, final merged
+// diff, and recursive cancellation cascade across all 3 levels.
+func TestDepth3OrganizationEndToEnd(t *testing.T) {
+	proj := defaultProject + `
+[roles.sublead]
+description = "Depth-2 sub-lead"
+max_children = 2
+
+[roles.leafworker]
+description = "Depth-3 leaf worker"
+timeout_seconds = 120
+`
+	e, bin := orgEnv(t, map[string]string{"base.txt": "base\n", "swarm.toml": proj})
+	e.orgNode("n1", bin, nil)
+	cfg, err := config.Load(config.Options{Env: e.getenv, ProjectFile: config.FindProjectFile(e.repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Defaults.Harness = "fake"
+	s, err := Open(e.ctx, Options{Dir: e.repo, Session: "lead", API: e.api, Config: cfg, Getenv: e.getenv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	// Pass multiline FAKE_* scripts through `swarm spawn --file -` using printf
+	// so single-line FAKE_SH directives never suffer nested shell-quoting hazards.
+	leafAPrintf := `printf '%s\n' 'FAKE_WRITE:leaf_a.txt:from-leaf-a' 'FAKE_SH:swarm spawn --harness fake FAKE_RESULT:never 2>depth4_refused.txt; echo exit $? >>depth4_refused.txt' 'FAKE_RESULT:leaf-a done' | swarm spawn --id leaf-a -`
+	leafBPrintf := `printf '%s\n' 'FAKE_WRITE:leaf_b.txt:from-leaf-b' 'FAKE_RESULT:leaf-b done' | swarm spawn --id leaf-b -`
+
+	sub1Cmd := `printf '%s\n' "FAKE_SH:` + leafAPrintf + `" "FAKE_SH:swarm wait --all --timeout 60 && swarm pull leaf-a" "FAKE_WRITE:sub1.txt:from-sub1" "FAKE_RESULT:sub1 merged" | swarm spawn --id sub1 --role sublead -`
+	sub2Cmd := `printf '%s\n' "FAKE_SH:` + leafBPrintf + `" "FAKE_SH:swarm wait --all --timeout 60 && swarm pull leaf-b" "FAKE_WRITE:sub2.txt:from-sub2" "FAKE_RESULT:sub2 merged" | swarm spawn --id sub2 --role sublead -`
+
+	rootScript := script(
+		`FAKE_SH:`+sub1Cmd+` && `+sub2Cmd,
+		`FAKE_WRITE:root.txt:from-root`,
+		`FAKE_SH:swarm wait --all --timeout 90`,
+		`FAKE_SH:swarm pull sub1 && swarm pull sub2`,
+		`FAKE_RESULT:depth3 org complete`,
+	)
+
+	root, err := s.Spawn(e.ctx, SpawnRequest{
+		ID:          "root",
+		Task:        rootScript,
+		Harness:     "fake",
+		MaxChildren: new(2),
+		ChildRole:   "leafworker",
+	})
+	if err != nil {
+		t.Fatalf("spawn root: %v", err)
+	}
+	res, err := s.Wait(e.ctx, WaitRequest{IDs: []string{"root"}, TimeoutSeconds: 120})
+	if err != nil || res.TimedOut || len(res.Settled) != 1 {
+		t.Fatalf("wait root: %+v (%v)\n%s", res, err, e.logOf(s, "root"))
+	}
+	rAg := res.Settled[0]
+	if rAg.State != "done" || rAg.Children["done"] != 4 {
+		t.Fatalf("root rollup = state:%s children:%v, want done with 4 done descendants\n%s", rAg.State, rAg.Children, e.logOf(s, "root"))
+	}
+
+	// Verify all 5 agents live inside ONE Run with Depth 1 -> 2 -> 3 lineage and
+	// inherited ChildRole ("leafworker") on both Depth-3 leaves!
+	f, _, err := s.lookup(e.ctx, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := f.view.Run
+	for _, want := range []struct {
+		id     model.TaskID
+		depth  int
+		parent model.TaskID
+		role   string
+	}{
+		{"root", 1, "", ""},
+		{"sub1", 2, "root", "sublead"},
+		{"sub2", 2, "root", "sublead"},
+		{"leaf-a", 3, "sub1", "leafworker"},
+		{"leaf-b", 3, "sub2", "leafworker"},
+	} {
+		tk := run.Tasks[want.id]
+		if tk == nil {
+			t.Fatalf("missing task %s in run %s", want.id, run.ID)
+		}
+		if tk.Depth != want.depth || tk.Spec.Parent != want.parent || tk.Spec.Role != want.role {
+			t.Fatalf("task %s = (depth=%d parent=%q role=%q), want (%d %q %q)",
+				want.id, tk.Depth, tk.Spec.Parent, tk.Spec.Role, want.depth, want.parent, want.role)
+		}
+	}
+	// Verify bottom-up merged diff contains root, both sub-leads, both leaves, and depth-4 refusal!
+	diff := e.diffOf(s, "root")
+	for file, want := range map[string]string{
+		"root.txt":   "from-root\n",
+		"sub1.txt":   "from-sub1\n",
+		"sub2.txt":   "from-sub2\n",
+		"leaf_a.txt": "from-leaf-a\n",
+		"leaf_b.txt": "from-leaf-b\n",
+	} {
+		if got := added(diff, file); got != want {
+			t.Errorf("merged diff %s = %q, want %q", file, got, want)
+		}
+	}
+	if d4 := added(diff, "depth4_refused.txt"); !strings.Contains(d4, "may not start agents") && !strings.Contains(d4, "exceeds policy.max_depth = 3") {
+		t.Errorf("expected depth-4 / max_children=0 refusal, got %q", d4)
+	}
+
+	// Verify recursive cancellation across 3 levels in the same Run!
+	cancelSub := `FAKE_SH:swarm spawn --id c-leaf --harness fake "FAKE_SLEEP:60" && swarm wait --all --timeout 60`
+	cancelRoot := script(
+		`FAKE_SH:swarm spawn --id c-sub --harness fake --max-children 1 '`+cancelSub+`'`,
+		`FAKE_SH:swarm wait --all --timeout 60`,
+	)
+	if _, err := s.Spawn(e.ctx, SpawnRequest{
+		ID: "c-root", Run: root.Run, Task: cancelRoot, Harness: "fake", MaxChildren: new(1),
+	}); err != nil {
+		t.Fatalf("spawn c-root: %v", err)
+	}
+	e.until(s, "c-root", "running with 2 running descendants", func(a Agent) bool {
+		return a.Children["running"] == 2
+	})
+	if _, err := s.Cancel(e.ctx, CancelRequest{ID: "c-root", Run: root.Run}); err != nil {
+		t.Fatalf("cancel c-root: %v", err)
+	}
+	for _, id := range []string{"c-root", "c-sub", "c-leaf"} {
+		f := e.untilTask(s, id, "cancelled and finished", func(f found) bool {
+			a := f.task.Current()
+			return f.task.State == model.StateCancelled && a != nil && a.Result != nil
+		})
+		if f.task.State != model.StateCancelled {
+			t.Errorf("%s state = %s, want cancelled", id, f.task.State)
+		}
 	}
 }

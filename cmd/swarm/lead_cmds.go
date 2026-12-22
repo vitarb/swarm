@@ -47,6 +47,7 @@ func runSpawn(c *cli, args []string) int {
 	fs.BoolVar(&readOnly, "read-only", false, "mount the repository read-only (for audits and reviews)")
 	fs.BoolVar(&r.SkipChecks, "skip-checks", false, "skip post-agent run checks on this task (for intermediate slices checked downstream)")
 	fs.IntVar(&maxChildren, "max-children", 0, "let the agent start this many agents of its own")
+	fs.StringVar(&r.ChildRole, "child-role", "", "default role inherited by children spawned by this agent")
 	fs.IntVar(&r.TimeoutSeconds, "timeout", 0, "wall-clock limit in seconds")
 	fs.Float64Var(&r.CPU, "cpu", 0, "cores")
 	fs.IntVar(&r.MemoryMiB, "memory", 0, "memory limit in MiB")

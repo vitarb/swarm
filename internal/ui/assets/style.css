@@ -195,6 +195,7 @@ kbd {
 .rail-tools { display: flex; gap: 6px; }
 .rail-tools #filter { min-width: 0; }
 .rail-tools #runSort { flex: 0 0 auto; width: auto; cursor: pointer; padding-inline: 5px; }
+.rail-repo { cursor: pointer; padding-inline: 7px; }
 .filter {
   width: 100%;
   font: inherit;

@@ -218,6 +218,7 @@ type PlacementRecord struct {
 	Reason        string                 `json:"reason"`  // ready_primary | explicit_pin | deps_bind | spillover_busy | retry_avoid | eta_rank | eta_wait_resolved | fallback
 	Summary       string                 `json:"summary"` // concise one-line explanation for RunView/status
 	ExplicitPin   bool                   `json:"explicit_pin,omitempty"`
+	FitCount      int                    `json:"fit_count,omitempty"` // number of fitting candidates in fitCands at placement time
 	Alternatives  []PlacementAlternative `json:"alternatives,omitempty"`
 
 	// Shadow/ETA comparison evidence populated when ETA scoring is active.
@@ -225,6 +226,9 @@ type PlacementRecord struct {
 	ShadowModel      string       `json:"shadow_model,omitempty"`
 	ShadowAction     string       `json:"shadow_action,omitempty"` // place | wait
 	ShadowPredictedS float64      `json:"shadow_predicted_s,omitempty"`
+	ShadowFitNode    model.NodeID `json:"shadow_fit_node,omitempty"`
+	ShadowFitModel   string       `json:"shadow_fit_model,omitempty"`
+	ShadowFitS       float64      `json:"shadow_fit_s,omitempty"`
 	ChosenPredictedS float64      `json:"chosen_predicted_s,omitempty"`
 }
 

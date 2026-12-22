@@ -107,8 +107,8 @@ func TestV5ContextAndHooks(t *testing.T) {
 	if !strings.Contains(joinOut, "joined run") || !strings.Contains(joinOut, "planner-b (planning") {
 		t.Fatalf("swarm join = %q", joinOut)
 	}
-	flowPreview := e.mustIn(wtB, "flow", "plan-review", "--prefix", "pr", "--dry-run", "design caching")
-	if !strings.Contains(flowPreview, "preview flow plan-review") || !strings.Contains(flowPreview, "pr-plan") || !strings.Contains(flowPreview, "pr-revise") {
+	flowPreview := e.mustIn(wtB, "flow", "implement-accept", "--prefix", "ia", "--dry-run", "design caching")
+	if !strings.Contains(flowPreview, "preview flow implement-accept") || !strings.Contains(flowPreview, "ia-impl") || !strings.Contains(flowPreview, "ia-accept") {
 		t.Fatalf("swarm flow --dry-run = %q", flowPreview)
 	}
 	promptOut := e.mustIn(wtB, "inspect", "w1", "prompt")

@@ -27,8 +27,7 @@ model = "frontier-accept"
 		MemoryMiB:      8192,
 		TimeoutSeconds: 1800,
 		StepResources: map[string]FlowResources{
-			"integrate": {CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400},
-			"accept":    {CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400},
+			"accept": {CPU: 8, MemoryMiB: 16384, TimeoutSeconds: 2400},
 		},
 		Slices: []FlowSlice{
 			{ID: "raft", Role: "architect", Task: "Fix Raft lock nesting", CPU: 6, MemoryMiB: 12288},
@@ -38,8 +37,8 @@ model = "frontier-accept"
 	if err != nil {
 		t.Fatalf("SpawnFlow preview: %v", err)
 	}
-	if len(prev.Tasks) != 4 {
-		t.Fatalf("tasks = %d, want 4", len(prev.Tasks))
+	if len(prev.Tasks) != 3 {
+		t.Fatalf("tasks = %d, want 3 (2 slices -> fused accept)", len(prev.Tasks))
 	}
 	// Slice override beats flow defaults; omitted slice timeout inherits flow default.
 	sRaft := prev.Tasks[0]
@@ -51,22 +50,22 @@ model = "frontier-accept"
 	if sWatch.Role != "worker" || sWatch.CPU != 4 || sWatch.MemoryMiB != 8192 || sWatch.TimeoutSeconds != 1800 {
 		t.Fatalf("watch slice preview = %+v, want role=worker cpu=4 mem=8192 timeout=1800", sWatch)
 	}
-	// Integrate & accept take step_resources over flow defaults.
-	for _, idx := range []int{2, 3} {
-		st := prev.Tasks[idx]
-		if st.CPU != 8 || st.MemoryMiB != 16384 || st.TimeoutSeconds != 2400 {
-			t.Fatalf("step %s preview = %+v, want cpu=8 mem=16384 timeout=2400", st.ID, st)
-		}
+	// Fused accept takes step_resources over flow defaults.
+	st := prev.Tasks[2]
+	if st.CPU != 8 || st.MemoryMiB != 16384 || st.TimeoutSeconds != 2400 {
+		t.Fatalf("step %s preview = %+v, want cpu=8 mem=16384 timeout=2400", st.ID, st)
 	}
 
-	// Unknown step in step_resources fails fast.
-	if _, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:          "implement-accept",
-		Task:          "Harden",
-		Preview:       true,
-		StepResources: map[string]FlowResources{"review": {CPU: 8}},
-	}); err == nil || !strings.Contains(err.Error(), `has no step "review"`) {
-		t.Fatalf("invalid step_resources err = %v, want unknown step error", err)
+	// Unknown or obsolete steps in step_resources fail fast.
+	for _, badStep := range []string{"review", "integrate"} {
+		if _, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+			Flow:          "implement-accept",
+			Task:          "Harden",
+			Preview:       true,
+			StepResources: map[string]FlowResources{badStep: {CPU: 8}},
+		}); err == nil || !strings.Contains(err.Error(), `has no step "`+badStep+`"`) {
+			t.Fatalf("invalid step_resources %q err = %v, want unknown step error", badStep, err)
+		}
 	}
 
 	// Launch real flow and verify upgraded structural accept prompt and slice integrator hint.

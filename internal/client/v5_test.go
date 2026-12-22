@@ -152,7 +152,7 @@ func TestV5ImplicitRepoAttachment(t *testing.T) {
 	checkAttachmentWarning(t, batch.Warnings, initial.Run)
 
 	flowPeer := openWorktree(e, addWorktree(t, e.repo, "flow-d"), "flow-d")
-	flowReq := SpawnFlowRequest{Flow: "plan-review", Task: "design metrics", Preview: true}
+	flowReq := SpawnFlowRequest{Flow: "implement-accept", Task: "add metrics", Preview: true}
 	preview, err := flowPeer.SpawnFlow(e.ctx, flowReq)
 	if err != nil || preview.Run != initial.Run || len(preview.Warnings) > 0 {
 		t.Fatalf("peer flow preview = %+v (%v)", preview, err)
@@ -208,7 +208,7 @@ func TestV5ImplicitRepoAttachmentAmbiguityAndIsolation(t *testing.T) {
 	}
 	_, err = leadA.Spawn(e.ctx, SpawnRequest{Hold: true, Task: "owner's ambiguous work"})
 	mustErr(t, err, "multiple open repo runs", a.Run, b.Run)
-	_, err = leadA.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "plan-review", Task: "ambiguous preview", Preview: true})
+	_, err = leadA.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "ambiguous preview", Preview: true})
 	mustErr(t, err, "multiple open repo runs", a.Run, b.Run)
 	byDependency, err := leadA.Spawn(e.ctx, SpawnRequest{Task: "pinned by dependency", Ref: []string{a.ID}, Hold: true})
 	if err != nil || byDependency.Run != a.Run {
@@ -339,8 +339,8 @@ func TestV5CrossWorktreeJoinPinningAndClosedRunSafety(t *testing.T) {
 	}
 	// 6. SpawnFlow preview from B targets runA.
 	prevB, err := sessB.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "plan-review",
-		Task:    "design follow-up",
+		Flow:    "implement-accept",
+		Task:    "implement follow-up",
 		Preview: true,
 	})
 	if err != nil || !prevB.Preview || prevB.Run != agA.Run {
@@ -360,7 +360,7 @@ func TestV5CrossWorktreeJoinPinningAndClosedRunSafety(t *testing.T) {
 	if _, err := sessB.Spawn(e.ctx, SpawnRequest{Task: "FAKE_RESULT:should-fail", Harness: "fake"}); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("B Spawn after joined run closed: err=%v, want closed error", err)
 	}
-	if _, err := sessB.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "plan-review", Task: "nope"}); err == nil || !strings.Contains(err.Error(), "closed") {
+	if _, err := sessB.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "nope"}); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("B SpawnFlow after joined run closed: err=%v, want closed error", err)
 	}
 	if _, err := sessB.CloseRun(e.ctx, CloseRunRequest{}); err == nil || !strings.Contains(err.Error(), "closed") {
@@ -483,8 +483,9 @@ func TestV5PlanningPeerGateAttributionAndRevisionSafety(t *testing.T) {
 
 	// Planning status leaves the standard flow defaults in place.
 	fl, err := sessB.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "implement-review",
+		Flow:    "implement-accept",
 		Prefix:  "met",
+		Gate:    new(true),
 		Task:    "FAKE_WRITE:metrics.txt:added\nFAKE_RESULT:metrics added",
 		Preview: true,
 	})
@@ -492,7 +493,7 @@ func TestV5PlanningPeerGateAttributionAndRevisionSafety(t *testing.T) {
 		t.Fatalf("planning member flow preview: %v", err)
 	}
 	for _, step := range fl.Tasks {
-		if step.Hold != (step.ID == "met-fix") {
+		if step.Hold != (step.ID == "met-accept") {
 			t.Fatalf("unexpected flow hold: %+v", step)
 		}
 	}
@@ -796,12 +797,11 @@ func TestV5DepsBindCrossWorktreePolicy(t *testing.T) {
 	}
 }
 
-// TestV5FlowsScoutBuildPreviewAndCompareJudgeIsolation covers P1 #15, P1 #16,
-// and P1 #17:
-// - implement-review preview creates zero runs/snapshots and wires top-level from onto builders.
-// - compare-judge marks options Isolated: true so options cannot cross-message via peers.
-// - Reviewer finishing without /publish/review.md leaves upstream impl patch visible in LeadAttention.
-func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
+// TestV5FlowsImplementAcceptPreviewAndScratchIsolation covers:
+// - implement-accept preview creates zero runs/snapshots and wires top-level from onto builders.
+// - Scratch SpawnBatch options with Isolated: true cannot cross-message via peers.
+// - Held gate on downstream accept leaves upstream impl patch visible in LeadAttention.
+func TestV5FlowsImplementAcceptPreviewAndScratchIsolation(t *testing.T) {
 	e := newEnv(t, map[string]string{
 		"main.go":    "package main\n",
 		"swarm.toml": fakeFlowProject("none"),
@@ -811,7 +811,7 @@ func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 
 	// Preview BEFORE any run exists must be 100% side-effect-free (no runs created!).
 	prev, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "implement-review",
+		Flow:    "implement-accept",
 		Prefix:  "feat",
 		Task:    "add feature",
 		Preview: true,
@@ -821,9 +821,9 @@ func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("preview implement-review: %v", err)
+		t.Fatalf("preview implement-accept: %v", err)
 	}
-	if !prev.Preview || prev.TaskCount != 5 || prev.Run != "" {
+	if !prev.Preview || prev.TaskCount != 3 || prev.Run != "" {
 		t.Fatalf("unexpected preview: %+v", prev)
 	}
 	runsAfterPreview, err := e.api.Runs(e.ctx, s.ID())
@@ -831,7 +831,7 @@ func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 		t.Fatalf("preview created side-effect runs: %+v (%v)", runsAfterPreview, err)
 	}
 
-	// Spawn an upstream base task x, then preview implement-review with top-level from: [x].
+	// Spawn an upstream base task x, then preview implement-accept with top-level from: [x] and gate=true.
 	x, err := s.Spawn(e.ctx, SpawnRequest{
 		ID:      "x",
 		Harness: "fake",
@@ -844,10 +844,11 @@ func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	prevFrom, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "implement-review",
-		Prefix:  "ir",
+		Flow:    "implement-accept",
+		Prefix:  "ia",
 		Task:    "extend x",
 		From:    []string{"x"},
+		Gate:    new(true),
 		Preview: true,
 		Slices: []FlowSlice{
 			{ID: "a", Task: "slice a"},
@@ -855,20 +856,20 @@ func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("preview implement-review with from: %v", err)
+		t.Fatalf("preview implement-accept with from: %v", err)
 	}
 	for _, tk := range prevFrom.Tasks {
-		if tk.ID == "ir-a" || tk.ID == "ir-b" {
+		if tk.ID == "ia-a" || tk.ID == "ia-b" {
 			if !slices.Contains(tk.From, "x") {
 				t.Errorf("builder %s missing propagated from=[x]: %+v", tk.ID, tk)
 			}
 		}
-		if tk.ID == "ir-fix" && !tk.Hold {
-			t.Errorf("implement-review fix %s should default to hold=true", tk.ID)
+		if tk.ID == "ia-accept" && !tk.Hold {
+			t.Errorf("gated implement-accept %s should have hold=true", tk.ID)
 		}
 	}
 
-	// Compare-judge in scratch run (workspace: "none") marks options Isolated: true.
+	// Custom scratch batch with Isolated: true options prevents cross-messaging via peers.
 	scratchDir := t.TempDir()
 	scratchCfg, err := config.Load(config.Options{Env: e.getenv})
 	if err != nil {
@@ -879,59 +880,56 @@ func TestV5FlowsImplementReviewPreviewAndCompareJudgeIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmpRes, err := scratchSess.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:      "compare-judge",
-		Prefix:    "cj",
+	cmpRes, err := scratchSess.SpawnBatch(e.ctx, SpawnBatchRequest{
 		Workspace: "none",
-		Task:      "pick storage format",
-		Slices: []FlowSlice{
-			{ID: "opt1", Harness: "fake", Task: "FAKE_PUBLISH:proposal.md:opt1\nFAKE_RESULT:opt1"},
-			{ID: "opt2", Harness: "fake", Task: "FAKE_PUBLISH:proposal.md:opt2\nFAKE_RESULT:opt2"},
+		Tasks: []BatchTaskSpec{
+			{ID: "cj-opt1", Stage: "option", Track: "cj", Isolated: true, ReadOnly: new(true), Harness: "fake", Task: "FAKE_PUBLISH:proposal.md:opt1\nFAKE_RESULT:opt1"},
+			{ID: "cj-opt2", Stage: "option", Track: "cj", Isolated: true, ReadOnly: new(true), Harness: "fake", Task: "FAKE_PUBLISH:proposal.md:opt2\nFAKE_RESULT:opt2"},
+			{ID: "cj-judge", Stage: "judge", Track: "cj", ReadOnly: new(true), Ref: []string{"cj-opt1", "cj-opt2"}, Harness: "fake", Task: "FAKE_RESULT:verdict"},
 		},
 	})
 	if err != nil {
-		t.Fatalf("compare-judge scratch: %v", err)
+		t.Fatalf("scratch isolated batch: %v", err)
 	}
 	vCmp, err := e.api.Run(e.ctx, model.RunID(cmpRes.Run), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !vCmp.Run.Tasks["cj-opt1"].Spec.Isolated || !vCmp.Run.Tasks["cj-opt2"].Spec.Isolated {
-		t.Fatalf("compare-judge options not marked Isolated: true")
+		t.Fatalf("scratch options not marked Isolated: true")
 	}
 	if peers := vCmp.Run.EligiblePeers("cj-opt1", false); len(peers) != 0 {
-		t.Fatalf("isolated compare-judge option saw peers: %+v", peers)
+		t.Fatalf("isolated option saw peers: %+v", peers)
 	}
 
-	// P1 #16: implement-review where reviewer finishes without /publish/review.md
-	// still surfaces upstream impl unapplied patch in LeadAttention even though fix is held!
-	ir, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:   "implement-review",
-		Prefix: "ir",
+	// Gated implement-accept where impl finishes while accept is held
+	// still surfaces upstream impl unapplied patch in LeadAttention!
+	ia, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:   "implement-accept",
+		Prefix: "ia",
 		Run:    x.Run,
-		Task:   "FAKE_WRITE:ir.txt:done\nFAKE_RESULT:done",
+		Gate:   new(true),
+		Task:   "FAKE_WRITE:ia.txt:done\nFAKE_RESULT:done",
 	})
 	if err != nil {
-		t.Fatalf("spawn implement-review: %v", err)
+		t.Fatalf("spawn implement-accept: %v", err)
 	}
-	// Replace prompt overrides or wait for fake harness: fake harness ignores prose lines
-	// and executes FAKE_WRITE/FAKE_RESULT directives embedded in Task!
-	resIR, err := s.Wait(e.ctx, WaitRequest{IDs: []string{"ir-impl", "ir-review"}, All: true, TimeoutSeconds: 60})
-	if err != nil || resIR.TimedOut {
-		t.Fatalf("wait ir-impl + ir-review: %+v (%v)", resIR, err)
+	resIA, err := s.Wait(e.ctx, WaitRequest{IDs: []string{"ia-impl"}, All: true, TimeoutSeconds: 60})
+	if err != nil || resIA.TimedOut {
+		t.Fatalf("wait ia-impl: %+v (%v)", resIA, err)
 	}
-	vIR, err := e.api.Run(e.ctx, model.RunID(ir.Run), 0, 0)
+	vIA, err := e.api.Run(e.ctx, model.RunID(ia.Run), 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hasUnappliedImpl := false
-	for _, attn := range vIR.Run.LeadAttention() {
-		if attn.Agent == "ir-impl" && attn.Kind == model.AttnUnapplied {
+	for _, attn := range vIA.Run.LeadAttention() {
+		if attn.Agent == "ia-impl" && attn.Kind == model.AttnUnapplied {
 			hasUnappliedImpl = true
 		}
 	}
 	if !hasUnappliedImpl {
-		t.Fatalf("held ir-fix suppressed LeadAttention for unapplied ir-impl: %+v", vIR.Run.LeadAttention())
+		t.Fatalf("held ia-accept suppressed LeadAttention for unapplied ia-impl: %+v", vIA.Run.LeadAttention())
 	}
 	_ = context.Background()
 }
@@ -1043,8 +1041,8 @@ func TestV5ReviewFixes(t *testing.T) {
 }
 
 // TestV5SkipChecksFlowAndApplyGuard verifies that:
-//  1. implement-review with parallel Slices marks intermediate slices SkipChecks=true
-//     while leaving the downstream integrate task checked (SkipChecks=false).
+//  1. implement-accept with parallel Slices marks intermediate slices SkipChecks=true
+//     while leaving the downstream fused accept task checked (SkipChecks=false).
 //  2. Directly applying a SkipChecks=true task on a run with required checks fails
 //     without Force=true and succeeds with Force=true reporting BypassedChecks.
 func TestV5SkipChecksFlowAndApplyGuard(t *testing.T) {
@@ -1057,7 +1055,7 @@ func TestV5SkipChecksFlowAndApplyGuard(t *testing.T) {
 	s := openWorktree(e, e.repo, "skip-checks-lead")
 
 	prev, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "implement-review",
+		Flow:    "implement-accept",
 		Prefix:  "sc",
 		Task:    "parallel feature",
 		Preview: true,
@@ -1067,7 +1065,7 @@ func TestV5SkipChecksFlowAndApplyGuard(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("preview implement-review: %v", err)
+		t.Fatalf("preview implement-accept: %v", err)
 	}
 	byID := map[string]FlowTaskPreview{}
 	for _, tk := range prev.Tasks {
@@ -1076,8 +1074,8 @@ func TestV5SkipChecksFlowAndApplyGuard(t *testing.T) {
 	if !byID["sc-s1"].SkipChecks || !byID["sc-s2"].SkipChecks {
 		t.Fatalf("parallel slices must have SkipChecks=true: s1=%+v s2=%+v", byID["sc-s1"], byID["sc-s2"])
 	}
-	if byID["sc-integrate"].SkipChecks || byID["sc-fix"].SkipChecks {
-		t.Fatalf("integrate and fix must run checks (SkipChecks=false): integrate=%+v fix=%+v", byID["sc-integrate"], byID["sc-fix"])
+	if byID["sc-accept"].SkipChecks {
+		t.Fatalf("accept must run checks (SkipChecks=false): accept=%+v", byID["sc-accept"])
 	}
 
 	// Spawn a single SkipChecks=true writable task on a run with required check "test".

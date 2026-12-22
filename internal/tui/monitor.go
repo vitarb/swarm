@@ -146,6 +146,7 @@ var shortcuts = [][2]string{
 	{"Home   End", "Go to the start or end"},
 	{"PgUp   PgDn", "Move one page"},
 	{"s", "Sort Runs by activity, tokens or agents"},
+	{"o", "In Runs: toggle Open-only vs All runs"},
 	{"*", "Partial token usage · — means unreported"},
 	{"f", "Fleet in Runs · hosts in an active run"},
 	{"?   q", "Help or quit"},
@@ -155,7 +156,7 @@ var shortcuts = [][2]string{
 	{"g", "Hide or show the sidebar while agents work"},
 	{"h", "Open run history and waits"},
 	{"a", "Next question, failure or patch for review"},
-	{"r   0", "Go to Runs or resume following live work"},
+	{"r   0", "In Runs: cycle repo filter · in a run: Runs or Follow"},
 	{"HISTORY", ""},
 	{"Home", "Refresh waits and show the newest milestone"},
 	{"Enter", "Open evidence · ← → or Tab switches sources"},
@@ -195,6 +196,16 @@ func footer(s Snapshot, l layout, w int) string {
 	case s.Picking:
 		if len(s.Runs) > 0 {
 			keys = []string{"↑↓ Select", "Enter Open", "s Sort · " + s.PickerSort.label()}
+		}
+		if s.PickerOpenOnly {
+			keys = append(keys, "o All")
+		} else {
+			keys = append(keys, "o Open")
+		}
+		if s.PickerRepoLabel != "" {
+			keys = append(keys, "r Repo · "+truncPlain(s.PickerRepoLabel, 14))
+		} else if s.PickerRepoCount > 1 {
+			keys = append(keys, "r Repo")
 		}
 		keys = append(keys, "0 Follow")
 	case s.history.open:

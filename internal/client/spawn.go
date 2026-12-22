@@ -99,7 +99,7 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 		From: stripRunPrefixes(v.Run.ID, r.From), FromConflict: r.FromConflict,
 		Ref: stripRunPrefixes(v.Run.ID, r.Ref), OptionalRef: stripRunPrefixes(v.Run.ID, r.OptionalRef), Base: taskBase,
 		DiffBase: r.DiffBase, DiffInputs: diffInputs, InputFiles: inputFiles,
-		ReadOnly: r.ReadOnly, SkipChecks: r.SkipChecks, MaxChildren: r.MaxChildren,
+		ReadOnly: r.ReadOnly, SkipChecks: r.SkipChecks, MaxChildren: r.MaxChildren, ChildRole: r.ChildRole,
 		Resources: model.Resources{CPU: r.CPU, MemoryMiB: r.MemoryMiB, TimeoutSeconds: r.TimeoutSeconds},
 		Placement: model.Placement{Node: model.NodeID(r.Node), Labels: r.Labels},
 	}

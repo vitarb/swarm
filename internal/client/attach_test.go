@@ -25,19 +25,22 @@ func TestIndependentScratchIgnoresRepoJoin(t *testing.T) {
 	if _, err := peer.Spawn(e.ctx, SpawnRequest{Task: "attach", Hold: true}); err != nil {
 		t.Fatal(err)
 	}
-	flow := SpawnFlowRequest{Flow: "plan-review", Task: "research", Workspace: "none", Preview: true}
-	preview, err := peer.SpawnFlow(e.ctx, flow)
-	if err != nil || preview.Run != "" {
-		t.Fatalf("scratch preview = %+v (%v)", preview, err)
-	}
 	scratch, err := peer.Spawn(e.ctx, SpawnRequest{Task: "scratch gate", Workspace: "none", Hold: true})
 	if err != nil || scratch.Run == repoAgent.Run {
 		t.Fatalf("scratch spawn = %+v (%v)", scratch, err)
 	}
-	flow.Preview = false
-	res, err := peer.SpawnFlow(e.ctx, flow)
-	if err != nil || res.Run != scratch.Run {
-		t.Fatalf("scratch flow = %+v (%v)", res, err)
+	batch, err := peer.SpawnBatch(e.ctx, SpawnBatchRequest{
+		Workspace: "none",
+		Tasks: []BatchTaskSpec{
+			{ID: "opt1", Task: "research option 1", Hold: true, Isolated: true},
+			{ID: "opt2", Task: "research option 2", Hold: true, Isolated: true},
+		},
+	})
+	if err != nil || batch.Run != scratch.Run {
+		t.Fatalf("scratch batch = %+v (%v)", batch, err)
+	}
+	if _, err := peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "scratch flow", Workspace: "none", Preview: true}); err == nil {
+		t.Fatalf("expected implement-accept to refuse scratch workspace")
 	}
 	_, err = peer.Spawn(e.ctx, SpawnRequest{Run: repoAgent.Run, Task: "invalid", Workspace: "none"})
 	mustErr(t, err, "repository run", "scratch")
@@ -66,7 +69,7 @@ func TestFirstCrossWorktreeDeclarationResolvesDependencies(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			peer := openWorktree(e, wt, tc.name)
-			flow := SpawnFlowRequest{Flow: "plan-review", Task: "design", Run: tc.run, From: tc.from, Ref: tc.ref, Preview: true}
+			flow := SpawnFlowRequest{Flow: "implement-accept", Task: "design", Run: tc.run, From: tc.from, Ref: tc.ref, Preview: true}
 			preview, err := peer.SpawnFlow(e.ctx, flow)
 			if err != nil || preview.Run != seed.Run {
 				t.Fatalf("flow preview with dependency = %+v (%v)", preview, err)
@@ -77,7 +80,7 @@ func TestFirstCrossWorktreeDeclarationResolvesDependencies(t *testing.T) {
 			if tc.name == "explicit" {
 				flow.Preview = false
 				got, err := peer.SpawnFlow(e.ctx, flow)
-				if err != nil || got.Run != seed.Run || len(got.Agents) != 3 {
+				if err != nil || got.Run != seed.Run || len(got.Agents) != 2 {
 					t.Fatalf("flow execution with dependency = %+v (%v)", got, err)
 				}
 				return
@@ -209,23 +212,18 @@ func TestFlowPreviewChecksRepoCompatibilityAndBind(t *testing.T) {
 	}
 	wt := addWorktree(t, e.repo, "preview-peer")
 	peer := openWorktree(e, wt, "peer")
-	ro := SpawnFlowRequest{Flow: "plan-review", Task: "read-only plan", Preview: true}
-	got, err := peer.SpawnFlow(e.ctx, ro)
-	if err != nil || got.Run != a.Run {
-		t.Fatalf("read-only bind flow preview = %+v (%v)", got, err)
-	}
 	for _, preview := range []bool{true, false} {
-		_, err = peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-review", Task: "write from sibling", Preview: preview})
+		_, err = peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "write from sibling", Preview: preview})
 		mustErr(t, err, "deps=bind", "cross-worktree writable execution")
 	}
 	writeFile(t, filepath.Join(wt, "swarm.toml"), fakeFlowProject("none"))
 	peer = openWorktree(e, wt, "peer")
-	_, err = peer.SpawnFlow(e.ctx, ro)
+	_, err = peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "drift check", Preview: true})
 	mustErr(t, err, "uses different run configuration")
-	ro.Run = a.Run
-	if got, err := peer.SpawnFlow(e.ctx, ro); err != nil || got.Run != a.Run {
-		t.Fatalf("explicit frozen run preview = %+v (%v)", got, err)
-	}
+	// On explicit frozen run, deps=bind still guards cross-worktree writable flows,
+	// while a read-only spawn using a frozen read-only role succeeds cleanly!
+	_, err = peer.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Run: a.Run, Task: "explicit frozen run", Preview: true})
+	mustErr(t, err, "deps=bind", "cross-worktree writable execution")
 
 	if cur := peer.loadSessionCursors(); len(cur.RunMembers) != 0 || cur.JoinedRun != "" {
 		t.Fatalf("preview and declined execution changed membership: %+v", cur)

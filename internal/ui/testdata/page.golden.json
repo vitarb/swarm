@@ -2,6 +2,7 @@
   "run": {
     "id": "r-261208-101500-abcd",
     "repo": "demo",
+    "repo_label": "demo",
     "session": "s1",
     "title": "Speed up the parser",
     "status": "open",

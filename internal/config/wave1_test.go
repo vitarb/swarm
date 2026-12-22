@@ -7,6 +7,15 @@ import (
 )
 
 func TestBuiltInFlowRegistryAndPresetStepValidation(t *testing.T) {
+	if len(BuiltInFlowSpecs) != 2 || len(BuiltInFlows) != 2 {
+		t.Fatalf("expected 2 built-in flows, got specs=%d names=%v", len(BuiltInFlowSpecs), BuiltInFlows)
+	}
+	for _, removed := range []string{"plan-review", "implement-review", "compare-judge", "scout-build"} {
+		if _, ok := BuiltInFlowByName(removed); ok {
+			t.Fatalf("removed flow %q still present in BuiltInFlowSpecs", removed)
+		}
+	}
+
 	spec, ok := BuiltInFlowByName("implement-accept")
 	if !ok {
 		t.Fatal("implement-accept missing from BuiltInFlowSpecs")
@@ -14,23 +23,35 @@ func TestBuiltInFlowRegistryAndPresetStepValidation(t *testing.T) {
 	if spec.DefaultGate {
 		t.Fatalf("implement-accept DefaultGate = true, want false")
 	}
-	if spec.ScratchOK {
-		t.Fatalf("implement-accept ScratchOK = true, want false")
-	}
 
-	// Reject unknown step keys inside [flows.<name>].roles.
+	// Reject unknown/obsolete step keys inside [flows.<name>].roles.
 	dir := t.TempDir()
 	proj := dir + "/swarm.toml"
-	if err := os.WriteFile(proj, []byte(`
+	for _, badStep := range []string{"review", "integrate"} {
+		if err := os.WriteFile(proj, []byte(`
 [flows.bad-accept]
 flow = "implement-accept"
-roles = { review = "reviewer" }
+roles = { `+badStep+` = "worker" }
 `), 0o644); err != nil {
-		t.Fatal(err)
+			t.Fatal(err)
+		}
+		_, err := Load(Options{ProjectFile: proj})
+		if err == nil || !strings.Contains(err.Error(), `has no step "`+badStep+`"`) {
+			t.Fatalf("expected invalid step error for %q in implement-accept preset, got: %v", badStep, err)
+		}
 	}
-	_, err := Load(Options{ProjectFile: proj})
-	if err == nil || !strings.Contains(err.Error(), `has no step "review"`) {
-		t.Fatalf("expected invalid step error for implement-accept preset, got: %v", err)
+
+	// Reject obsolete flow names in [flows.<name>].
+	for _, badFlow := range []string{"plan-review", "implement-review", "compare-judge"} {
+		if err := os.WriteFile(proj, []byte(`
+[flows.legacy]
+flow = "`+badFlow+`"
+`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(Options{ProjectFile: proj}); err == nil {
+			t.Fatalf("expected error for obsolete flow %q in preset", badFlow)
+		}
 	}
 
 	// Accept valid implement-accept preset step keys.
@@ -38,7 +59,7 @@ roles = { review = "reviewer" }
 [flows.fast-accept]
 flow = "implement-accept"
 gate = false
-roles = { impl = "worker", integrate = "worker", accept = "architect" }
+roles = { impl = "worker", accept = "architect" }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +71,7 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 	if !ok {
 		t.Fatal("implement-concurrent missing from BuiltInFlowSpecs")
 	}
-	if cspec.DefaultGate || cspec.ScratchOK {
-		t.Fatalf("implement-concurrent flags = (gate=%v, scratch=%v), want (false, false)", cspec.DefaultGate, cspec.ScratchOK)
+	if cspec.DefaultGate {
+		t.Fatalf("implement-concurrent DefaultGate = true, want false")
 	}
 }

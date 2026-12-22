@@ -369,7 +369,10 @@ type SpawnRequest struct {
 	SkipChecks bool `json:"skip_checks,omitempty"`
 	// MaxChildren lets the agent delegate to that many agents of its own.
 	// Pointer preserves explicit 0 over a role's max_children > 0.
-	MaxChildren    *int              `json:"max_children,omitempty"`
+	MaxChildren *int `json:"max_children,omitempty"`
+	// ChildRole is the default role inherited by agent children when they omit
+	// role and harness (propagated to delegating sub-leads when omitted).
+	ChildRole      string            `json:"child_role,omitempty"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 	CPU            float64           `json:"cpu,omitempty"`
 	MemoryMiB      int               `json:"memory_mib,omitempty"`
@@ -438,7 +441,8 @@ type FlowResources struct {
 	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
 }
 
-// FlowSlice is one parallel worker, reviewer, or comparison option slice in SpawnFlowRequest.
+// FlowSlice is one parallel worker slice (implement-accept) or advisory work
+// item (implement-concurrent) in SpawnFlowRequest.
 type FlowSlice struct {
 	ID             string  `json:"id,omitempty"`
 	Task           string  `json:"task"`
@@ -451,8 +455,8 @@ type FlowSlice struct {
 	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
 }
 
-// SpawnFlowRequest expands a built-in DAG flow (plan-review, implement-review,
-// implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset into an atomic batch.
+// SpawnFlowRequest expands a built-in DAG recipe (implement-accept,
+// implement-concurrent) or [flows.<name>] preset into an atomic batch.
 type SpawnFlowRequest struct {
 	Dir            string                   `json:"dir,omitempty"`
 	Session        string                   `json:"session,omitempty"`

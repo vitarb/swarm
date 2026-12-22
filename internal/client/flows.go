@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/config"
@@ -125,8 +126,8 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		}
 	}
 
-	if r.Workspace == "none" && !meta.ScratchOK {
-		return nil, fmt.Errorf("flow %q requires a repository checkout and cannot run with workspace: \"none\"", baseName)
+	if r.Workspace == "none" {
+		return nil, fmt.Errorf("flow %q requires a repository checkout and cannot run with workspace: \"none\" (use spawn_agent or spawn_agents for scratch runs)", baseName)
 	}
 
 	// Validate slices up front.
@@ -167,7 +168,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		return nil, err
 	}
 	target := targetInfo.view
-	if target != nil && target.Run.Spec.Workspace.Scratch && !meta.ScratchOK {
+	if target != nil && target.Run.Spec.Workspace.Scratch {
 		return nil, fmt.Errorf("flow %q requires a repository run, but target run %s is a scratch run", baseName, target.Run.ID)
 	}
 
@@ -193,26 +194,18 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		prefix = pickFlowPrefix(meta.ShortPrefix, target, views)
 	}
 
-	// Build expanded DAG tasks. For sliced implement-accept, omit the separate
-	// serial integrate step by default and fuse mechanical merging directly into
-	// writable accept unless the caller/preset explicitly configured integrate
-	// (via roles.integrate or step_resources.integrate).
-	hasIntStepRes := false
-	if ir, ok := r.StepResources["integrate"]; ok && (ir.CPU > 0 || ir.MemoryMiB > 0 || ir.TimeoutSeconds > 0) {
-		hasIntStepRes = true
-	}
-	separateIntegrate := mergedRoles["integrate"] != "" || hasIntStepRes
+	// Build expanded DAG tasks. Sliced implement-accept is always fused
+	// directly into writable accept with from_conflict="ref".
 	tasks, roleWarnings, err := buildFlowTasks(meta, flowBuildArgs{
-		Prefix:            prefix,
-		Task:              strings.TrimSpace(r.Task),
-		Slices:            r.Slices,
-		Roles:             mergedRoles,
-		AvailRoles:        availRoles,
-		StepResources:     r.StepResources,
-		Gate:              gate,
-		SeparateIntegrate: separateIntegrate,
-		From:              r.From,
-		Ref:               r.Ref,
+		Prefix:        prefix,
+		Task:          strings.TrimSpace(r.Task),
+		Slices:        r.Slices,
+		Roles:         mergedRoles,
+		AvailRoles:    availRoles,
+		StepResources: r.StepResources,
+		Gate:          gate,
+		From:          r.From,
+		Ref:           r.Ref,
 	})
 	if err != nil {
 		return nil, err
@@ -247,6 +240,14 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	if nodes, nerr := s.api.Nodes(ctx); nerr == nil && len(nodes) > 0 {
 		leases, _ := s.api.Leases(ctx)
 		warnings = append(warnings, gpuFlowWarnings(resolved, nodes, leases, r.Lease, model.RunID(targetRunID))...)
+		if r.Preview && baseName == "implement-accept" {
+			econCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			econ, eerr := s.api.Economics(econCtx, model.RunID(targetRunID), s.repoKey)
+			cancel()
+			if eerr == nil && econ != nil {
+				warnings = append(warnings, previewCapacityWarnings(resolved, nodes, econ)...)
+			}
+		}
 	}
 
 	budgetKnown := target != nil || targetSpec.Policy.MaxTasks > 0
@@ -392,16 +393,15 @@ func pickFlowPrefix(short string, target *api.RunView, views []*api.RunView) str
 }
 
 type flowBuildArgs struct {
-	Prefix            string
-	Task              string
-	Slices            []FlowSlice
-	Roles             map[string]string
-	AvailRoles        map[string]model.RoleSpec
-	StepResources     map[string]FlowResources
-	Gate              bool
-	SeparateIntegrate bool
-	From              []string
-	Ref               []string
+	Prefix        string
+	Task          string
+	Slices        []FlowSlice
+	Roles         map[string]string
+	AvailRoles    map[string]model.RoleSpec
+	StepResources map[string]FlowResources
+	Gate          bool
+	From          []string
+	Ref           []string
 }
 
 func resolveFlowRole(step, defaultRole string, defaultRO bool, explicit string, avail map[string]model.RoleSpec, warn *[]string) (role string, ro *bool, err error) {
@@ -444,16 +444,10 @@ func buildFlowTasks(meta config.BuiltInFlowSpec, a flowBuildArgs) ([]BatchTaskSp
 	var tasks []BatchTaskSpec
 	var err error
 	switch meta.Name {
-	case "plan-review":
-		tasks, err = buildPlanReviewFlow(a, &warnings)
-	case "implement-review":
-		tasks, err = buildImplementReviewFlow(a, &warnings)
 	case "implement-accept":
 		tasks, err = buildImplementAcceptFlow(a, &warnings)
 	case "implement-concurrent":
 		tasks, err = buildImplementConcurrentFlow(a, &warnings)
-	case "compare-judge":
-		tasks, err = buildCompareJudgeFlow(a, &warnings)
 	default:
 		return nil, nil, fmt.Errorf("unsupported built-in flow %q", meta.Name)
 	}
@@ -468,170 +462,17 @@ func flowTaskID(prefix, suffix string) (string, error) {
 	return id, nil
 }
 
-func buildPlanReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	planID, err := flowTaskID(a.Prefix, "plan")
-	if err != nil {
-		return nil, err
-	}
-	reviseID, err := flowTaskID(a.Prefix, "revise")
-	if err != nil {
-		return nil, err
-	}
-	planRole, planRO, err := resolveFlowRole("plan", "architect", true, a.Roles["plan"], a.AvailRoles, warn)
-	if err != nil {
-		return nil, err
-	}
-	reviseRole, reviseRO, err := resolveFlowRole("revise", "architect", true, a.Roles["revise"], a.AvailRoles, warn)
-	if err != nil {
-		return nil, err
-	}
-
-	tasks := []BatchTaskSpec{
-		{
-			ID:       planID,
-			Title:    titleOf("Plan: " + a.Task),
-			Role:     planRole,
-			Stage:    "plan",
-			Track:    a.Prefix,
-			ReadOnly: planRO,
-			From:     slices.Clone(a.From),
-			Ref:      slices.Clone(a.Ref),
-			Task: fmt.Sprintf(
-				"Author a concrete, verifiable engineering plan for the task below.\n"+
-					"Write the full plan to /publish/plan.md (architecture, affected files, edge cases, acceptance criteria, and verification steps), and end with a concise summary.\n\n"+
-					"Task:\n%s",
-				a.Task,
-			),
-		},
-	}
-
-	var reviewIDs []string
-	if len(a.Slices) == 0 {
-		revID, err := flowTaskID(a.Prefix, "review")
-		if err != nil {
-			return nil, err
-		}
-		revRole, revRO, err := resolveFlowRole("review", "reviewer", true, a.Roles["review"], a.AvailRoles, warn)
-		if err != nil {
-			return nil, err
-		}
-		reviewIDs = append(reviewIDs, revID)
-		tasks = append(tasks, BatchTaskSpec{
-			ID:       revID,
-			Title:    titleOf("Review plan: " + a.Task),
-			Role:     revRole,
-			Stage:    "review",
-			Track:    a.Prefix,
-			ReadOnly: revRO,
-			Ref:      append([]string{planID}, a.Ref...),
-			Task: fmt.Sprintf(
-				"Critically audit the plan produced by %s against the repository and task requirements.\n"+
-					"Read /inputs/%s/plan.md (fallback: /inputs/%s/result.md). If the plan evidence is missing or empty, REFUSE approval and report exactly what is missing.\n"+
-					"Write severity-ranked findings (P0/P1/P2 with concrete fixes) and an explicit final verdict line (VERDICT: APPROVE or VERDICT: REVISE) to /publish/review.md.\n\n"+
-					"Task:\n%s",
-				planID, planID, planID, a.Task,
-			),
-		})
-	} else {
-		for i, sl := range a.Slices {
-			suf := sl.ID
-			if suf == "" {
-				suf = "review-" + strconv.Itoa(i+1)
-			}
-			revID, err := flowTaskID(a.Prefix, suf)
-			if err != nil {
-				return nil, err
-			}
-			expRole := sl.Role
-			if expRole == "" {
-				expRole = a.Roles["review"]
-			}
-			revRole, revRO, err := resolveFlowRole("review", "reviewer", true, expRole, a.AvailRoles, warn)
-			if err != nil {
-				return nil, err
-			}
-			reviewIDs = append(reviewIDs, revID)
-			tasks = append(tasks, BatchTaskSpec{
-				ID:             revID,
-				Title:          titleOf("Review (" + suf + "): " + sl.Task),
-				Role:           revRole,
-				Stage:          "review",
-				Track:          a.Prefix,
-				Isolated:       true, // independent reviewers must not bias each other
-				ReadOnly:       revRO,
-				Harness:        sl.Harness,
-				Model:          sl.Model,
-				Effort:         sl.Effort,
-				CPU:            sl.CPU,
-				MemoryMiB:      sl.MemoryMiB,
-				TimeoutSeconds: sl.TimeoutSeconds,
-				Ref:            append([]string{planID}, a.Ref...),
-				Task: fmt.Sprintf(
-					"Critically audit the plan produced by %s with the specific review focus below.\n"+
-						"Read /inputs/%s/plan.md (fallback: /inputs/%s/result.md). If the plan evidence is missing or empty, REFUSE approval and report what is missing.\n"+
-						"Write severity-ranked findings and an explicit final verdict line (VERDICT: APPROVE or VERDICT: REVISE) to /publish/review.md.\n\n"+
-						"Review focus:\n%s\n\nOverall task:\n%s",
-					planID, planID, planID, sl.Task, a.Task,
-				),
-			})
-		}
-	}
-
-	var reviewPaths []string
-	for _, id := range reviewIDs {
-		reviewPaths = append(reviewPaths, fmt.Sprintf("/inputs/%s/review.md (fallback: /inputs/%s/result.md)", id, id))
-	}
-	reviseRefs := append([]string{planID}, reviewIDs...)
-	reviseRefs = append(reviseRefs, a.Ref...)
-	tasks = append(tasks, BatchTaskSpec{
-		ID:       reviseID,
-		Title:    titleOf("Revise plan: " + a.Task),
-		Role:     reviseRole,
-		Stage:    "revise",
-		Track:    a.Prefix,
-		Hold:     a.Gate,
-		ReadOnly: reviseRO,
-		Ref:      reviseRefs,
-		Task: fmt.Sprintf(
-			"Revise the plan from /inputs/%s/plan.md (fallback: /inputs/%s/result.md) to address every valid finding from %s.\n"+
-				"Write the updated standalone plan to /publish/plan.md and summarize every resolved finding or justified pushback.\n\n"+
-				"Task:\n%s",
-			planID, planID, strings.Join(reviewPaths, ", "), a.Task,
-		),
-	})
-	return tasks, nil
-}
-
-func buildImplementReviewFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	return buildCodeDeliveryChain(a, warn)
-}
-
 func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	useSeparateIntegrate := len(a.Slices) > 0 && a.SeparateIntegrate
-	downstreamLabel := "accept"
-	if useSeparateIntegrate {
-		downstreamLabel = "integrate"
-	}
-	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, downstreamLabel, warn)
+	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, "accept", warn)
 	if err != nil {
 		return nil, err
 	}
 
-	var acceptFrom []string
-	var acceptFromConflict string
-	fused := len(a.Slices) > 0 && !useSeparateIntegrate
-	if useSeparateIntegrate {
-		intTask, err := buildIntegrateTask(a, outIDs, buildRefs, warn)
-		if err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, intTask)
-		acceptFrom = []string{intTask.ID}
-	} else if fused {
-		acceptFrom = outIDs
+	fused := len(a.Slices) > 0
+	acceptFrom := outIDs
+	acceptFromConflict := ""
+	if fused {
 		acceptFromConflict = "ref"
-	} else {
-		acceptFrom = outIDs
 	}
 
 	acceptID, err := flowTaskID(a.Prefix, "accept")
@@ -692,13 +533,12 @@ func buildImplementAcceptFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec,
 
 func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
 	for i, sl := range a.Slices {
-		if sl.Role != "" || sl.Harness != "" || sl.Model != "" || sl.Effort != "" ||
-			sl.CPU != 0 || sl.MemoryMiB != 0 || sl.TimeoutSeconds != 0 {
+		if sl.Role != "" || sl.Harness != "" || sl.Model != "" || sl.Effort != "" {
 			label := sl.ID
 			if label == "" {
 				label = fmt.Sprintf("slices[%d]", i)
 			}
-			return nil, fmt.Errorf("implement-concurrent slice %q cannot override role, harness, model, effort, or resources; configure child execution defaults via roles.impl and step_resources.impl", label)
+			return nil, fmt.Errorf("implement-concurrent slice %q cannot override role, harness, model, or effort; configure child execution defaults via roles.impl", label)
 		}
 	}
 	ownerID, err := flowTaskID(a.Prefix, "owner")
@@ -736,23 +576,40 @@ func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskS
 	if childRole != "" {
 		roleField = fmt.Sprintf(`"role": %q, `, childRole)
 	}
-	var sliceHint strings.Builder
+	var ownerSliceHint, reqSliceHint strings.Builder
 	if len(a.Slices) > 0 {
-		sliceHint.WriteString("\nSuggested independent work items (delegate or absorb directly as appropriate):\n")
+		ownerSliceHint.WriteString("\nSuggested independent work items (advisory only—no children exist until you declare them; delegate or absorb directly as appropriate):\n")
+		reqSliceHint.WriteString("\nWork items to verify completeness against:\n")
 		for i, sl := range a.Slices {
 			id := sl.ID
 			if id == "" {
 				id = fmt.Sprintf("slice-%d", i+1)
 			}
-			fmt.Fprintf(&sliceHint, "- %s: %s\n", id, sl.Task)
+			var resParts []string
+			if sl.CPU > 0 {
+				resParts = append(resParts, fmt.Sprintf("cpu=%g", sl.CPU))
+			}
+			if sl.MemoryMiB > 0 {
+				resParts = append(resParts, fmt.Sprintf("memory_mib=%d", sl.MemoryMiB))
+			}
+			if sl.TimeoutSeconds > 0 {
+				resParts = append(resParts, fmt.Sprintf("timeout_seconds=%d", sl.TimeoutSeconds))
+			}
+			if len(resParts) > 0 {
+				fmt.Fprintf(&ownerSliceHint, "- %s [suggested resources: %s]: %s\n", id, strings.Join(resParts, ", "), sl.Task)
+			} else {
+				fmt.Fprintf(&ownerSliceHint, "- %s: %s\n", id, sl.Task)
+			}
+			fmt.Fprintf(&reqSliceHint, "- %s: %s\n", id, sl.Task)
 		}
 	}
 	prompt := fmt.Sprintf(
 		"## Delegation Target\n"+
+			"- Before batch-delegating, check `swarm status --json` (`budget.effective_child_allowance`) to size fan-out within live run headroom.\n"+
 			"- For genuinely independent subsystems, you may batch-delegate up to %d children via `swarm plan --file /tmp/children.json` with `{\"tasks\": [{\"id\": ..., %s\"skip_checks\": true%s, \"task\": ...}]}` (omitted child role/resources inherit your configured child defaults automatically).\n"+
 			"- If requirements are small or tightly coupled in the same shared files, implement them directly in `/workspace` without spawning children.\n"+
 			"- When delegating, include the relevant original requirements verbatim (never drop invariants) and keep final cross-boundary integration and requirement-by-requirement verification in `/workspace`.\n%s\n%s",
-		maxChildren, roleField, childResHint, sliceHint.String(), a.Task,
+		maxChildren, roleField, childResHint, ownerSliceHint.String(), a.Task,
 	)
 	hasFinalize := a.Roles["finalize"] != ""
 	ownerTask := BatchTaskSpec{
@@ -794,7 +651,7 @@ func buildImplementConcurrentFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskS
 				"2. Audit test honesty: reject or replace sleeps, loosened assertions, or skipped paths that mask real concurrency or durability defects.\n"+
 				"3. Restraint: if a subsystem is already sound and meets every requirement cleanly, leave it untouched. If everything passes with no real defects, make zero edits and report PASS concisely.\n"+
 				"4. When you find concrete defects or missing paths, fix root causes directly, strengthen targeted deterministic regression tests, and run required verification once before reporting.\n%s\n## Task Requirements\n%s",
-			ownerID, ownerID, sliceHint.String(), a.Task,
+			ownerID, ownerID, reqSliceHint.String(), a.Task,
 		)
 		tasks = append(tasks, BatchTaskSpec{
 			ID:       finID,
@@ -897,205 +754,6 @@ func buildCodeBuilders(a flowBuildArgs, downstreamLabel string, warn *[]string) 
 		})
 	}
 	return tasks, outIDs, buildRefs, sliceSpecs, nil
-}
-
-func buildIntegrateTask(a flowBuildArgs, workerIDs, buildRefs []string, warn *[]string) (BatchTaskSpec, error) {
-	intID, err := flowTaskID(a.Prefix, "integrate")
-	if err != nil {
-		return BatchTaskSpec{}, err
-	}
-	intRole, intRO, err := resolveFlowRole("integrate", "worker", false, a.Roles["integrate"], a.AvailRoles, warn)
-	if err != nil {
-		return BatchTaskSpec{}, err
-	}
-	return BatchTaskSpec{
-		ID:           intID,
-		Title:        titleOf("Integrate: " + a.Task),
-		Role:         intRole,
-		Stage:        "integrate",
-		Track:        a.Prefix,
-		ReadOnly:     intRO,
-		From:         workerIDs,
-		FromConflict: "ref",
-		Ref:          buildRefs,
-		Task: fmt.Sprintf(
-			"Integrate the parallel slices (%s) cleanly. If any slice was demoted to /inputs/<id>/diff.patch due to merge conflicts, reconcile all of its changes (including non-conflicting files) carefully.\n"+
-				"Run end-to-end verification tests across all integrated changes and summarize the final diff and test results.\n\nOverall task:\n%s",
-			strings.Join(workerIDs, ", "), a.Task,
-		),
-	}, nil
-}
-
-// buildCodeUnits builds the single-impl or parallel-slices + integrate prefix
-// used by implement-review.
-func buildCodeUnits(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, string, []string, []builtSliceSpec, error) {
-	tasks, outIDs, buildRefs, sliceSpecs, err := buildCodeBuilders(a, "integrate", warn)
-	if err != nil {
-		return nil, "", nil, nil, err
-	}
-	if len(a.Slices) == 0 {
-		return tasks, outIDs[0], buildRefs, sliceSpecs, nil
-	}
-	intTask, err := buildIntegrateTask(a, outIDs, buildRefs, warn)
-	if err != nil {
-		return nil, "", nil, nil, err
-	}
-	tasks = append(tasks, intTask)
-	return tasks, intTask.ID, buildRefs, sliceSpecs, nil
-}
-
-// buildCodeDeliveryChain builds the build -> [integrate] -> review ->
-// gated-fix chain used by implement-review.
-func buildCodeDeliveryChain(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	reviewID, err := flowTaskID(a.Prefix, "review")
-	if err != nil {
-		return nil, err
-	}
-	fixID, err := flowTaskID(a.Prefix, "fix")
-	if err != nil {
-		return nil, err
-	}
-
-	tasks, buildOutID, buildRefs, _, err := buildCodeUnits(a, warn)
-	if err != nil {
-		return nil, err
-	}
-
-	revRole, revRO, err := resolveFlowRole("review", "reviewer", true, a.Roles["review"], a.AvailRoles, warn)
-	if err != nil {
-		return nil, err
-	}
-	tasks = append(tasks, BatchTaskSpec{
-		ID:       reviewID,
-		Title:    titleOf("Review: " + a.Task),
-		Role:     revRole,
-		Stage:    "review",
-		Track:    a.Prefix,
-		ReadOnly: revRO,
-		From:     []string{buildOutID},
-		Ref:      buildRefs,
-		Task: fmt.Sprintf(
-			"Review the implementation from %s.\n"+
-				"Inspect /workspace, /inputs/%s/diff.patch (when present), and /inputs/%s/result.md. If implementation evidence is missing or empty, REFUSE approval and state what is missing.\n"+
-				"Run relevant checks/tests read-only if needed without modifying /workspace. Write severity-ranked findings and an explicit final verdict line (VERDICT: APPROVE or VERDICT: REVISE) to /publish/review.md.\n\n"+
-				"Task:\n%s",
-			buildOutID, buildOutID, buildOutID, a.Task,
-		),
-	})
-
-	fixRole, fixRO, err := resolveFlowRole("fix", "worker", false, a.Roles["fix"], a.AvailRoles, warn)
-	if err != nil {
-		return nil, err
-	}
-	fixRefs := append([]string{reviewID}, buildRefs...)
-	tasks = append(tasks, BatchTaskSpec{
-		ID:       fixID,
-		Title:    titleOf("Fix findings: " + a.Task),
-		Role:     fixRole,
-		Stage:    "fix",
-		Track:    a.Prefix,
-		Hold:     a.Gate,
-		ReadOnly: fixRO,
-		From:     []string{buildOutID},
-		Ref:      fixRefs,
-		Task: fmt.Sprintf(
-			"Read /inputs/%s/review.md (fallback: /inputs/%s/result.md) and fix every valid finding cleanly.\n"+
-				"Re-run relevant tests and verification, and summarize each finding addressed.\n\n"+
-				"Task:\n%s",
-			reviewID, reviewID, a.Task,
-		),
-	})
-
-	return tasks, nil
-}
-
-func buildCompareJudgeFlow(a flowBuildArgs, warn *[]string) ([]BatchTaskSpec, error) {
-	slicesIn := a.Slices
-	if len(slicesIn) == 1 {
-		return nil, errors.New("compare-judge requires at least 2 slices (or omit slices for 2 default options)")
-	}
-	if len(slicesIn) == 0 {
-		slicesIn = []FlowSlice{
-			{ID: "opt-1", Task: "Propose a pragmatic minimal-change approach optimizing for simplicity and low risk."},
-			{ID: "opt-2", Task: "Propose a clean target-state approach optimizing for long-term architecture and extensibility."},
-		}
-	}
-
-	var tasks []BatchTaskSpec
-	optIDs := make([]string, 0, len(slicesIn))
-	for i, sl := range slicesIn {
-		suf := sl.ID
-		if suf == "" {
-			suf = "opt-" + strconv.Itoa(i+1)
-		}
-		oid, err := flowTaskID(a.Prefix, suf)
-		if err != nil {
-			return nil, err
-		}
-		expRole := sl.Role
-		if expRole == "" {
-			expRole = a.Roles["option"]
-		}
-		optRole, optRO, err := resolveFlowRole("option", "architect", true, expRole, a.AvailRoles, warn)
-		if err != nil {
-			return nil, err
-		}
-		optIDs = append(optIDs, oid)
-		tasks = append(tasks, BatchTaskSpec{
-			ID:             oid,
-			Title:          titleOf("Option (" + suf + "): " + sl.Task),
-			Role:           optRole,
-			Stage:          "option",
-			Track:          a.Prefix,
-			Isolated:       true, // independent options must not cross-contaminate via peers
-			ReadOnly:       optRO,
-			Harness:        sl.Harness,
-			Model:          sl.Model,
-			Effort:         sl.Effort,
-			CPU:            sl.CPU,
-			MemoryMiB:      sl.MemoryMiB,
-			TimeoutSeconds: sl.TimeoutSeconds,
-			From:           slices.Clone(a.From),
-			Ref:            slices.Clone(a.Ref),
-			Task: fmt.Sprintf(
-				"Independently develop your proposal for the task below using the specific angle given.\n"+
-					"Write your complete proposal (design, tradeoffs, risks, and concrete steps) to /publish/proposal.md and summarize concisely.\n\n"+
-					"Angle:\n%s\n\nTask:\n%s",
-				sl.Task, a.Task,
-			),
-		})
-	}
-
-	judgeID, err := flowTaskID(a.Prefix, "judge")
-	if err != nil {
-		return nil, err
-	}
-	judgeRole, judgeRO, err := resolveFlowRole("judge", "reviewer", true, a.Roles["judge"], a.AvailRoles, warn)
-	if err != nil {
-		return nil, err
-	}
-	var propPaths []string
-	for _, id := range optIDs {
-		propPaths = append(propPaths, fmt.Sprintf("/inputs/%s/proposal.md (fallback: /inputs/%s/result.md)", id, id))
-	}
-	judgeRefs := append(slices.Clone(optIDs), a.Ref...)
-	tasks = append(tasks, BatchTaskSpec{
-		ID:       judgeID,
-		Title:    titleOf("Judge options: " + a.Task),
-		Role:     judgeRole,
-		Stage:    "judge",
-		Track:    a.Prefix,
-		ReadOnly: judgeRO,
-		Ref:      judgeRefs,
-		Task: fmt.Sprintf(
-			"Compare all proposals objectively: %s.\n"+
-				"If any option's proposal evidence is missing or empty, refuse to declare a winner for missing evidence and report what is absent.\n"+
-				"Write a decisive comparison matrix, explicit recommendation, and concrete acceptance criteria to /publish/verdict.md.\n\n"+
-				"Task:\n%s",
-			strings.Join(propPaths, ", "), a.Task,
-		),
-	})
-	return tasks, nil
 }
 
 func validateFlowResources(scope string, res FlowResources) error {
@@ -1279,8 +937,8 @@ func specSingleFamily(sp model.TaskSpec) string {
 	return fam
 }
 
-// crossFamilyWarnings warns when a review, judge, or finalize step resolves to
-// the same model family as its upstream producer task(s).
+// crossFamilyWarnings warns when an accept, finalize, review, or judge step
+// resolves to the same model family as its upstream producer task(s).
 func crossFamilyWarnings(specs []model.TaskSpec) []string {
 	byID := make(map[model.TaskID]model.TaskSpec, len(specs))
 	for _, sp := range specs {
@@ -1289,7 +947,7 @@ func crossFamilyWarnings(specs []model.TaskSpec) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, sp := range specs {
-		if sp.Stage != "review" && sp.Stage != "judge" && sp.Stage != "finalize" {
+		if sp.Stage != "accept" && sp.Stage != "finalize" && sp.Stage != "review" && sp.Stage != "judge" {
 			continue
 		}
 		vfam := specSingleFamily(sp)
@@ -1301,7 +959,7 @@ func crossFamilyWarnings(specs []model.TaskSpec) []string {
 			if !ok {
 				continue
 			}
-			if up.Stage != "build" && up.Stage != "plan" && up.Stage != "option" && up.Stage != "accept" && up.Stage != "integrate" {
+			if up.Stage != "build" && up.Stage != "accept" {
 				continue
 			}
 			ufam := specSingleFamily(up)
@@ -1455,6 +1113,112 @@ func gpuFlowWarnings(specs []model.TaskSpec, nodes []api.NodeView, leases []api.
 		}
 	}
 	return out
+}
+
+// previewCapacityWarnings emits bounded, preview-only capacity advice when a
+// homogeneous parallel local Pi build wave exceeds bounded warm free slots
+// reported by /v1/economics. Abstains on unknown occupancy, queues, mixed
+// cohorts, or wildcard selectors, and caps per-node contribution by shared
+// harness headroom so aliases never double-count.
+func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ *api.EconomicsResponse) []string {
+	if econ == nil || len(econ.Candidates) == 0 {
+		return nil
+	}
+	var builds []model.TaskSpec
+	for _, sp := range specs {
+		if sp.Stage == "build" && sp.Kind == model.KindAgent {
+			builds = append(builds, sp)
+		}
+	}
+	if len(builds) < 2 {
+		return nil
+	}
+	first := builds[0]
+	if first.Harness != "pi" {
+		return nil
+	}
+	wantKey := func(sp model.TaskSpec) string {
+		if len(sp.Models) > 0 {
+			return strings.Join(sp.Models, ",")
+		}
+		return sp.Model
+	}
+	cohortKey := wantKey(first)
+	if cohortKey == "" || strings.Contains(cohortKey, "*") {
+		return nil
+	}
+	for _, sp := range builds[1:] {
+		if sp.Harness != "pi" || wantKey(sp) != cohortKey || sp.Placement.Node != first.Placement.Node || !maps.Equal(sp.Placement.Labels, first.Placement.Labels) {
+			return nil
+		}
+	}
+	cands := resolveFlowTaskCandidates(first, nodes)
+	if len(cands) == 0 {
+		return nil
+	}
+	type nodeModelKey struct {
+		node  string
+		model string
+	}
+	econByNM := make(map[nodeModelKey]api.CandidateEconomics, len(econ.Candidates))
+	for _, c := range econ.Candidates {
+		if c.Harness == "pi" && c.Locality == "local" {
+			econByNM[nodeModelKey{c.Node, c.Model}] = c
+		}
+	}
+	perNodeFree := map[string]int{}
+	perNodeHarnessCap := map[string]int{}
+	matchedReady := 0
+	seenNM := map[nodeModelKey]bool{}
+	for _, fc := range cands {
+		k := nodeModelKey{string(fc.node), fc.model}
+		if seenNM[k] {
+			continue
+		}
+		seenNM[k] = true
+		ce, ok := econByNM[k]
+		if !ok {
+			continue
+		}
+		capInfo := ce.Capacity
+		if capInfo.InferenceState != api.ModelReady {
+			continue
+		}
+		if (capInfo.InferenceBusy != nil && *capInfo.InferenceBusy == -1) || capInfo.InferenceQueued > 0 || capInfo.EffectiveFreeSlots == nil {
+			return nil
+		}
+		free := max(0, *capInfo.EffectiveFreeSlots)
+		if capInfo.InferenceSlots > 0 && capInfo.InferenceBusy != nil {
+			occ := max(*capInfo.InferenceBusy, capInfo.ActiveSwarmAttempts)
+			probeFree := max(0, capInfo.InferenceSlots-occ)
+			free = min(free, probeFree)
+		}
+		perNodeFree[k.node] += free
+		if capInfo.HarnessFreeSlots != nil {
+			hc := max(0, *capInfo.HarnessFreeSlots)
+			if prev, exists := perNodeHarnessCap[k.node]; !exists || hc < prev {
+				perNodeHarnessCap[k.node] = hc
+			}
+		}
+		matchedReady++
+	}
+	if matchedReady == 0 {
+		return nil
+	}
+	totalFree := 0
+	for n, f := range perNodeFree {
+		if hc, ok := perNodeHarnessCap[n]; ok && f > hc {
+			f = hc
+		}
+		totalFree += f
+	}
+	if len(builds) > totalFree {
+		return []string{fmt.Sprintf(
+			"capacity advice: %d parallel build slices exceed %d bounded warm local free slot(s) for %s (subject to CPU/memory and max_parallel caps); excess slices will queue",
+			len(builds), totalFree, cohortKey,
+		)}
+	}
+	return nil
 }
 
 func resolveFlowTaskCandidates(sp model.TaskSpec, nodes []api.NodeView) []flowCandidate {

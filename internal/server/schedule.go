@@ -220,8 +220,11 @@ func PlaceWithOptions(wants []Want, holds []Holding, nodes []Offer, maxConcurren
 		if picked.concrete != "" && picked.concrete != w.Model {
 			placedModel = picked.concrete
 		}
-		ev := buildPlacementEvidence(w, nodes, feasible, onlineCands, picked, ld)
+		ev := buildPlacementEvidence(w, nodes, feasible, len(fitCands), picked, ld)
 		if etaEv != nil && ev != nil {
+			ev.ShadowFitNode = etaEv.bestFit.cand.node.ID
+			ev.ShadowFitModel = etaEv.bestFit.cand.concrete
+			ev.ShadowFitS = etaEv.bestFit.etaS
 			if schedMode == "shadow" {
 				ev.ChosenPredictedS = etaEv.chosenScore.etaS
 				if etaEv.shouldWait {
@@ -264,7 +267,7 @@ func PlaceWithOptions(wants []Want, holds []Holding, nodes []Offer, maxConcurren
 
 // buildPlacementEvidence constructs a compact, deterministic decision-time
 // explanation of why picked was chosen and what alternatives were available.
-func buildPlacementEvidence(w Want, allNodes, feasible []Offer, onlineCands []candidate, picked candidate, ld *load) *api.PlacementRecord {
+func buildPlacementEvidence(w Want, allNodes, feasible []Offer, fitCount int, picked candidate, ld *load) *api.PlacementRecord {
 	chosenModel := picked.concrete
 	if chosenModel == "" {
 		chosenModel = w.Model
@@ -276,6 +279,7 @@ func buildPlacementEvidence(w Want, allNodes, feasible []Offer, onlineCands []ca
 		Node:        picked.node.ID,
 		Model:       chosenModel,
 		ExplicitPin: w.Placement.Node != "" && w.Pin == "",
+		FitCount:    fitCount,
 	}
 	altNodes := feasible
 	altWant := w
@@ -370,7 +374,6 @@ func buildPlacementEvidence(w Want, allNodes, feasible []Offer, onlineCands []ca
 		rec.Reason = "fallback"
 		rec.Summary = fmt.Sprintf("placed on %s", picked.node.ID)
 	}
-	_ = onlineCands
 	return rec
 }
 
@@ -455,19 +458,29 @@ func uniqueCandidateNodes(cands []candidate) []Offer {
 	return out
 }
 
+// compareCandidates defines the canonical deterministic tie-break ordering
+// among fitting candidates: residency tier (ready with free slot >
+// resident/loading/unprobed > sleeping), then candidate model preference order,
+// then node priority, then predecessor data locality, then lower load, node ID,
+// and concrete model. Shared by legacy bestCandidate and pickBestETAFit.
+func compareCandidates(w Want, ld *load, a, b candidate) int {
+	return cmp.Or(
+		-cmp.Compare(a.node.residencyTierConcrete(w.Harness, a.concrete, ld), b.node.residencyTierConcrete(w.Harness, b.concrete, ld)),
+		cmp.Compare(a.rank, b.rank),
+		-cmp.Compare(a.node.Info.Priority, b.node.Info.Priority),
+		-cmp.Compare(boolInt(a.node.ID == w.Near), boolInt(b.node.ID == w.Near)),
+		cmp.Compare(ld.level(a.node), ld.level(b.node)),
+		cmp.Compare(a.node.ID, b.node.ID),
+		cmp.Compare(a.concrete, b.concrete),
+	)
+}
+
 // Among candidates that fit, prefer model residency tier (ready with free slot >
 // resident/loading/unprobed > sleeping), then candidate model order, then node
 // priority, then predecessor data locality, then lower load and node ID.
 func bestCandidate(w Want, fit []candidate, ld *load) candidate {
 	return slices.MinFunc(fit, func(a, b candidate) int {
-		return cmp.Or(
-			-cmp.Compare(a.node.residencyTierConcrete(w.Harness, a.concrete, ld), b.node.residencyTierConcrete(w.Harness, b.concrete, ld)),
-			cmp.Compare(a.rank, b.rank),
-			-cmp.Compare(a.node.Info.Priority, b.node.Info.Priority),
-			-cmp.Compare(boolInt(a.node.ID == w.Near), boolInt(b.node.ID == w.Near)),
-			cmp.Compare(ld.level(a.node), ld.level(b.node)),
-			cmp.Compare(a.node.ID, b.node.ID),
-		)
+		return compareCandidates(w, ld, a, b)
 	})
 }
 

@@ -35,7 +35,7 @@ read_only = true
 [flows.gated-accept]
 flow = "implement-accept"
 gate = true
-roles = { impl = "worker", integrate = "worker", accept = "architect" }
+roles = { impl = "worker", accept = "architect" }
 `)
 	lead := openWorktree(e, e.repo, "lead-accept")
 
@@ -65,8 +65,8 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 		t.Fatalf("accept From = %v, want [%s %s]", acc.From, prev.Tasks[0].ID, prev.Tasks[1].ID)
 	}
 
-	// 1b. Explicit integrate role (via request or preset) retains separate integrate!
-	prevSepRole, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+	// 1b. Obsolete integrate role is rejected cleanly (implement-accept is always fused).
+	if _, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
 		Flow:    "implement-accept",
 		Task:    "Harden storage engine",
 		Roles:   map[string]string{"integrate": "worker"},
@@ -75,19 +75,12 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 			{ID: "raft", Task: "Enforce proposal admission cap"},
 			{ID: "watch", Task: "Stamp WATCH sequences on propagation"},
 		},
-	})
-	if err != nil {
-		t.Fatalf("implement-accept separate integrate role preview: %v", err)
-	}
-	if prevSepRole.TaskCount != 4 || prevSepRole.Tasks[2].Stage != "integrate" || prevSepRole.Tasks[3].Stage != "accept" {
-		t.Fatalf("separate integrate role tasks = %+v, want 4 (2 slices + integrate + accept)", prevSepRole.Tasks)
-	}
-	if !slices.Equal(prevSepRole.Tasks[3].From, []string{prevSepRole.Tasks[2].ID}) {
-		t.Fatalf("separate accept From = %v, want [%s]", prevSepRole.Tasks[3].From, prevSepRole.Tasks[2].ID)
+	}); err == nil || !strings.Contains(err.Error(), `has no step "integrate"`) {
+		t.Fatalf("expected error for obsolete integrate role, got: %v", err)
 	}
 
-	// 1c. Preset with integrate role retains separate integrate when sliced.
-	prevPresetSep, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+	// 1c. Preset gated-accept produces 3 fused tasks with held accept.
+	prevPreset, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
 		Flow:    "gated-accept",
 		Task:    "Harden storage engine",
 		Preview: true,
@@ -99,25 +92,19 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 	if err != nil {
 		t.Fatalf("gated-accept sliced preview: %v", err)
 	}
-	if prevPresetSep.TaskCount != 4 || prevPresetSep.Tasks[2].Stage != "integrate" || !prevPresetSep.Tasks[3].Hold {
-		t.Fatalf("gated-accept sliced tasks = %+v, want 4 with integrate and held accept", prevPresetSep.Tasks)
+	if prevPreset.TaskCount != 3 || prevPreset.Tasks[2].Stage != "accept" || !prevPreset.Tasks[2].Hold {
+		t.Fatalf("gated-accept sliced tasks = %+v, want 3 fused tasks with held accept", prevPreset.Tasks)
 	}
 
-	// 1d. implement-review keeps separate integrate unchanged (read-only review).
-	prevRev, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "implement-review",
-		Task:    "Harden storage engine",
-		Preview: true,
-		Slices: []FlowSlice{
-			{ID: "raft", Task: "Enforce proposal admission cap"},
-			{ID: "watch", Task: "Stamp WATCH sequences on propagation"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("implement-review sliced preview: %v", err)
-	}
-	if prevRev.TaskCount != 5 || prevRev.Tasks[2].Stage != "integrate" {
-		t.Fatalf("implement-review sliced tasks = %+v, want 5 with integrate", prevRev.Tasks)
+	// 1d. Removed flows (plan-review, implement-review, compare-judge) are rejected cleanly.
+	for _, removed := range []string{"plan-review", "implement-review", "compare-judge"} {
+		if _, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
+			Flow:    removed,
+			Task:    "Harden storage engine",
+			Preview: true,
+		}); err == nil {
+			t.Fatalf("expected removed flow %q to fail", removed)
+		}
 	}
 
 	// 2. Preset gate=true holds accept; explicit gate=false overrides preset!
@@ -228,7 +215,7 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 			"impl": {CPU: 4, MemoryMiB: 8192},
 		},
 		Slices: []FlowSlice{
-			{ID: "s1", Task: "Subsystem one"},
+			{ID: "s1", Task: "Subsystem one", CPU: 2, MemoryMiB: 6144, TimeoutSeconds: 900},
 			{ID: "s2", Task: "Subsystem two"},
 		},
 	})
@@ -248,6 +235,8 @@ roles = { impl = "worker", integrate = "worker", accept = "architect" }
 		`"cpu": 4`,
 		`"memory_mib": 8192`,
 		"Subsystem one",
+		"suggested resources: cpu=2, memory_mib=6144, timeout_seconds=900",
+		"budget.effective_child_allowance",
 		"Deliver multi-subsystem feature",
 	} {
 		if !strings.Contains(concPrompt.Text, want) {

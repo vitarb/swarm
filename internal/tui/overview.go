@@ -89,8 +89,12 @@ func (sc Scrubber) agentContext(r ui.Row, add func(color, text string)) {
 	if r.Stage != "" {
 		meta = append(meta, "["+r.Stage+"]")
 	}
-	if r.Track != "" && r.Track != r.Stage {
-		meta = append(meta, "track "+r.Track)
+	track := r.DisplayTrack
+	if track == "" {
+		track = r.Track
+	}
+	if track != "" && track != r.Stage {
+		meta = append(meta, "track "+track)
 	}
 	if r.Role != "" {
 		meta = append(meta, "role "+r.Role)

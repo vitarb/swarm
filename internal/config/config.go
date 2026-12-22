@@ -45,62 +45,43 @@ type Config struct {
 	stateDir     string
 }
 
-// BuiltInFlowSpec defines static metadata for one canonical built-in DAG flow.
+// BuiltInFlowSpec defines static metadata for one canonical built-in DAG recipe.
 type BuiltInFlowSpec struct {
 	Name        string
 	ShortPrefix string
 	Description string
 	Steps       []string
-	ScratchOK   bool
 	DefaultGate bool
 }
 
-// BuiltInFlowSpecs is the canonical registry of built-in DAG flows.
+// BuiltInFlowSpecs is the canonical registry of built-in DAG recipes.
 var BuiltInFlowSpecs = []BuiltInFlowSpec{
-	{
-		Name:        "plan-review",
-		ShortPrefix: "plan",
-		Description: "Author plan -> independent review -> gated revise (read-only; works in repo or scratch)",
-		Steps:       []string{"plan", "review", "revise"},
-		ScratchOK:   true,
-		DefaultGate: true,
-	},
-	{
-		Name:        "implement-review",
-		ShortPrefix: "impl",
-		Description: "Implement (or parallel slices + integrate) -> read-only review -> gated fix",
-		Steps:       []string{"impl", "integrate", "review", "fix"},
-		ScratchOK:   false,
-		DefaultGate: true,
-	},
 	{
 		Name:        "implement-accept",
 		ShortPrefix: "impl",
-		Description: "Implement (or parallel slices -> fused or optional integrate) -> writable frontier acceptance review & surgical fix",
-		Steps:       []string{"impl", "integrate", "accept"},
-		ScratchOK:   false,
+		Description: "Implement (or parallel slices) -> fused cold writable frontier acceptance review & root-cause fix",
+		Steps:       []string{"impl", "accept"},
 		DefaultGate: false,
 	},
 	{
 		Name:        "implement-concurrent",
 		ShortPrefix: "own",
-		Description: "Writable frontier owner starts at t=0, delegates independent slices to workers (or works solo), pulls incrementally, and owns final acceptance (optional downstream finalize step when roles.finalize is set)",
+		Description: "Writable frontier owner starts at t=0, works solo or delegates independent slices dynamically, pulls incrementally, and owns acceptance (optional downstream finalize step when roles.finalize is set)",
 		Steps:       []string{"impl", "accept", "finalize"},
-		ScratchOK:   false,
-		DefaultGate: false,
-	},
-	{
-		Name:        "compare-judge",
-		ShortPrefix: "cmp",
-		Description: "Parallel isolated options -> judge verdict (read-only; works in repo or scratch)",
-		Steps:       []string{"option", "judge"},
-		ScratchOK:   true,
 		DefaultGate: false,
 	},
 }
 
-// BuiltInFlows lists the canonical built-in DAG flow names.
-var BuiltInFlows = []string{"plan-review", "implement-review", "implement-accept", "implement-concurrent", "compare-judge"}
+// BuiltInFlows lists the canonical built-in DAG recipe names, derived from BuiltInFlowSpecs.
+var BuiltInFlows = builtInFlowNames()
+
+func builtInFlowNames() []string {
+	out := make([]string, len(BuiltInFlowSpecs))
+	for i, f := range BuiltInFlowSpecs {
+		out[i] = f.Name
+	}
+	return out
+}
 
 // BuiltInFlowByName returns the static spec for a canonical built-in flow.
 func BuiltInFlowByName(name string) (BuiltInFlowSpec, bool) {

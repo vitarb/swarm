@@ -12,7 +12,8 @@ import (
 )
 
 type statsKey struct {
-	repo, role, harness, model string
+	repoID               api.RepoIdentity
+	role, harness, model string
 }
 
 type statsBucket struct {
@@ -22,20 +23,61 @@ type statsBucket struct {
 }
 
 // Stats aggregates attempt-attributed reliability, duration, and token metrics
-// across runs, optionally filtered by repo name and creation time. Each
-// finished agent attempt is attributed to t.SpecAt(a.SpecRev) so retried role
-// or model overrides are never conflated.
+// across runs, grouped by canonical RepoKey (tagged distinctly from legacy or
+// scratch Repo names) and optionally filtered by repo (canonical key, display
+// label, or worktree basename alias) and run creation time. Each finished agent
+// attempt is attributed to t.SpecAt(a.SpecRev) so retried role or model
+// overrides are never conflated.
 func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	resp := api.StatsResponse{Repo: repo, Since: since, Rows: []api.StatsRow{}}
+
+	// Resolve --repo filters to canonical RepoIdentity values BEFORE
+	// aggregation so filtering by one worktree basename includes all worktrees
+	// of the same repository while keeping distinct keys separate.
+	var matchedRepoIDs map[api.RepoIdentity]bool
+	if filter := strings.TrimSpace(repo); filter != "" {
+		var allIDs []api.RepoIdentity
+		for _, rs := range e.order {
+			r := rs.run
+			allIDs = append(allIDs, api.RepoIdentityOf(r.Spec.Repo, r.Spec.RepoKey, r.Spec.Workspace.Scratch))
+		}
+		allLabels := api.DisambiguateRepoLabels(allIDs)
+		matchedRepoIDs = map[api.RepoIdentity]bool{}
+		// Exact canonical RepoKey match takes strict precedence so callers can
+		// always disambiguate distinct repos with identical basenames.
+		for _, id := range allIDs {
+			if id.HasKey && id.Value == filter {
+				matchedRepoIDs[id] = true
+			}
+		}
+		if len(matchedRepoIDs) == 0 {
+			for id, lbl := range allLabels {
+				if lbl == filter {
+					matchedRepoIDs[id] = true
+				}
+			}
+			for _, rs := range e.order {
+				r := rs.run
+				if r.Spec.Repo == filter || (r.Spec.Workspace.Scratch && filter == "scratch") {
+					matchedRepoIDs[api.RepoIdentityOf(r.Spec.Repo, r.Spec.RepoKey, r.Spec.Workspace.Scratch)] = true
+				}
+			}
+		}
+	}
+
 	buckets := map[statsKey]*statsBucket{}
 	bucketFor := func(k statsKey) *statsBucket {
 		b := buckets[k]
 		if b == nil {
+			rk := ""
+			if k.repoID.HasKey {
+				rk = k.repoID.Value
+			}
 			b = &statsBucket{row: api.StatsRow{
-				Repo: k.repo, Role: k.role, Tier: modelTier(k.harness, k.model), Harness: k.harness, Model: k.model,
+				RepoKey: rk, Role: k.role, Tier: modelTier(k.harness, k.model), Harness: k.harness, Model: k.model,
 			}}
 			buckets[k] = b
 		}
@@ -44,7 +86,8 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 
 	for _, rs := range e.order {
 		r := rs.run
-		if repo != "" && r.Spec.Repo != repo {
+		repoID := api.RepoIdentityOf(r.Spec.Repo, r.Spec.RepoKey, r.Spec.Workspace.Scratch)
+		if matchedRepoIDs != nil && !matchedRepoIDs[repoID] {
 			continue
 		}
 		if !since.IsZero() && r.Created.Before(since) {
@@ -91,7 +134,7 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 					modelName = strings.Join(spec.Models, ",")
 				}
 				b := bucketFor(statsKey{
-					repo:    r.Spec.Repo,
+					repoID:  repoID,
 					role:    spec.Role,
 					harness: spec.Harness,
 					model:   modelName,
@@ -137,12 +180,19 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 	}
 
 	keys := make([]statsKey, 0, len(buckets))
+	bucketIDs := make([]api.RepoIdentity, 0, len(buckets))
 	for k := range buckets {
 		keys = append(keys, k)
+		bucketIDs = append(bucketIDs, k.repoID)
+	}
+	labels := api.DisambiguateRepoLabels(bucketIDs)
+	for _, k := range keys {
+		buckets[k].row.Repo = labels[k.repoID]
 	}
 	slices.SortFunc(keys, func(a, b statsKey) int {
 		return cmp.Or(
-			cmp.Compare(a.repo, b.repo),
+			cmp.Compare(labels[a.repoID], labels[b.repoID]),
+			cmp.Compare(a.repoID.Value, b.repoID.Value),
 			cmp.Compare(a.role, b.role),
 			cmp.Compare(a.harness, b.harness),
 			cmp.Compare(a.model, b.model),

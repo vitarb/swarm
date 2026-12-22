@@ -36,6 +36,7 @@ func batchTaskParams() []param {
 		{name: "read_only", kind: kBool, desc: "Mount the repository read-only, skip checks, and produce no patch. Good for audits and reviews; reports still go to /publish/."},
 		{name: "skip_checks", kind: kBool, desc: "Skip post-agent run checks on this task (useful for intermediate fan-out slices whose combined tree is checked downstream)."},
 		{name: "max_children", kind: kInt, desc: "Lets it start up to this many agents of its own."},
+		{name: "child_role", kind: kString, desc: "Optional default [roles.<name>] inherited by agent children spawned by this task (not an authority boundary)."},
 		{name: "timeout_seconds", kind: kInt, desc: "Time limit for the agent."},
 		{name: "cpu", kind: kNumber, desc: "CPU cores to reserve."},
 		{name: "memory_mib", kind: kInt, desc: "Memory to reserve, in MiB."},
@@ -134,6 +135,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "read_only", kind: kBool, desc: "Mount the repository read-only, skip checks, and produce no patch. Good for audits and reviews; reports still go to /publish/."},
 				{name: "skip_checks", kind: kBool, desc: "Skip post-agent run checks on this task (useful for intermediate fan-out slices whose combined tree is checked downstream)."},
 				{name: "max_children", kind: kInt, desc: "Lets it start up to this many agents of its own."},
+				{name: "child_role", kind: kString, desc: "Optional default [roles.<name>] inherited by agent children spawned by this task (not an authority boundary)."},
 				{name: "timeout_seconds", kind: kInt, desc: "Time limit for the agent."},
 				{name: "cpu", kind: kNumber, desc: "CPU cores to reserve."},
 				{name: "memory_mib", kind: kInt, desc: "Memory to reserve, in MiB."},
@@ -179,36 +181,35 @@ func leadTools(l client.Lead) []*tool {
 		},
 		{
 			name: "spawn_flow",
-			desc: "Expand a built-in DAG flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset into an atomic multi-agent graph. " +
+			desc: "Expand a built-in DAG recipe (implement-accept, implement-concurrent) or [flows.<name>] preset into an atomic multi-agent graph. " +
 				"Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. " +
-				"Pass preview: true to inspect expanded tasks and budget impact without creating a run or uploading snapshots. " +
-				"Pass slices for parallel implementation workers (with peers coordination), independent reviewers, or isolated comparison options.",
+				"Pass preview: true to inspect expanded tasks, budget impact, and bounded warm-slot capacity advice without creating a run or uploading snapshots. " +
+				"Pass slices for parallel implementation workers (implement-accept, with peers coordination) or advisory work items (implement-concurrent).",
 			params: []param{
-				{name: "flow", kind: kString, desc: "Built-in flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge) or [flows.<name>] preset."},
+				{name: "flow", kind: kString, desc: "Built-in recipe (implement-accept, implement-concurrent) or [flows.<name>] preset."},
 				{name: "task", kind: kString, desc: "Overall task description for the flow."},
 				{name: "prefix", kind: kString, desc: "Optional task id prefix (auto-generated without collisions when omitted)."},
 				{
 					name:         "slices",
 					kind:         kObjects,
-					desc:         "Optional parallel slices (builders in implement-review/implement-accept, suggested items in implement-concurrent, reviewers in plan-review, options in compare-judge).",
+					desc:         "Optional parallel slices (builders in implement-accept; advisory items with optional resource hints in implement-concurrent).",
 					itemParams:   flowSliceParams(),
 					itemRequired: []string{"task"},
 				},
-				{name: "roles", kind: kLabels, desc: "Optional per-step [roles.<name>] overrides (e.g. {\"review\": \"reviewer\", \"impl\": \"worker\"})."},
+				{name: "roles", kind: kLabels, desc: "Optional per-step [roles.<name>] overrides (e.g. {\"impl\": \"worker\", \"accept\": \"owner\"})."},
 				{name: "cpu", kind: kNumber, desc: "Optional default CPU cores for flow tasks without step/slice overrides."},
 				{name: "memory_mib", kind: kInt, desc: "Optional default memory limit in MiB for flow tasks without step/slice overrides."},
 				{name: "timeout_seconds", kind: kInt, desc: "Optional default wall-clock timeout in seconds for flow tasks without step/slice overrides."},
 				{
 					name:       "step_resources",
 					kind:       kObjectMap,
-					desc:       "Optional per-step resource overrides keyed by step name (e.g. {\"integrate\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
+					desc:       "Optional per-step resource overrides keyed by step name (e.g. {\"accept\": {\"cpu\": 8, \"memory_mib\": 16384, \"timeout_seconds\": 2400}}).",
 					itemParams: flowResourceParams(),
 				},
-				{name: "gate", kind: kBool, desc: "Override the flow's default gate setting (default true for plan-review/implement-review; false for implement-accept/implement-concurrent/compare-judge)."},
+				{name: "gate", kind: kBool, desc: "Hold the accept (or finalize) task at a gate before running (default false)."},
 				{name: "from", kind: kStrings, desc: "Upstream agent ids whose code changes this flow builds on."},
 				{name: "ref", kind: kStrings, desc: "Upstream agent ids whose published files this flow references."},
-				{name: "workspace", kind: kString, desc: "Pass \"none\" for scratch flows (plan-review, compare-judge) outside git.", enum: []string{"none"}},
-				{name: "preview", kind: kBool, desc: "Side-effect-free dry-run: return expanded tasks and budget check without creating a run or declaring tasks."},
+				{name: "preview", kind: kBool, desc: "Side-effect-free dry-run: return expanded tasks, budget check, and capacity advice without creating a run or declaring tasks."},
 				{name: "goal", kind: kString, desc: "Run goal when starting a new run."},
 				{name: "max_tasks", kind: kInt, desc: "Maximum agents allowed in a newly created run."},
 				{name: "max_parallel", kind: kInt, desc: "Maximum concurrent running agents allowed in a newly created run."},

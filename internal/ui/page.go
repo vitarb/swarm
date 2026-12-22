@@ -42,6 +42,8 @@ type Member struct {
 type Head struct {
 	ID        string        `json:"id"`
 	Repo      string        `json:"repo,omitempty"`
+	RepoKey   string        `json:"repo_key,omitempty"`
+	RepoLabel string        `json:"repo_label,omitempty"`
 	Session   string        `json:"session,omitempty"`
 	Title     string        `json:"title,omitempty"`           // the goal, or the first agent's title
 	Generated *api.RunTitle `json:"generated_title,omitempty"` // optional short display title
@@ -76,6 +78,7 @@ type Totals struct {
 type Row struct {
 	client.Agent
 	Depth         int          `json:"depth"` // 0 for the Lead's own agents
+	DisplayTrack  string       `json:"display_track,omitempty"`
 	Created       time.Time    `json:"created"`
 	Cancelled     time.Time    `json:"cancelled,omitzero"`    // ends a bar whose attempt never reported back
 	Attempt       string       `json:"attempt,omitempty"`     // the deciding attempt: its logs
@@ -178,8 +181,10 @@ func Project(v *api.RunView, now time.Time) Page {
 		rows = append(rows, r)
 	}
 	p := Page{SummaryPending: v.SummaryPending, History: v.History, Waits: v.Waits, Agents: treeOrder(rows), Version: v.Version, Now: now}
+	assignDisplayTracks(run, p.Agents)
 	p.Run = Head{
-		ID: string(run.ID), Repo: run.Spec.Repo, Session: run.Spec.Session, Status: string(run.Status),
+		ID: string(run.ID), Repo: run.Spec.Repo, RepoKey: run.Spec.RepoKey, RepoLabel: api.RepoDisplayLabel(run.Spec.Repo, run.Spec.RepoKey),
+		Session: run.Spec.Session, Status: string(run.Status),
 		Primary: run.Primary, Members: runMembers(v, now),
 		Created: run.Created, Head: string(run.Base.Head), Dirty: run.Base.Dirty,
 		Scratch: run.Spec.Workspace.Scratch, Stages: runStages(run),
@@ -368,6 +373,36 @@ func treeOrder(rows []Row) []Row {
 		walk(i)
 	}
 	return out
+}
+
+// assignDisplayTracks sets each row's DisplayTrack from its top-level
+// organizational ancestor's Track (falling back to the row's own Track), so
+// depth-2/3 descendants stay visually grouped with their parent's track
+// without mutating stored TaskSpec.Track or Hydra peer eligibility.
+func assignDisplayTracks(run *model.Run, rows []Row) {
+	if run == nil {
+		return
+	}
+	for i := range rows {
+		t := run.Tasks[model.TaskID(rows[i].ID)]
+		if t == nil {
+			rows[i].DisplayTrack = rows[i].Track
+			continue
+		}
+		anc := t
+		for steps := 0; anc.Spec.Parent != "" && steps < len(run.Tasks); steps++ {
+			p := run.Tasks[anc.Spec.Parent]
+			if p == nil {
+				break
+			}
+			anc = p
+		}
+		if anc.Spec.Track != "" {
+			rows[i].DisplayTrack = anc.Spec.Track
+		} else {
+			rows[i].DisplayTrack = rows[i].Track
+		}
+	}
 }
 
 func totals(v *api.RunView, rows []Row) Totals {

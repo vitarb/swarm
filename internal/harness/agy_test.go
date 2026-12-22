@@ -133,7 +133,7 @@ func TestAgyPrepareReusesLiveService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing staged worker hooks.json: %v", err)
 	}
-	if !strings.Contains(string(hooksData), "/opt/swarm/bin/swarm _worker-deadline agy") || !strings.Contains(string(hooksData), "PreInvocation") {
+	if !strings.Contains(string(hooksData), "/opt/swarm/bin/swarm _worker-hook agy pre-invocation") || !strings.Contains(string(hooksData), "PreInvocation") {
 		t.Fatalf("unexpected worker hooks.json:\n%s", hooksData)
 	}
 	b, err := os.ReadFile(plan.Stdin)
@@ -247,7 +247,7 @@ func TestAgyServiceStart(t *testing.T) {
 	}
 	args := strings.Split(strings.TrimSpace(string(b)), "\n")
 	for _, want := range []string{"--user", "--unit=swarm-agy-auth.service", "--collect", "--property=Type=exec",
-		"--property=RuntimeDirectory=swarm-agy", "--property=MemoryMax=128M", "--property=TasksMax=32",
+		"--property=RuntimeDirectory=swarm-agy", "--property=MemoryMax=128M", "--property=TasksMax=32", "--setenv=GOMAXPROCS=2",
 		"--setenv=XDG_STATE_HOME=" + e.vars["XDG_STATE_HOME"], "--setenv=XDG_RUNTIME_DIR=" + e.vars["XDG_RUNTIME_DIR"],
 		"--setenv=PATH=" + e.vars["PATH"]} {
 		if !has(args, want) {

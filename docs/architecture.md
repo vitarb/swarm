@@ -390,7 +390,7 @@ Where behaviour is a pure function of inputs (stream drivers, scrubber vectors, 
 
 ## Known caveats
 
-- **Organizations multiply spend.** Delegation is off unless a spawn grants it (`max_children`); the default `max_depth = 2` allows one level below such an agent and no more.
+- **Organizations multiply spend.** Delegation is off unless a spawn grants it (`max_children`); the default `max_depth = 3` supports root → sub-lead → leaf organizations inside one Run bounded by `1 + k + k^2 <= max_tasks` (`max_tasks = 64` by default). Depth-3 leaves see `effective_child_allowance = 0` and receive no delegation instructions.
 - **Harness logins are per node.** AgY needs systemd ≥ 256 on each node; whether subscription logins may be used on several machines is a vendor-terms question for the operator.
 
 ## Protocol v5 Summary: Peer Co-Leads on Shared Repo Runs

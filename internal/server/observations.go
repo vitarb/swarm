@@ -23,10 +23,6 @@ type PolicySnapshot struct {
 	LoadedAt  time.Time
 }
 
-func defaultSchedulerPolicy() api.SchedulerPolicy {
-	return api.SchedulerPolicy{Mode: "shadow", MaxWaitSeconds: 45, ETAMargin: 1.25}
-}
-
 func normalizeSchedulerPolicy(p api.SchedulerPolicy) api.SchedulerPolicy {
 	if p.Mode == "" {
 		p.Mode = "shadow"

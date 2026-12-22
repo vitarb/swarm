@@ -142,6 +142,7 @@ func agyUnitArgs(getenv func(string) string, self string) []string {
 		"--property=RuntimeDirectory=" + agyRuntimeName,
 		"--property=MemoryMax=128M",
 		"--property=TasksMax=32",
+		"--setenv=GOMAXPROCS=2",
 	}
 	for _, k := range []string{"XDG_STATE_HOME", "XDG_RUNTIME_DIR", "PATH"} {
 		if v := getenv(k); v != "" && !strings.ContainsAny(v, "\r\n") {

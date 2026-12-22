@@ -460,6 +460,7 @@ func (e *Engine) decide(rs *runState) (d Decision, err error) {
 	}()
 	now := e.now()
 	cl := e.cluster(now)
+	cl.Telemetry = buildETATelemetry(e.obs)
 	cl.Starved = rs.starved
 	cl.LastProgress = rs.lastProgress
 	return e.decider(rs.run, cl, now), nil
@@ -482,7 +483,6 @@ func (e *Engine) cluster(now time.Time) *Cluster {
 	cl := NewCluster(runs, e.nodes, e.cfg, e.since, now)
 	cl.Leases = e.activeLeasesLocked(now)
 	cl.Policy = e.policy
-	cl.Telemetry = buildETATelemetry(e.obs)
 	return cl
 }
 

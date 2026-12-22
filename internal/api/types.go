@@ -275,19 +275,21 @@ type CheckRef struct {
 
 // Assignment is everything a node needs to run one attempt.
 type Assignment struct {
-	Run            model.RunID     `json:"run"`
-	Attempt        model.AttemptID `json:"attempt"`
-	N              int             `json:"n"`
-	Epoch          uint64          `json:"epoch"` // node epoch the placement was made for
-	Task           model.TaskSpec  `json:"task"`
-	Base           model.Base      `json:"base"`
-	Workspace      model.Workspace `json:"workspace"`
-	From           []ResultRef     `json:"from,omitempty"`            // merged in this order to make the start tree
-	Inputs         []PublishedRef  `json:"inputs,omitempty"`          // mounted under /inputs/<task>/
-	OptionalInputs []OptionalRef   `json:"optional_inputs,omitempty"` // advisory inputs mounted best-effort under /inputs/<task>/
-	Peers          []PeerRef       `json:"peers,omitempty"`           // active same-wave siblings at placement time (capped at 16)
-	PeerCount      int             `json:"peer_count,omitempty"`      // total active siblings before cap
-	AutoChecks     []CheckRef      `json:"auto_checks,omitempty"`     // run-level checks scheduled automatically after this agent finishes
+	Run                     model.RunID     `json:"run"`
+	Attempt                 model.AttemptID `json:"attempt"`
+	N                       int             `json:"n"`
+	Epoch                   uint64          `json:"epoch"` // node epoch the placement was made for
+	Task                    model.TaskSpec  `json:"task"`
+	Base                    model.Base      `json:"base"`
+	Workspace               model.Workspace `json:"workspace"`
+	From                    []ResultRef     `json:"from,omitempty"`                      // merged in this order to make the start tree
+	Inputs                  []PublishedRef  `json:"inputs,omitempty"`                    // mounted under /inputs/<task>/
+	OptionalInputs          []OptionalRef   `json:"optional_inputs,omitempty"`           // advisory inputs mounted best-effort under /inputs/<task>/
+	Peers                   []PeerRef       `json:"peers,omitempty"`                     // active same-wave siblings at placement time (capped at 16)
+	PeerCount               int             `json:"peer_count,omitempty"`                // total active siblings before cap
+	AutoChecks              []CheckRef      `json:"auto_checks,omitempty"`               // run-level checks scheduled automatically after this agent finishes
+	EffectiveChildAllowance *int            `json:"effective_child_allowance,omitempty"` // actual first-gen child budget after depth & run budget caps
+	RemainingRunBudget      int             `json:"remaining_run_budget,omitempty"`      // remaining run-wide policy.max_tasks budget at placement time
 	// PrevAttempt is the 1-based number of the prior attempt whose partial
 	// outputs are mounted under /inputs/_prev/; 0 on a first attempt.
 	PrevAttempt int `json:"prev_attempt,omitempty"`
@@ -722,10 +724,12 @@ type AcceptTaskRequest struct {
 	Reason  string          `json:"reason,omitempty"`
 }
 
-// StatsRow aggregates finished agent attempts by (repo, role, harness, model),
-// attributing each attempt to the SpecRev it actually executed under.
+// StatsRow aggregates finished agent attempts by canonical repository identity
+// plus (role, harness, model), attributing each attempt to the SpecRev it
+// actually executed under.
 type StatsRow struct {
 	Repo           string  `json:"repo"`
+	RepoKey        string  `json:"repo_key,omitempty"`
 	Role           string  `json:"role,omitempty"`
 	Tier           string  `json:"tier,omitempty"`
 	Harness        string  `json:"harness"`

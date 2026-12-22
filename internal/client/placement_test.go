@@ -67,11 +67,24 @@ func TestDefaultWorkspaceFollowsLocalDependencies(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(e.repo, ".venv"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	bound := spawn()
+	// Adding .venv changes workspace deps (none -> bind): implicit spawn refuses
+	// rather than silently fragmenting into a second run.
+	_, err := s.Spawn(e.ctx, SpawnRequest{Task: "one"})
+	mustErr(t, err, "different run configuration", "workspace", string(portable.ID))
+	// Explicit new_run: true starts the bound run deliberately.
+	boundAg, err := s.Spawn(e.ctx, SpawnRequest{NewRun: true, Task: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundView, err := e.api.Run(e.ctx, model.RunID(boundAg.Run), 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := boundView.Run
 	if bound.ID == portable.ID || bound.Base.Tree != portable.Base.Tree || bound.Spec.Workspace.Deps != model.DepsBind {
 		t.Fatalf("same tree with .venv must start a bound run, got %s %+v", bound.ID, bound.Spec.Workspace)
 	}
-	_, err := s.Spawn(e.ctx, SpawnRequest{Task: "ambiguous"})
+	_, err = s.Spawn(e.ctx, SpawnRequest{Task: "ambiguous"})
 	mustErr(t, err, "multiple open repo runs", string(portable.ID), string(bound.ID))
 	if got, err := s.Spawn(e.ctx, SpawnRequest{Run: string(bound.ID), Task: "bound follow-up"}); err != nil || got.Run != string(bound.ID) {
 		t.Fatalf("explicit bound follow-up = %+v (%v)", got, err)

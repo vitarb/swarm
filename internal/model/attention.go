@@ -55,7 +55,7 @@ func (r *Run) LeadAttention() []LeadItem {
 			}
 			continue
 		}
-		// Unstarted held gate (e.g., implement-review's optional fix gate) has not
+		// Unstarted held gate (e.g., a gated acceptance or fix task) has not
 		// committed to running yet, so its upstream patch and checks stay visible.
 		if t.Spec.Hold && !t.HasStartedAttempt() {
 			continue

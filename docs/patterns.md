@@ -156,47 +156,49 @@ swarm runs --stats --since 7d
 swarm runs --stats --repo myrepo --json
 ```
 
-Every attempt is attributed to the exact `SpecRev` (`role`, `harness`, `model`) that executed it—retried model switches never contaminate earlier failure buckets—alongside cost `TIER` (`local` vs `cloud`), first-attempt pass rate (`1ST%`), and run-level rollups tracking average agents per run, retries/retry wins, gates, accepted partials, and `from_conflict="ref"` demotions.
+Every attempt is attributed to the exact `SpecRev` (`role`, `harness`, `model`) that executed it—retried model switches never contaminate earlier failure buckets—grouped by canonical `RepoKey` across worktrees (with collision-safe short display labels and `--repo` worktree-alias resolution), alongside cost `TIER` (`local` vs `cloud`), first-attempt pass rate (`1ST%`), and run-level rollups tracking average agents per run, retries/retry wins, gates, accepted partials, and `from_conflict="ref"` demotions.
 
 ---
 
-## 3. Built-In Flows (`spawn_flow` / `swarm flow`)
+## 3. Composable Primitives & Built-In Delivery Recipes (`spawn_flow` / `swarm flow`)
 
-Use `spawn_flow` (or `swarm flow`) for standard multi-stage graphs without hand-writing repetitive task arrays. Flow builders live cleanly in `internal/client/flows.go` and compile deterministically to standard atomic `DeclareRequest` batches:
+Swarm runs on one generalizable model—a single long-lived **Run** per repository (`RepoKey`) hosting multiple **Tracks** (waves/workstreams), **Data Graphs** (`from`/`ref`/`from_conflict`), **Depth-3 Org Trees** (`parent`/`max_children`/`child_role`), **Gates** (`hold`), and **Messaging** (`peers`/`swarm message`).
 
-- **`plan-review`**: `<p>-plan` (RO, `architect`, `/publish/plan.md`) → `<p>-review` (RO, `reviewer`, or isolated parallel `slices`, `/publish/review.md`) → `[gate] <p>-revise` (RO, `architect`). Works in repo and `workspace: "none"` scratch runs.
-- **`implement-review`**: `<p>-impl` (or parallel `slices` with Hydra `peers` → `<p>-integrate` using `from_conflict: "ref"`) → `<p>-review` (RO) → `[gate] <p>-fix`. Cancel `fix` and apply immediately when the review approves.
-- **`implement-accept`**: `<p>-impl` (or parallel `slices` with Hydra `peers` → fused writable `<p>-accept`, or optional `<p>-integrate` when configured).
+Use `spawn_flow` (or `swarm flow`) for the two high-frequency code-delivery recipes (compiled deterministically to standard atomic `DeclareRequest` batches in `internal/client/flows.go`):
+
+- **`implement-accept`**: `<p>-impl` (or parallel `slices` with Hydra `peers`) → fused writable `<p>-accept` using `from_conflict: "ref"` (`/publish/acceptance_review.md`; ungated by default).
 - **`implement-concurrent`**: writable `<p>-owner` (`t=0`, `max_children=6`, inheriting `roles.impl` / `step_resources.impl` child defaults) → dynamic child workers + incremental `swarm pull` + acceptance (optional downstream `<p>-finalize` when `roles.finalize` is set).
-- **`compare-judge`**: parallel `<p>-opt-1..N` (`isolated: true`, RO, `/publish/proposal.md`) → `<p>-judge` (RO, `reviewer`, `/publish/verdict.md`). Works in repo and `workspace: "none"` scratch runs.
 
-Use `preview: true` / `--dry-run` for side-effect-free expansion and budget validation before starting a run. Configure reusable role/gate presets as flat tables in `swarm.toml`:
+For specialized graphs—such as standalone read-only review → discretionary fix, multi-option scratch comparisons (`workspace: "none"`, `isolated: true`), or Depth-3 org trees (root → cross-harness Depth-2 sub-leads → Depth-3 leaf workers bounded by `1 + k + k^2 <= max_tasks` under default `policy.max_depth = 3`)—declare tasks directly with `spawn_agents` (`swarm plan`) or `spawn_agent` (`swarm spawn --max-children N --child-role worker`). Note that `child_role` sets a default role for children rather than a hard authority boundary.
+
+Use `preview: true` / `--dry-run` for side-effect-free expansion, cross-family overlap checks, local capacity advice, and budget validation before starting a run. Configure reusable role/gate presets as flat tables in `swarm.toml`:
 
 ```toml
-[flows.security-review]
-flow = "plan-review"
-description = "Security-focused plan review"
+[flows.thorough]
+flow = "implement-accept"
+description = "Gated local build + principal writable acceptance"
 gate = true
 
-[flows.security-review.roles]
-plan = "architect"
-review = "reviewer"
+[flows.thorough.roles]
+impl = "worker"
+accept = "principal"
 ```
 
 ---
 
 ## 4. Multi-Session Repo Coordination: Peer Co-Leads
 
-Multiple sessions (for example, a primary implementation lead in the main checkout and a human planning thread in a sibling git worktree) coordinate inside **one shared Run** instead of spawning competing mini-swarms:
+Multiple sessions (for example, a primary implementation lead in the main checkout and a human planning thread in a sibling git worktree) coordinate inside **one shared long-lived Run** instead of spawning competing mini-swarms:
 
 1. **Automatic local discovery (`SessionStart` + per-turn delta hooks):** `swarm install` registers lightweight read-only hooks across AgY (`PreInvocation`), Claude Code (`UserPromptSubmit`), and Pi (`before_agent_start`), plus `swarm context` for manual use. Fresh sessions immediately see active repo runs, joined members with their `status`/scopes, and busy local models without starting a daemon; the per-turn delta hooks keep that state-delta context fresh as the run evolves.
 2. **Lazy optional joining (`join_run` as an equal peer):** Call `join_run(focus: "...", scope: ["internal/api/"], status?: "planning")` right during exploration — even with zero Swarm workers spawned. There is no `planner` role or promotion ceremony: every verified joined member can direct the run. `status: "planning"` is informational and marks a peer whose held gates, once ready, can wake active members. Small, disjoint edits do not need to join at all.
 3. **Proposed gates without an authz wall:** Any member can stage writable tasks; held gates bubble up into every member's `wait_agents.gates` tagged with the declaring actor's `proposed_by` (when it differs from the primary). Releasing a gate proposed by another member requires explicit `expected_rev` after inspecting its prompt; cross-member releases are revision-checked via the task's last author. Checkout-scoped apply receipts (`applied_in`) let sibling worktrees apply the same reviewed patch independently.
-4. **Natural single-run `RepoKey` auto-attach:** Spawning onto a repo whose `RepoKey` matches exactly one open run auto-attaches that run (uploading a checkpoint when the tree diverges, with overlap warnings) — no join call needed. Multiple open matches require an explicit `--run` / `run` or `new_run: true` for a deliberately independent run.
+4. **Natural single-run `RepoKey` auto-attach & lifecycle:** Spawning onto a repo whose `RepoKey` matches one open run auto-attaches that run (uploading a checkpoint when the tree diverges, with overlap warnings) — omit `goal`/`new_run` on follow-up tracks to stay inside the same run, and note that incompatible local config changes fail loudly rather than silently fragmenting into a second run. Only close runs when the full workstream is complete (inactive runs, including held-gate-only runs, auto-close after `retention_hours`).
 
 ---
 
-## 5. Hydra Peer Coordination & Pi Worker Hygiene
+## 5. Hydra Peer Coordination & Worker Active Inbox Hooks
 
-- **Symmetric `peers`:** Parallel siblings sharing `(Parent, By, Track, Stage)` without `isolated: true` automatically see each other in `Assignment.Peers`, `swarm status --json`, and a 1-line brief hint. Workers can share discoveries via `swarm message peers 'note'` and inspect siblings read-only via `swarm inspect <peer> result|diff|files`. Independent `compare-judge` options and multi-reviewer slices set `isolated: true` to avoid cross-contamination.
+- **Symmetric `peers`:** Parallel siblings sharing `(Parent, By, Track, Stage)` without `isolated: true` automatically see each other in `Assignment.Peers`, `swarm status --json`, and a 1-line brief hint. Workers can share discoveries via `swarm message peers 'note'` and inspect siblings read-only via `swarm inspect <peer> result|diff|files`. Independent A/B options or reviewers set `isolated: true` to avoid cross-contamination.
 - **Pi active inbox & compaction re-anchoring:** Every Pi worker loads an embedded extension (`--no-extensions --extension /worker/.pi/swarm-worker.mjs`) that injects unread `/inbox/messages.jsonl` notes into finalized tool results at tool boundaries (UTF-8 byte-bounded, emitted-prefix cursoring, deduplicated by `seq`) and re-anchors the startup-captured `<original-task>` after context compaction.
+- **AgY active deadline & fixed-notice inbox hook:** Every AgY worker stages a `PreInvocation` command hook (`swarm _worker-hook agy pre-invocation`) that independently emits a one-shot trusted `<swarm-deadline>` `systemMessage` from `/inbox/deadline.json` and a fixed-text `userMessage` notice when `/inbox/messages.jsonl` advances (serialized under `/worker/.swarm/inbox.lock` without ever placing raw peer text into hook output).

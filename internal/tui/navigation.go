@@ -297,8 +297,31 @@ func moveIndex(k key, index, count, step int) int {
 }
 
 func (r *runner) movePicker(k key, runs []api.RunSummary, body int) {
-	if k == 's' || k == 'S' {
+	switch k {
+	case 's', 'S':
 		r.pickerSort = (r.pickerSort + 1) % runSortCount
+		return
+	case 'o', 'O':
+		r.pickerOpenOnly = !r.pickerOpenOnly
+		r.syncPickerSelectionLocked()
+		return
+	case 'r', 'R':
+		choices, _ := pickerRepoChoices(r.runs)
+		if len(choices) <= 1 {
+			if r.pickerRepo.Value != "" {
+				r.pickerRepo = api.RepoIdentity{}
+				r.syncPickerSelectionLocked()
+			}
+			return
+		}
+		if r.pickerRepo.Value == "" {
+			r.pickerRepo = choices[0]
+		} else if idx := slices.Index(choices, r.pickerRepo); idx >= 0 && idx+1 < len(choices) {
+			r.pickerRepo = choices[idx+1]
+		} else {
+			r.pickerRepo = api.RepoIdentity{}
+		}
+		r.syncPickerSelectionLocked()
 		return
 	}
 	if len(runs) == 0 {

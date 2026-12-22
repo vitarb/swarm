@@ -186,14 +186,14 @@ effort = ""
 # read_only = true
 # timeout_seconds = 600
 
-# Flow presets bind a built-in DAG flow (plan-review, implement-review,
-# implement-accept, implement-concurrent, compare-judge) to reusable role and gate defaults.
+# Flow presets bind a built-in DAG recipe (implement-accept, implement-concurrent)
+# to reusable role and gate defaults.
 #
 # [flows.fast-impl]
 # flow = "implement-accept"
-# description = "Fast local build + writable frontier acceptance"
+# description = "Fast local build + fused writable frontier acceptance"
 # gate = false
-# roles = { impl = "worker", integrate = "worker", accept = "architect" }
+# roles = { impl = "worker", accept = "owner" }
 
 # Checks are named commands that give evidence about a tree. None by default.
 # Every check runs once after each successful agent task. cpu, memory_mib,
@@ -240,9 +240,10 @@ command = ""
 max_parallel = 4
 # Agent tasks in one run, at every level.
 max_tasks = 64
-# Delegation depth: 1 = only the Lead starts agents; 2 = an agent the Lead
-# allowed to (max_children on its spawn) may start agents of its own.
-max_depth = 2
+# Delegation depth: 1 = only the Lead starts agents; 2 = Depth-1 agents may
+# delegate; 3 = Depth-1 coordinators may delegate to Depth-2 sub-leads that
+# spawn Depth-3 leaf workers (max_children still defaults to 0).
+max_depth = 3
 # Attempts per task, automatic retries included.
 max_attempts = 2
 # A task that cannot be placed for this long fails as unschedulable.

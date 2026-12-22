@@ -45,10 +45,10 @@ const (
 const leadInstructions = "Agents on swarm run in isolated sandboxes across long-lived shared runs per repository (or scratch runs with workspace=\"none\"). " +
 	"Before planning or editing repository code when concurrent sessions may be active, call swarm_status to check active repo_runs, members, roles, flows, and fleet occupancy. " +
 	"If an open run is already active on this repo, call join_run(status: \"planning\", focus: \"...\", scope: [...]) to coordinate, discover overlaps, and inspect in-flight work before staging changes. " +
-	"Launch standard multi-stage graphs with spawn_flow (plan-review, implement-review, implement-accept, implement-concurrent, compare-judge; preview: true for dry-run), a custom DAG with spawn_agents, or one agent with spawn_agent; " +
+	"Launch code-delivery recipes with spawn_flow (implement-accept, implement-concurrent; preview: true for dry-run), a custom DAG with spawn_agents, or one agent with spawn_agent (including Depth-3 org trees via max_children and child_role); " +
 	"block with wait_agents (or wait_messages: true) until agents settle, a gate is ready, a peer updates, or a message arrives (send notes or answer worker questions with message_agent); " +
 	"inspect with inspect_agent (including view: \"prompt\" before releasing another member's gate with expected_rev via update_agent); " +
-	"recover failures with retry_agent or accept_agent; land code with apply_patch (the only tool that edits your checkout); finish with close_run."
+	"recover failures with retry_agent or accept_agent; land code with apply_patch (the only tool that edits your checkout); reuse the open repo run across tracks and call close_run only when finishing the overall project or workstream."
 
 type Options struct {
 	Lead    client.Lead

@@ -33,15 +33,17 @@ harness = "codex"
 model = "gpt-6.2-sol"
 `,
 	})
-	e.startNode("n1")
 	s := openWorktree(e, e.repo, "lead")
 
-	// 1. scout-build is removed cleanly.
-	if _, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "scout-build", Task: "old flow", Preview: true}); err == nil {
-		t.Fatalf("expected scout-build to be rejected after 6->5 cutover")
+	// 1. Removed legacy flows are rejected cleanly after 5->2 cutover.
+	for _, removed := range []string{"scout-build", "plan-review", "implement-review", "compare-judge"} {
+		if _, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: removed, Task: "old flow", Preview: true}); err == nil {
+			t.Fatalf("expected %s to be rejected after 5->2 cutover", removed)
+		}
 	}
 
-	// 2. implement-concurrent rejects unsupported per-slice overrides.
+	// 2. implement-concurrent rejects execution overrides on slices (while allowing
+	// optional advisory resource hints).
 	if _, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
 		Flow:    "implement-concurrent",
 		Task:    "build thing",
@@ -96,23 +98,41 @@ model = "gpt-6.2-sol"
 		t.Fatalf("expected max_tasks budget warning when 2+6 > 5, got warnings: %v", prev.Warnings)
 	}
 
-	// 4. compare-judge defaults judge role to reviewer (cross-family against architect options).
-	cmpPrev, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:    "compare-judge",
-		Prefix:  "cj",
-		Task:    "compare approaches",
+	// 4. implement-accept cross-family warning: warns when accept shares a family
+	// with impl, and stays silent when worker(mistral) -> architect(gpt) differ.
+	sameFam, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:    "implement-accept",
+		Prefix:  "sf",
+		Task:    "same family check",
+		Roles:   map[string]string{"impl": "architect", "accept": "architect"},
 		Preview: true,
 	})
 	if err != nil {
-		t.Fatalf("preview compare-judge: %v", err)
+		t.Fatalf("preview same-family implement-accept: %v", err)
 	}
-	judge := cmpPrev.Tasks[len(cmpPrev.Tasks)-1]
-	if judge.Role != "reviewer" || !judge.ReadOnly {
-		t.Fatalf("compare-judge judge = %+v, want role=reviewer read_only=true", judge)
-	}
-	for _, w := range cmpPrev.Warnings {
+	foundAcceptWarn := false
+	for _, w := range sameFam.Warnings {
 		if strings.Contains(w, "cross-family warning") {
-			t.Fatalf("unexpected cross-family warning between architect(gpt) and reviewer(gemini): %v", cmpPrev.Warnings)
+			foundAcceptWarn = true
+		}
+	}
+	if !foundAcceptWarn {
+		t.Fatalf("expected cross-family warning when implement-accept uses same family for impl and accept, got: %v", sameFam.Warnings)
+	}
+
+	diffFam, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{
+		Flow:    "implement-accept",
+		Prefix:  "df",
+		Task:    "cross family check",
+		Roles:   map[string]string{"impl": "worker", "accept": "architect"},
+		Preview: true,
+	})
+	if err != nil {
+		t.Fatalf("preview cross-family implement-accept: %v", err)
+	}
+	for _, w := range diffFam.Warnings {
+		if strings.Contains(w, "cross-family warning") {
+			t.Fatalf("unexpected cross-family warning between worker(mistral) and architect(gpt): %v", diffFam.Warnings)
 		}
 	}
 }

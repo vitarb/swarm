@@ -14,7 +14,7 @@ Swarm replaces the manual work of juggling git worktrees, tmux panes, background
 
 - **Your checkout stays untouched.** Workers run in private git-object snapshots that include your uncommitted edits and non-ignored untracked files (submodules and nested repos are refused). `swarm apply <id> <sha>` runs an all-or-nothing 3-way merge into your working tree without touching the git index or `HEAD`.
 - **Resource isolation without container overhead.** Transient `systemd --user` units (`MemoryMax`, `TasksMax`, and `CPUQuota` where delegated) inside `bubblewrap` and `pasta` isolate workspaces and localhost ports while mounting host toolchains read-only and sharing package caches.
-- **Built-in flows and composable graphs.** Launch `implement-review`, `scout-build`, `plan-review`, or `compare-judge` atomically, or wire custom dependency chains with `from` (patch inputs), `ref` (read-only reports/diffs), `hold` gates, and direct worker-to-worker notes.
+- **Composable primitives and built-in delivery recipes.** Run one long-lived Run per repository hosting multiple tracks, custom `from`/`ref`/`hold` DAGs, Depth-3 org trees (`max_children`/`child_role`), and direct peer notes—or launch `implement-accept` and `implement-concurrent` atomically via `swarm flow`.
 - **Multi-session repo coordination.** Coding sessions across sibling git worktrees can share an open run per repository as equal peers, kept in sync automatically on each turn once installed.
 - **One machine or a fleet you own.** Zero daemon setup: the first call auto-starts the local server and embedded worker. Enroll extra Linux hosts in one command (`swarm nodes add <user@host>`) with scoped per-node tokens and auto-updating binaries.
 
@@ -94,24 +94,19 @@ Your harness uses Swarm's MCP tools and skill to expand the flow, wait for compl
 You can also run Swarm directly from any standard git checkout without modifying harness configs:
 
 ```sh
-# Fan out parallel slices, integrate, review, and pause at a held fix gate
-swarm flow implement-review --prefix retry "Add structured retry backoff" \
+# Fan out parallel slices and fuse integration, audit, and root-cause fixes into one acceptance pass
+swarm flow implement-accept --prefix retry "Add structured retry backoff" \
   --slice "store=Persist retry metadata" \
   --slice "client=Wire exponential backoff into HTTP client"
 
-swarm top                                   # watch live tiles, timeline, and host metrics
-swarm wait --all retry-integrate retry-review
-swarm inspect retry-review files review.md  # read severity-ranked review verdict
-swarm inspect retry-integrate diff          # inspect the combined patch
-swarm status retry-integrate                # displays the patch SHA to apply
+swarm top                                         # watch live tiles, timeline, and host metrics
+swarm wait --all retry-accept
+swarm inspect retry-accept files acceptance_review.md  # read acceptance verdict
+swarm inspect retry-accept diff                   # inspect the verified combined patch
+swarm status retry-accept                         # displays the patch SHA to apply
 
-# On approval: cancel the unused held fix, apply the patch, and close the run
-swarm cancel retry-fix
-swarm apply retry-integrate <sha>           # merges into your working tree without committing
-swarm runs close
-
-# If the review requests changes instead: release the fix gate, wait, inspect, and apply it
-# swarm update retry-fix --release
+# Apply the verified patch (keep the repo run open for follow-up tracks, or close when done)
+swarm apply retry-accept <sha>                    # merges into your working tree without committing
 ```
 
 Note that `swarm wait` may return early on worker questions or timeouts; re-run it until the target tasks settle. For a single task, use `swarm spawn "make the flaky queue test deterministic"` (add `--harness <name>` as needed). Run `swarm ui` for the browser console, or `swarm nodes` / `swarm status --json` for full fleet capacity. Idle runs close and old runs prune automatically.
@@ -138,7 +133,7 @@ Both `swarm top` ([terminal monitor](docs/operations.md#terminal-monitor)) and `
 | `/inputs/<agent>/` | Upstream reports, published files, and `diff.patch` for `ref` or demoted `from` inputs |
 | `/inputs/_diff/` | Immutable `diff.patch` and `changed_files.txt` when declared with `diff_base` |
 | `/publish/` | Extra artifacts to return alongside the git patch |
-| `/inbox/messages.md` | Passive message inbox delivered on node polls (`swarm ask` blocks when an answer is required) |
+| `/inbox/messages.md` | Message inbox delivered on node polls (active at tool/turn boundaries in Pi and AgY; passive in Claude/Codex; `swarm ask` blocks when an answer is required) |
 | `swarm` | `swarm ask`, `swarm status --json`, and (`max_children > 0`) `spawn`, `wait`, `pull` |
 
 ### Control-plane surface
@@ -150,7 +145,7 @@ Both `swarm top` ([terminal monitor](docs/operations.md#terminal-monitor)) and `
 |---|---|---|
 | `swarm_status` | `swarm status [--json]` | Active run, shared repo runs (`repo_runs`), joined peers, overlaps, configured `[roles.*]` / `[flows.*]`, and live fleet capacity/inference states |
 | `join_run` | `swarm join` / `swarm leave` | Lazily joins an open shared repo run as an equal peer co-lead (`focus`, `scope`, optional `status: active \| planning`), updates scope, or leaves |
-| `spawn_flow` | `swarm flow` | Expands a built-in DAG flow (`plan-review`, `implement-review`, `scout-build`, `compare-judge`, or `[flows.*]` preset) atomically, with `preview: true` dry-run support |
+| `spawn_flow` | `swarm flow` | Expands a built-in delivery recipe (`implement-accept`, `implement-concurrent`, or `[flows.*]` preset) atomically, with `preview: true` dry-run support |
 | `spawn_agent` | `swarm spawn` | Starts one agent in the active run (auto-attaching a sole open repo run, or `--new-run` / `--workspace none` for scratch runs), with `role`, `stage`, `track`, `hold`, `skip_checks`, `from`, `ref`, `diff_base` |
 | `spawn_agents` | `swarm plan` | Declares a multi-agent DAG atomically in one run (intra-batch `from`/`ref`, `hold` gates, `skip_checks`, worker `peers`) |
 | `wait_agents` | `swarm wait` | Blocks until agents settle, a held gate becomes ready, a peer update arrives, an agent stalls, or a message arrives (`wait_messages: true` when idle) |

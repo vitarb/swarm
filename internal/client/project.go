@@ -354,8 +354,50 @@ func why(v *api.RunView, t *model.Task, a *model.Attempt, checks []Check, h Hint
 		} else {
 			msg += " (accepted)"
 		}
+		return msg
+	}
+	if t.State.Terminal() && t.State != model.StateDone && t.Cancelled == nil && a != nil && a.Result != nil {
+		if suffix := capturedOutputSuffix(run, t, a, h); suffix != "" {
+			msg += "; " + suffix
+		}
 	}
 	return msg
+}
+
+// capturedOutputSuffix summarizes captured partial outputs on a terminal
+// non-done, unaccepted, non-cancelled attempt. Comparing Patch.Tree against
+// StartTree avoids misreporting inherited upstream diffs as newly authored work.
+func capturedOutputSuffix(run *model.Run, t *model.Task, a *model.Attempt, h Hints) string {
+	if a == nil || a.Result == nil {
+		return ""
+	}
+	var parts []string
+	if a.HasPatch() {
+		p := a.Result.Patch
+		if p.Tree.Valid() && a.StartTree.Valid() && p.Tree == a.StartTree {
+			parts = append(parts, "inherited diff only, no new edits")
+		} else {
+			unit := "files"
+			if p.Files == 1 {
+				unit = "file"
+			}
+			parts = append(parts, fmt.Sprintf("partial patch +%d −%d (%d %s)", p.Insertions, p.Deletions, p.Files, unit))
+		}
+	}
+	if n := len(a.Result.Published); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d published", n))
+	}
+	if a.Result.Result != "" {
+		parts = append(parts, "result captured")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	out := "captured: " + strings.Join(parts, " · ")
+	if run.CheckAcceptance(t) == nil {
+		out += fmt.Sprintf(" (%s to promote)", h.accept(string(t.Spec.ID)))
+	}
+	return out
 }
 
 // failure explains an attempt that ended other than done.

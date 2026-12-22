@@ -8,6 +8,34 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
+func TestBriefDepth3LeafSuppressionAndBudgetHeadroom(t *testing.T) {
+	zero := 0
+	leaf := brief(api.Assignment{
+		Task:                    model.TaskSpec{ID: "leaf", MaxChildren: 6},
+		EffectiveChildAllowance: &zero,
+		RemainingRunBudget:      10,
+	})
+	if strings.Contains(leaf, "swarm spawn") || strings.Contains(leaf, "swarm pull") {
+		t.Fatalf("Depth-3 leaf with EffectiveChildAllowance=0 must not receive delegation instructions:\n%s", leaf)
+	}
+
+	three := 3
+	mgr := brief(api.Assignment{
+		Task:                    model.TaskSpec{ID: "sub1", MaxChildren: 6},
+		EffectiveChildAllowance: &three,
+		RemainingRunBudget:      12,
+	})
+	for _, want := range []string{
+		"Spawn up to 3 agents",
+		"run budget: 12 remaining",
+		"avoid unnecessary fan-out and keep time for integration",
+	} {
+		if !strings.Contains(mgr, want) {
+			t.Fatalf("delegating manager brief missing %q:\n%s", want, mgr)
+		}
+	}
+}
+
 func TestBrief(t *testing.T) {
 	const (
 		intro     = `You are agent "t1" on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/notes in /tmp (no need to commit).` + "\n"

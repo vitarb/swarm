@@ -183,21 +183,22 @@ func agySettings(readPaths []string) string {
 	return string(b)
 }
 
-// writeAgyWorkerHooks stages a trusted soft-deadline-only PreInvocation hook in
-// the attempt's isolated HOME (/worker/.gemini/config/hooks.json). It reads
-// only the supervisor's read-only /inbox/deadline.json and never injects
-// untrusted peer/lead messages as systemMessage.
+// writeAgyWorkerHooks stages the PreInvocation hook in the attempt's isolated
+// HOME (/worker/.gemini/config/hooks.json). It emits trusted soft-deadline
+// systemMessage notices from /inbox/deadline.json and fixed-text unread-inbox
+// userMessage notices when /inbox/messages.jsonl advances, without ever
+// injecting raw peer/lead text into hook output.
 func writeAgyWorkerHooks(home string) error {
 	cfgDir := filepath.Join(home, ".gemini", "config")
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
 		return err
 	}
 	doc := map[string]any{
-		"swarm-deadline": map[string]any{
+		"swarm-runtime": map[string]any{
 			"PreInvocation": []map[string]any{
 				{
 					"type":    "command",
-					"command": agyWorkerSwarmBinary + " _worker-deadline agy",
+					"command": agyWorkerSwarmBinary + " _worker-hook agy pre-invocation",
 					"timeout": 2,
 				},
 			},

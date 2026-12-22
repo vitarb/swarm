@@ -527,7 +527,7 @@ func (s *Session) joinedTarget(ctx context.Context, views []*api.RunView, id mod
 		}
 	}
 	if opts.Goal != "" || opts.MaxTasks > 0 || opts.MaxParallel != nil {
-		return nil, fmt.Errorf("joined to run %s; pass new_run to start a separate run with goal/max_tasks/max_parallel, or omit them to add to %s", id, id)
+		return nil, fmt.Errorf("joined to run %s; omit goal/max_tasks/max_parallel to add a new track to %s, or pass new_run: true only if you deliberately want a separate run", id, id)
 	}
 	if v.Run.Status != model.StatusOpen {
 		return nil, fmt.Errorf("joined run %s is closed; call %s to leave it or join another run", id, s.hints.leave())
@@ -605,6 +605,7 @@ func (s *Session) findRepoRun(ctx context.Context) (*api.RunView, error) {
 
 func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, desired model.RunSpec, opts runSelectOpts) (*api.RunView, bool, error) {
 	var v *api.RunView
+	var fromRepo bool
 	var autoAttach bool
 	if opts.Workspace != "none" {
 		var err error
@@ -612,6 +613,7 @@ func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, des
 		if err != nil {
 			return nil, false, err
 		}
+		fromRepo = v != nil
 		autoAttach = v != nil && v.Run.Spec.Session != s.id
 	}
 	if v == nil {
@@ -621,8 +623,8 @@ func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, des
 		return nil, false, nil
 	}
 	if opts.Goal != "" && opts.Goal != v.Run.Spec.Goal {
-		return nil, false, fmt.Errorf("active run %s is already open (goal %q); pass new_run to start a new run with goal %q, or omit goal to add to %s",
-			v.Run.ID, v.Run.Spec.Goal, opts.Goal, v.Run.ID)
+		return nil, false, fmt.Errorf("active run %s is already open (goal %q); omit goal to add a new track to %s, or pass new_run: true only if you want a separate run with goal %q",
+			v.Run.ID, v.Run.Spec.Goal, v.Run.ID, opts.Goal)
 	}
 	if opts.MaxTasks > 0 && v.Run.Spec.Policy.MaxTasks != opts.MaxTasks {
 		return nil, false, fmt.Errorf("active run %s is already open with max_tasks=%d; pass new_run to start a new run with max_tasks=%d",
@@ -632,22 +634,59 @@ func (s *Session) findImplicitRun(ctx context.Context, views []*api.RunView, des
 		return nil, false, fmt.Errorf("active run %s is already open with max_parallel=%d; pass new_run to start a new run with max_parallel=%d",
 			v.Run.ID, v.Run.Spec.Policy.MaxParallel, *opts.MaxParallel)
 	}
-	if autoAttach {
-		if desired.Workspace.Deps == model.DepsBind && v.Run.Spec.Workspace.Deps == model.DepsBind {
+	if fromRepo {
+		if autoAttach && desired.Workspace.Deps == model.DepsBind && v.Run.Spec.Workspace.Deps == model.DepsBind {
 			desired.Workspace.Origin = v.Run.Spec.Workspace.Origin
 		}
-		desired.Policy.MaxTasks = v.Run.Spec.Policy.MaxTasks
+		if opts.MaxTasks == 0 {
+			desired.Policy.MaxTasks = v.Run.Spec.Policy.MaxTasks
+		}
 		if opts.MaxParallel == nil {
 			desired.Policy.MaxParallel = v.Run.Spec.Policy.MaxParallel
 		}
-		if !runConfigCompatible(v.Run.Spec, desired, true, true) {
-			return nil, false, fmt.Errorf("open repo run %s uses different run configuration; pass run: %q to use its configuration or new_run: true to start a separate run", v.Run.ID, v.Run.ID)
+		if diffs := diffConfigSections(v.Run.Spec, desired); len(diffs) > 0 {
+			return nil, false, fmt.Errorf("open repo run %s uses different run configuration (%s); pass run: %q to reuse its frozen configuration or new_run: true to start a separate run",
+				v.Run.ID, strings.Join(diffs, ", "), v.Run.ID)
 		}
 	} else if !runConfigCompatible(v.Run.Spec, desired, opts.MaxTasks > 0, opts.MaxParallel != nil) {
-		// An owner can start a run with its changed local configuration.
 		return nil, false, nil
 	}
 	return v, autoAttach, nil
+}
+
+// diffConfigSections returns human-readable names of runConfigTuple sections
+// that differ between existing and desired specs (empty when compatible).
+func diffConfigSections(existing, desired model.RunSpec) []string {
+	a, b := configTuple(existing), configTuple(desired)
+	eq := func(x, y any) bool {
+		jx, err1 := json.Marshal(x)
+		jy, err2 := json.Marshal(y)
+		return err1 == nil && err2 == nil && string(jx) == string(jy)
+	}
+	var diffs []string
+	if !eq(a.Workspace, b.Workspace) {
+		diffs = append(diffs, "workspace")
+	}
+	if !eq(a.Checks, b.Checks) {
+		diffs = append(diffs, "checks")
+	}
+	if !eq(a.Roles, b.Roles) {
+		diffs = append(diffs, "roles")
+	}
+	if !eq(a.Defaults, b.Defaults) {
+		diffs = append(diffs, "defaults")
+	}
+	if !eq(a.Policy, b.Policy) {
+		if a.Policy.MaxDepth != b.Policy.MaxDepth {
+			diffs = append(diffs, fmt.Sprintf("policy.max_depth %d vs %d", a.Policy.MaxDepth, b.Policy.MaxDepth))
+		} else {
+			diffs = append(diffs, "policy")
+		}
+	}
+	if !eq(a.Placement, b.Placement) {
+		diffs = append(diffs, "placement")
+	}
+	return diffs
 }
 
 // findReusableRun picks the active open run if compatible, else the newest open
@@ -712,9 +751,19 @@ func runConfigCompatible(existing, desired model.RunSpec, explicitMaxTasks, expl
 }
 
 // runCoalesceKey is the server idempotency key for coalescing concurrent first
-// spawns in the same session and configuration (independent of git tree hash).
+// spawns in the same session, repository, and configuration (independent of git
+// tree hash). Including RepoKey prevents an explicitly shared SWARM_SESSION
+// across different repositories from wrongly coalescing.
 func runCoalesceKey(spec model.RunSpec) string {
-	data, _ := json.Marshal(configTuple(spec))
+	data, _ := json.Marshal(struct {
+		RepoKey string         `json:"repo_key,omitempty"`
+		Repo    string         `json:"repo,omitempty"`
+		Tuple   runConfigTuple `json:"tuple"`
+	}{
+		RepoKey: spec.RepoKey,
+		Repo:    spec.Repo,
+		Tuple:   configTuple(spec),
+	})
 	sum := sha256.Sum256(data)
 	return spec.Session + "/" + hex.EncodeToString(sum[:])
 }

@@ -2,10 +2,13 @@
   // steer Follow, and a size comparison spans repositories.
   const runTitle = r => r.generated_title?.text ? "✦ " + r.generated_title.text : r.title || r.id;
   const actionNames = { fault: "Fault", question: "Reply", gate: "Gate", failed: "Failed", check: "Check failed", unapplied: "Review" };
+  const repoLabel = r => r.repo_label || r.repo || "";
+  const repoIdentity = r => r.repo_key ? "k:" + r.repo_key : repoLabel(r) ? "r:" + repoLabel(r) : "";
   function contextLabel(r) {
+    const repo = repoLabel(r);
     const session = r.session;
-    if (!session || session === r.repo || session.startsWith("dir-")) return r.repo || "";
-    return r.repo ? r.repo + " / " + session : session;
+    if (!session || session === r.repo || session === repo || session.startsWith("dir-")) return repo;
+    return repo ? repo + " / " + session : session;
   }
 
   function eventAge(at) {
@@ -18,13 +21,46 @@
   }
 
   function matchesRun(r, filter) {
-    return !filter || [r.title, r.generated_title?.text, r.repo, r.id, r.session].some(s =>
+    return !filter || [r.title, r.generated_title?.text, r.repo_label, r.repo, r.repo_key, r.id, r.session].some(s =>
       s && displayText(s).toLowerCase().includes(filter));
+  }
+
+  function syncRepoFilter() {
+    const sel = $("repoFilter");
+    if (!sel) return;
+    const repos = new Map();
+    for (const r of S.runs || []) {
+      const id = repoIdentity(r);
+      if (id && !repos.has(id)) repos.set(id, repoLabel(r) || r.repo_key);
+    }
+    if (repos.size <= 1) {
+      sel.hidden = true;
+      if (S.repoFilter && !repos.has(S.repoFilter)) S.repoFilter = "";
+      return;
+    }
+    if (S.repoFilter && !repos.has(S.repoFilter)) {
+      S.repoFilter = "";
+      store.set("repo", "");
+    }
+    const entries = [...repos.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    const sig = JSON.stringify(entries);
+    if (sel.signature !== sig) {
+      sel.signature = sig;
+      sel.replaceChildren(
+        h("option", { value: "" }, `All repos (${entries.length})`),
+        ...entries.map(([id, label]) => h("option", { value: id }, label)),
+      );
+    }
+    sel.hidden = false;
+    sel.value = S.repoFilter;
   }
 
   function visibleRuns() {
     const f = S.filter.trim().toLowerCase();
-    const rows = (S.runs || []).filter(r => (S.scope === "all" || r.status === "open") && matchesRun(r, f));
+    const rows = (S.runs || []).filter(r =>
+      (S.scope === "all" || r.status === "open") &&
+      (!S.repoFilter || repoIdentity(r) === S.repoFilter) &&
+      matchesRun(r, f));
     if (S.sort === "agents") rows.sort((a, b) => b.agent_count - a.agent_count);
     if (S.sort === "tokens") {
       const volume = r => r.token_reported ? r.tokens || 0 : -1;
@@ -36,6 +72,7 @@
   function renderRail() {
     for (const b of $("scopeSeg").children) b.classList.toggle("on", b.dataset.scope === S.scope);
     $("runSort").value = S.sort;
+    syncRepoFilter();
     const runs = visibleRuns(), list = $("runList");
     text($("railCount"), S.runs ? String(runs.length) : "");
     const need = runs.filter(r => r.attention > 0).length;
@@ -44,8 +81,9 @@
     if (!runs.length) {
       const n = S.runs?.length;
       list.replaceChildren(h("div", { class: "rail-note" },
-        !S.runs ? "Loading…" : S.filter ? "No run matches the filter." : n ? "No open runs. " : "No runs yet.",
-        !S.filter && n && S.scope === "open" ? h("button", { type: "button", class: "link", onclick: () => setScope("all") }, `Show all ${n}`) : null));
+        !S.runs ? "Loading…" : S.filter ? "No run matches the filter." : S.repoFilter && S.scope === "open" ? "No open runs in this repo. " : S.repoFilter ? "No runs in this repo. " : n ? "No open runs. " : "No runs yet.",
+        !S.filter && n && S.scope === "open" ? h("button", { type: "button", class: "link", onclick: () => setScope("all") }, `Show all ${n}`) : null,
+        !S.filter && S.repoFilter ? [" ", h("button", { type: "button", class: "link", onclick: () => setRepoFilter("") }, "All repos")] : null));
       return;
     }
     // Repository headings can pull a queued run ahead of an executing
@@ -82,6 +120,7 @@
   }
 
   function setScope(s) { S.scope = s; store.set("scope", s); renderRail(); }
+  function setRepoFilter(v) { S.repoFilter = v; store.set("repo", v); renderRail(); syncInsights(); }
   function sortRuns(s) {
     S.sort = s;
     store.set("order", s);

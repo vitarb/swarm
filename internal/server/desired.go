@@ -46,6 +46,11 @@ func assignment(run *model.Run, a *model.Attempt) api.Assignment {
 		Run: run.ID, Attempt: a.ID, N: a.N, Epoch: a.Epoch, Task: spec,
 		Base: base, Workspace: run.Spec.Workspace,
 	}
+	if spec.Kind == model.KindAgent {
+		allow := run.EffectiveChildAllowance(a.Task)
+		asg.EffectiveChildAllowance = &allow
+		asg.RemainingRunBudget = run.RemainingRunBudget()
+	}
 	if eligibleForAutoChecks(run, spec) {
 		for _, c := range run.Spec.Checks {
 			asg.AutoChecks = append(asg.AutoChecks, api.CheckRef{

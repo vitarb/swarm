@@ -181,6 +181,7 @@
     scrub: store.get("present", "") === "1",
     insights: store.get("insights", "") === "1",
     scope: store.get("scope", "open"),
+    repoFilter: store.get("repo", ""),
     filter: "",
     runId: "",
     follow: true,                       // explicit selections are pinned until Follow
@@ -978,7 +979,12 @@
         h("span", { class: "jump mono" }), dot(), h("span", { class: "aid", title: a.id }, a.id),
         h("span", { class: "atitle ell", title: a.title }, a.title || ""),
         a.stage ? h("span", { class: "tag", title: `stage: ${a.stage}` }, a.stage) : null,
-        a.track && a.track !== a.stage && a.track !== a.role ? h("span", { class: "tag", title: `track: ${a.track}` }, a.track) : null,
+        (() => {
+          const t = a.display_track || a.track;
+          if (!t || t === a.stage || t === a.role) return null;
+          const tip = a.track && a.track !== t ? `track: ${t} (own: ${a.track})` : `track: ${t}`;
+          return h("span", { class: "tag", title: tip }, t);
+        })(),
         a.role && a.role !== a.stage ? h("span", { class: "tag", title: `role: ${a.role}` }, a.role) : null,
         a.read_only ? h("span", { class: "tag", title: "read-only workspace" }, "ro") : null,
         a.harness ? h("span", { class: "tag" }, a.harness) : null),
@@ -1541,18 +1547,19 @@
       text(cell, v || "–");
     });
     const owner = agentOwner(S.page, a);
-    const relations = JSON.stringify([owner?.id, owner?.color, a.parent, a.role, a.stage, a.track, a.effective_base, a.from, a.demoted, a.includes, a.ref, a.children]);
+    const relations = JSON.stringify([owner?.id, owner?.color, a.parent, a.role, a.stage, a.track, a.display_track, a.effective_base, a.from, a.demoted, a.includes, a.ref, a.children]);
     if (rel.signature !== relations) {
       rel.signature = relations;
       const link = id => h("button", { type: "button", onclick: () => openAgent(id) }, id);
       const chip = (k, v) => h("span", { class: "rel-item" }, `${k} `, h("span", { class: "mono" }, v));
       const group = (label, links) => h("span", { class: "rel-group" }, h("span", null, label), ...links);
       const ch = Object.entries(a.children || {}).map(([s, n]) => `${n} ${stateWord(s)}`).join(", ");
+      const drawerTrack = a.track || a.display_track;
       fill(rel,
         owner ? h("span", { class: "rel-item", title: "Orchestrated by " + owner.id },
           h("span", { class: "owner-dot", style: { background: owner.color } }), "lead ", h("span", { class: "mono" }, owner.id)) : null,
         a.stage ? chip("stage", a.stage) : null,
-        a.track && a.track !== a.stage ? chip("track", a.track) : null,
+        drawerTrack && drawerTrack !== a.stage ? chip("track", drawerTrack) : null,
         a.role ? chip("role", a.role) : null,
         a.effective_base ? chip("base", a.effective_base) : null,
         a.parent ? group("started by", [link(a.parent)]) : null,
@@ -2310,6 +2317,7 @@
     }
   });
   $("runSort").addEventListener("change", e => sortRuns(e.target.value));
+  $("repoFilter")?.addEventListener("change", e => setRepoFilter(e.target.value));
   $("scopeSeg").addEventListener("click", (e) => { const s = e.target.closest("button"); if (s) setScope(s.dataset.scope); });
   $("viewSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setView(b.dataset.view); });
   $("railBtn").addEventListener("click", () => toggleRail());

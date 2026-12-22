@@ -372,7 +372,7 @@ func TestMaxParallelOverrideAndBidirectionalInheritance(t *testing.T) {
 	// 3. Lower max_parallel=2 via SpawnFlow (new_run) -> follow-up omitting MaxParallel inherits 2 cleanly!
 	mp2 := 2
 	fl, err := lead.SpawnFlow(e.ctx, SpawnFlowRequest{
-		Flow:        "implement-review",
+		Flow:        "implement-accept",
 		Task:        "narrow parallel run",
 		NewRun:      true,
 		MaxParallel: &mp2,

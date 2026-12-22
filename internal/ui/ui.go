@@ -31,6 +31,8 @@ type Card struct {
 	Generated     *api.RunTitle           `json:"generated_title,omitempty"`
 	ID            string                  `json:"id"`
 	Repo          string                  `json:"repo,omitempty"`
+	RepoKey       string                  `json:"repo_key,omitempty"`
+	RepoLabel     string                  `json:"repo_label,omitempty"`
 	Session       string                  `json:"session,omitempty"`
 	Title         string                  `json:"title,omitempty"`
 	Status        string                  `json:"status"`
@@ -49,13 +51,13 @@ type Card struct {
 	AttentionKind string                  `json:"attention_kind,omitempty"` // highest priority
 }
 
-// The rail is a projection of the same snapshot as the terminal picker.
-// Usage and waiting can change even if no entry was added to the event log.
+// CardOf converts a RunSummary into a dashboard rail Card.
 func CardOf(s api.RunSummary) Card {
 	activity := [...]string{api.RunActive: "running", api.RunChecking: "checking", api.RunWaiting: "waiting", api.RunQueued: "queued", api.RunIdle: "idle", api.RunClosed: "closed"}
 	priority := s.Priority()
 	c := Card{
-		ID: string(s.ID), Repo: s.Repo, Session: s.Session, Title: firstLine(s.Goal), Generated: s.Title,
+		ID: string(s.ID), Repo: s.Repo, RepoKey: s.RepoKey, RepoLabel: api.RepoDisplayLabel(s.Repo, s.RepoKey),
+		Session: s.Session, Title: firstLine(s.Goal), Generated: s.Title,
 		Created: s.Created, Updated: s.Updated, Status: string(s.Status), Activity: activity[priority], Active: priority >= api.RunQueued,
 		Agents: s.AgentStates, AgentCount: s.Agents, Executing: s.ExecutingAgents(),
 		Tokens: s.Tokens, Usage: s.Usage, TokenPartial: s.TokenPartial, TokenReported: s.TokenReported,
@@ -107,10 +109,23 @@ func (h *handler) runs(w http.ResponseWriter, r *http.Request) {
 	}
 	cards := make([]Card, 0, len(sums))
 	slices.SortFunc(sums, api.CompareActivity)
+	var ids []api.RepoIdentity
+	for _, s := range sums {
+		if s.Agents > 0 && (s.Repo != "" || s.RepoKey != "" || s.Scratch) {
+			ids = append(ids, api.RepoIdentityOf(s.Repo, s.RepoKey, s.Scratch))
+		}
+	}
+	labels := api.DisambiguateRepoLabels(ids)
 	for _, s := range sums {
 		// A refused initial spawn can leave an empty run until cleanup.
 		if s.Agents > 0 {
-			cards = append(cards, CardOf(s))
+			c := CardOf(s)
+			if s.Repo != "" || s.RepoKey != "" || s.Scratch {
+				if lbl := labels[api.RepoIdentityOf(s.Repo, s.RepoKey, s.Scratch)]; lbl != "" {
+					c.RepoLabel = lbl
+				}
+			}
+			cards = append(cards, c)
 		}
 	}
 	reply(w, cards)

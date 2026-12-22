@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -38,7 +36,7 @@ var hidden = []command{
 	{"_finish", "record systemd's verdict (a unit's ExecStopPost) DIR", runFinish},
 	{"_fake-harness", "the fake agent CLI for tests", runFakeHarness},
 	{"_agy-serve", "serve the AgY keyring service", runAgyServe},
-	{"_worker-deadline", "emit trusted soft-deadline notice inside a worker sandbox", runWorkerDeadline},
+	{"_worker-hook", "emit trusted runtime notices inside a worker sandbox", runWorkerHook},
 }
 
 func runNode(c *cli, args []string) int {
@@ -174,78 +172,6 @@ func runAgyServe(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm _agy-serve:", err)
 		return exitError
 	}
-	return exitOK
-}
-
-var workerDeadlineNow = time.Now
-
-// runWorkerDeadline runs inside a worker sandbox as a PreInvocation hook
-// (currently AgY). It reads ONLY the supervisor's read-only /inbox/deadline.json
-// and emits a one-shot wrap-up systemMessage once now >= warn_at, returning {}
-// on every other invocation or any missing/corrupt file.
-func runWorkerDeadline(c *cli, args []string) int {
-	harnessName := ""
-	if len(args) > 0 {
-		harnessName = args[0]
-	}
-	if harnessName != "agy" {
-		fmt.Fprintln(c.stdout, "{}")
-		return exitOK
-	}
-	inboxDir := ""
-	if c.env != nil {
-		inboxDir = c.env("SWARM_INBOX_DIR")
-	}
-	if inboxDir == "" {
-		inboxDir = "/inbox"
-	}
-	var dl spool.Deadline
-	if err := spool.ReadJSON(filepath.Join(inboxDir, "deadline.json"), &dl); err != nil {
-		fmt.Fprintln(c.stdout, "{}")
-		return exitOK
-	}
-	now := workerDeadlineNow().UTC()
-	if dl.WarnAt.IsZero() || dl.HardDeadline.IsZero() || now.Before(dl.WarnAt) {
-		fmt.Fprintln(c.stdout, "{}")
-		return exitOK
-	}
-	home := ""
-	if c.env != nil {
-		home = c.env("HOME")
-	}
-	if home == "" {
-		home = "/worker"
-	}
-	marker := filepath.Join(home, ".swarm", "deadline-warned")
-	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
-		fmt.Fprintln(c.stdout, "{}")
-		return exitOK
-	}
-	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		// Already warned (or non-writable home): never emit duplicates.
-		fmt.Fprintln(c.stdout, "{}")
-		return exitOK
-	}
-	_ = f.Close()
-
-	remSec := max(0, int(math.Ceil(dl.HardDeadline.Sub(now).Seconds())))
-	notice := fmt.Sprintf(
-		"<swarm-deadline source=\"swarm-runtime\">\nSoft deadline reached: ~%ds remain before hard timeout (at %s). Stop starting new exploration, finalize your changes and /publish/ artifacts now, run only quick verification, and write your concise final report.\n</swarm-deadline>",
-		remSec, dl.HardDeadline.UTC().Format(time.RFC3339),
-	)
-	payload := map[string]any{
-		"injectSteps": []map[string]any{
-			{
-				"systemMessage": map[string]string{
-					"systemMessage": notice,
-				},
-			},
-		},
-		"terminationBehavior": "",
-	}
-	b, _ := json.Marshal(payload)
-	fmt.Fprintln(c.stdout, string(b))
 	return exitOK
 }
 

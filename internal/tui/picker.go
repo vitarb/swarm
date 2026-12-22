@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/ui"
 )
 
@@ -60,6 +61,46 @@ func (sort runSort) order(runs []api.RunSummary, preview *ui.Page) []api.RunSumm
 		}
 		return cmp.Compare(b.Tokens, a.Tokens)
 	})
+	return out
+}
+
+func pickerRepoChoices(runs []api.RunSummary) ([]api.RepoIdentity, map[api.RepoIdentity]string) {
+	var ids []api.RepoIdentity
+	seen := make(map[api.RepoIdentity]bool)
+	for _, r := range runs {
+		if r.Repo == "" && r.RepoKey == "" && !r.Scratch {
+			continue
+		}
+		id := api.RepoIdentityOf(r.Repo, r.RepoKey, r.Scratch)
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	labels := api.DisambiguateRepoLabels(ids)
+	slices.SortFunc(ids, func(a, b api.RepoIdentity) int {
+		if c := cmp.Compare(labels[a], labels[b]); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Value, b.Value)
+	})
+	return ids, labels
+}
+
+func filterPickerRuns(runs []api.RunSummary, openOnly bool, repo api.RepoIdentity) []api.RunSummary {
+	if !openOnly && repo.Value == "" {
+		return runs
+	}
+	out := make([]api.RunSummary, 0, len(runs))
+	for _, r := range runs {
+		if openOnly && r.Status != model.StatusOpen {
+			continue
+		}
+		if repo.Value != "" && api.RepoIdentityOf(r.Repo, r.RepoKey, r.Scratch) != repo {
+			continue
+		}
+		out = append(out, r)
+	}
 	return out
 }
 
@@ -130,14 +171,23 @@ func runPicker(s Snapshot, sc Scrubber, w, h int, stats runStats) []string {
 		return fitPlain(sc.Text(text), width-1) + " "
 	}
 	var lines []string
+	_, repoLabels := pickerRepoChoices(s.Runs)
 	info := func(r api.RunSummary) string {
-		if r.Repo == "" || r.Session == "" {
-			return r.Repo + r.Session
+		repo := r.Repo
+		if r.Repo != "" || r.RepoKey != "" || r.Scratch {
+			if lbl := repoLabels[api.RepoIdentityOf(r.Repo, r.RepoKey, r.Scratch)]; lbl != "" {
+				repo = lbl
+			} else if r.RepoKey != "" {
+				repo = api.RepoDisplayLabel(r.Repo, r.RepoKey)
+			}
 		}
-		if strings.HasPrefix(r.Session, "dir-") || r.Session == r.Repo {
-			return r.Repo
+		if repo == "" || r.Session == "" {
+			return repo + r.Session
 		}
-		return r.Repo + " / " + r.Session
+		if strings.HasPrefix(r.Session, "dir-") || r.Session == r.Repo || r.Session == repo {
+			return repo
+		}
+		return repo + " / " + r.Session
 	}
 	if h > 1 {
 		agents, tokens := "AGENTS", "TOKENS"

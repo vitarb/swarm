@@ -315,34 +315,36 @@ const (
 // runner holds the monitor state shared between the main render loop and the
 // background pollers. Every field is guarded by mu.
 type runner struct {
-	mu          sync.Mutex
-	cfg         Config
-	runs        []api.RunSummary
-	activeID    string
-	choice      runChoice
-	page        *ui.Page
-	hosts       hostScope
-	knownNodes  []string
-	nodes       []api.NodeView
-	nodesStale  bool
-	nodesOn     bool
-	nodesWake   chan struct{}
-	streams     map[string]*AgentStream
-	logsWake    chan struct{}
-	sel         selection
-	history     historySelection
-	hideSidebar bool
-	help        bool
-	fleet       bool
-	fleetID     string
-	pickerID    string
-	pickerSort  runSort
-	helpScroll  int
-	runsWake    chan struct{}
-	runsErr     string
-	errText     string
-	runGen      uint64             // bumped on every run switch; stale tails drop out
-	watchCancel context.CancelFunc // cancels the in-flight run long poll
+	mu             sync.Mutex
+	cfg            Config
+	runs           []api.RunSummary
+	activeID       string
+	choice         runChoice
+	page           *ui.Page
+	hosts          hostScope
+	knownNodes     []string
+	nodes          []api.NodeView
+	nodesStale     bool
+	nodesOn        bool
+	nodesWake      chan struct{}
+	streams        map[string]*AgentStream
+	logsWake       chan struct{}
+	sel            selection
+	history        historySelection
+	hideSidebar    bool
+	help           bool
+	fleet          bool
+	fleetID        string
+	pickerID       string
+	pickerSort     runSort
+	pickerOpenOnly bool
+	pickerRepo     api.RepoIdentity
+	helpScroll     int
+	runsWake       chan struct{}
+	runsErr        string
+	errText        string
+	runGen         uint64             // bumped on every run switch; stale tails drop out
+	watchCancel    context.CancelFunc // cancels the in-flight run long poll
 }
 
 func newRunner(cfg Config) *runner {
@@ -573,11 +575,7 @@ func (r *runner) applyRuns(runs []api.RunSummary) {
 		}
 	}
 	if r.choice == browseRuns {
-		if len(runs) == 0 {
-			r.switchRunLocked("")
-		} else if !slices.ContainsFunc(runs, func(run api.RunSummary) bool { return string(run.ID) == r.pickerID }) {
-			r.switchRunLocked(string(runs[0].ID))
-		}
+		r.syncPickerSelectionLocked()
 		return
 	}
 	if r.pinned() {
@@ -605,11 +603,21 @@ func (r *runner) snapshot(now time.Time) Snapshot {
 	if r.history.open && len(r.history.items) == 0 {
 		r.history.items = historyRows(r.page, r.cfg.Options.Scrub)
 	}
+	repoChoices, repoLabels := pickerRepoChoices(r.runs)
+	repoLabel := ""
+	if r.pickerRepo.Value != "" {
+		repoLabel = repoLabels[r.pickerRepo]
+		if repoLabel == "" {
+			repoLabel = api.RepoDisplayLabel(r.pickerRepo.Value, r.pickerRepo.Value)
+		}
+	}
 	snap := Snapshot{
 		history: r.history, Page: r.page, Streams: streams, Now: now, hosts: r.hosts, knownNodes: r.knownNodes,
 		Fleet: r.fleet, FleetID: r.fleetID, LocalNode: r.cfg.LocalNode,
 		SelectedID: r.sel.id, Session: r.cfg.Session, Manual: r.pinned(),
-		HideSidebar: r.hideSidebar, Picking: r.choice == browseRuns, PickerID: r.pickerID, PickerSort: r.pickerSort, Runs: r.runs, Help: r.help,
+		HideSidebar: r.hideSidebar, Picking: r.choice == browseRuns, PickerID: r.pickerID, PickerSort: r.pickerSort,
+		PickerOpenOnly: r.pickerOpenOnly, PickerRepo: r.pickerRepo, PickerRepoLabel: repoLabel,
+		PickerRepoCount: len(repoChoices), PickerTotalRuns: len(r.runs), Runs: r.runs, Help: r.help,
 		View: r.sel.view, Scroll: r.sel.scroll, CheckIndex: r.sel.check, MessageID: r.sel.messageID, ItemID: r.sel.itemID,
 		ShowFault: r.sel.fault, ErrText: r.errText,
 	}
@@ -628,7 +636,26 @@ func (r *runner) snapshot(now time.Time) Snapshot {
 	}
 	r.mu.Unlock()
 	if snap.Picking {
-		snap.Runs = snap.PickerSort.order(snap.Runs, snap.Page)
+		filtered := filterPickerRuns(snap.Runs, snap.PickerOpenOnly, snap.PickerRepo)
+		snap.Runs = snap.PickerSort.order(filtered, snap.Page)
 	}
 	return snap
+}
+
+func (r *runner) syncPickerSelectionLocked() {
+	if r.pickerRepo.Value != "" {
+		choices, _ := pickerRepoChoices(r.runs)
+		if !slices.Contains(choices, r.pickerRepo) {
+			r.pickerRepo = api.RepoIdentity{}
+		}
+	}
+	visible := filterPickerRuns(r.runs, r.pickerOpenOnly, r.pickerRepo)
+	visible = r.pickerSort.order(visible, r.page)
+	if len(visible) == 0 {
+		r.switchRunLocked("")
+		return
+	}
+	if !slices.ContainsFunc(visible, func(run api.RunSummary) bool { return string(run.ID) == r.pickerID }) {
+		r.switchRunLocked(string(visible[0].ID))
+	}
 }

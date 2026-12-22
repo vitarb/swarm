@@ -53,6 +53,22 @@ func ApplyChildDefaults(parent *TaskSpec, in TaskSpec) TaskSpec {
 	return out
 }
 
+// PropagateChildDefaults fills omitted downstream ChildRole and sparse
+// ChildResources on a resolved delegating child (Depth-2 sub-lead) AFTER
+// ResolveTaskWith has computed its effective MaxChildren from explicit
+// overrides and role defaults. Never inherits MaxChildren itself.
+func PropagateChildDefaults(parent *TaskSpec, resolved TaskSpec) TaskSpec {
+	if parent == nil || (resolved.Kind != "" && resolved.Kind != KindAgent) || resolved.MaxChildren <= 0 {
+		return resolved
+	}
+	out := resolved.Clone()
+	if out.ChildRole == "" && parent.ChildRole != "" {
+		out.ChildRole = parent.ChildRole
+	}
+	out.ChildResources = fillResources(out.ChildResources, parent.ChildResources)
+	return out
+}
+
 // ResolveTaskWith resolves a TaskSpec using presence-aware overrides with
 // strict precedence:
 //

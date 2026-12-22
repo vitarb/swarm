@@ -343,6 +343,103 @@ func (r *Run) DependsOnLiveAncestor(parent TaskID, deps []TaskID) TaskID {
 	return ""
 }
 
+// UpdateViolatesLiveAncestor checks whether replacing target's dependencies
+// with (from, ref, optionalRef) causes target itself or any non-terminal task
+// downstream of target in the data graph to depend transitively on one of its
+// own non-terminal org ancestors. Used at admission time so historical event
+// replay stays unchanged.
+func (r *Run) UpdateViolatesLiveAncestor(target TaskID, from, ref, optionalRef []TaskID) (consumer, ancestor TaskID) {
+	newDeps := slices.Concat(from, ref, optionalRef)
+	if len(newDeps) == 0 {
+		return "", ""
+	}
+	depsOf := func(id TaskID) []TaskID {
+		if id == target {
+			return newDeps
+		}
+		if t := r.Tasks[id]; t != nil {
+			return t.Spec.deps()
+		}
+		return nil
+	}
+	// Collect target and every non-terminal task reachable downstream from target
+	// in the proposed data graph (reverse adjacency).
+	rev := make(map[TaskID][]TaskID, len(r.Tasks))
+	for _, id := range r.Order {
+		t := r.Tasks[id]
+		if t == nil || t.State.Terminal() {
+			continue
+		}
+		for _, d := range depsOf(id) {
+			rev[d] = append(rev[d], id)
+		}
+	}
+	affected := []TaskID{}
+	seen := map[TaskID]bool{}
+	queue := []TaskID{target}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		if t := r.Tasks[cur]; t != nil && !t.State.Terminal() {
+			affected = append(affected, cur)
+		}
+		for _, next := range rev[cur] {
+			if !seen[next] {
+				queue = append(queue, next)
+			}
+		}
+	}
+	// For each affected task that has an org parent, walk its transitive
+	// dependencies in the proposed graph and reject any hit on a live ancestor.
+	for _, cid := range affected {
+		ct := r.Tasks[cid]
+		if ct == nil || ct.Spec.Parent == "" {
+			continue
+		}
+		ancestors := map[TaskID]bool{}
+		for cur := ct.Spec.Parent; cur != ""; {
+			pt := r.Tasks[cur]
+			if pt == nil {
+				break
+			}
+			if !pt.State.Terminal() {
+				ancestors[cur] = true
+			}
+			cur = pt.Spec.Parent
+		}
+		if len(ancestors) == 0 {
+			continue
+		}
+		vis := map[TaskID]bool{}
+		var walk func(TaskID) TaskID
+		walk = func(id TaskID) TaskID {
+			if ancestors[id] {
+				return id
+			}
+			if vis[id] {
+				return ""
+			}
+			vis[id] = true
+			for _, d := range depsOf(id) {
+				if hit := walk(d); hit != "" {
+					return hit
+				}
+			}
+			return ""
+		}
+		for _, d := range depsOf(cid) {
+			if hit := walk(d); hit != "" {
+				return cid, hit
+			}
+		}
+	}
+	return "", ""
+}
+
 // AgentTasks counts the run's agent tasks, cancelled ones included; this is
 // what policy.max_tasks bounds.
 func (r *Run) AgentTasks() int {
