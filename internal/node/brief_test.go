@@ -464,3 +464,12 @@ func TestBriefShortDeadline(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefIncludesNodeBriefNotes(t *testing.T) {
+	as := api.Assignment{Task: model.TaskSpec{ID: "t1"}}
+	note := "Local reference CLI on PATH: docs-cli search <query>."
+	got := briefWithOptions(as, nil, briefOptions{briefNotes: []string{note}})
+	if !strings.Contains(got, note+"\n") {
+		t.Fatalf("brief missing node brief_note:\n%s", got)
+	}
+}

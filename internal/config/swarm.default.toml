@@ -101,6 +101,12 @@ caches = true
 # Extra host directories or files mounted read-only into sandboxes (absolute
 # paths or ~/..., optionally "src:target"). Missing host paths are skipped.
 ro_mounts = []
+# Extra host loopback TCP ports forwarded outbound into sandboxes via pasta
+# (e.g. [9000] for a read-only local documentation or metadata service).
+loopback_ports = []
+# Optional single-line node capability notes appended to every agent brief on
+# this node (e.g. tools mounted via ro_mounts + loopback_ports).
+brief_notes = []
 # Labels tasks can require through [placement.labels], e.g. { gpu = "a100" }.
 labels = {}
 

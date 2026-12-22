@@ -32,6 +32,7 @@ type briefOptions struct {
 	prevPatchApplyable   bool
 	hasIndex             bool
 	hasConflictsManifest bool
+	briefNotes           []string
 }
 
 // brief is what an agent reads before its task: who it is, where its
@@ -299,6 +300,11 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		line(`Task limit %ds. Publish useful output early.`, sec)
 	} else if sec > 300 {
 		line(`Deadline in /inbox/deadline.json; finish and write /publish/ outputs before timeout.`)
+	}
+	for _, note := range opts.briefNotes {
+		if n := strings.TrimSpace(note); n != "" {
+			line(`%s`, sanitizeDisplay(n))
+		}
 	}
 	switch {
 	case as.Task.ReadOnly:

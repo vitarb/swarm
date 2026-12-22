@@ -175,6 +175,8 @@ type Node struct {
 	Toolchains    bool                   `toml:"toolchains"`
 	Caches        bool                   `toml:"caches"`
 	ROMounts      []string               `toml:"ro_mounts"`
+	LoopbackPorts []int                  `toml:"loopback_ports"`
+	BriefNotes    []string               `toml:"brief_notes"`
 	Labels        map[string]string      `toml:"labels"`
 	Harness       ByHarness[NodeHarness] `toml:"harness"`
 	Model         map[string]ModelLimit  `toml:"model"`

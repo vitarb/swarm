@@ -257,3 +257,35 @@ func TestPrepareRunBuildCacheAndPrune(t *testing.T) {
 		t.Fatalf("touchRunBuildCache should not create missing cache dir, err=%v", err)
 	}
 }
+
+func TestPrepareLoopbackPorts(t *testing.T) {
+	n := &Node{
+		o: Options{
+			Self:   "/bin/swarm",
+			Config: config.Node{LoopbackPorts: []int{9000, 9001}},
+			Getenv: os.Getenv,
+		},
+		id:   "n1",
+		root: t.TempDir(),
+		ctx:  context.Background(),
+		log:  testLogger(t, "n1"),
+	}
+	as := api.Assignment{
+		Run:     "r-1",
+		Attempt: "r-1-1",
+		Task:    model.TaskSpec{ID: "t1", Kind: model.KindAgent, Harness: "fake", Resources: model.Resources{CPU: 1, TimeoutSeconds: 60}},
+	}
+	a := n.newAttempt(as)
+	if err := a.create(); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := a.prepare(context.Background(), a.deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{9000, 9001} {
+		if !slices.Contains(job.Sandbox.LoopbackPorts, want) {
+			t.Fatalf("LoopbackPorts = %v, missing %d", job.Sandbox.LoopbackPorts, want)
+		}
+	}
+}

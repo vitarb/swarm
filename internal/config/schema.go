@@ -23,6 +23,7 @@ const (
 	kInt
 	kFloat
 	kStrings // array of strings, replaced whole by a higher layer
+	kInts    // array of integers, replaced whole by a higher layer
 	kLabels  // table of strings, replaced whole by a higher layer
 )
 
@@ -77,7 +78,11 @@ func entryOf(name string, t reflect.Type) *entry {
 	case reflect.Float64:
 		k = kFloat
 	case reflect.Slice:
-		k = kStrings
+		if t.Elem().Kind() == reflect.Int {
+			k = kInts
+		} else {
+			k = kStrings
+		}
 	case reflect.Struct:
 		return tableOf(name, t)
 	case reflect.Map:
@@ -145,6 +150,18 @@ func normalize(k kind, v any) (any, error) {
 			}
 			return out, nil
 		}
+	case kInts:
+		if a, ok := v.([]any); ok {
+			out := make([]int, 0, len(a))
+			for _, x := range a {
+				n, ok := x.(int64)
+				if !ok {
+					return nil, fmt.Errorf("expected an array of integers, got an element of type %s", typeName(x))
+				}
+				out = append(out, int(n))
+			}
+			return out, nil
+		}
 	case kLabels:
 		if m, ok := v.(map[string]any); ok {
 			out := make(map[string]string, len(m))
@@ -163,7 +180,7 @@ func normalize(k kind, v any) (any, error) {
 
 var kindName = map[kind]string{
 	kTable: "a table", kString: "a string", kBool: "a boolean", kInt: "an integer",
-	kFloat: "a number", kStrings: "an array of strings", kLabels: "a table of strings",
+	kFloat: "a number", kStrings: "an array of strings", kInts: "an array of integers", kLabels: "a table of strings",
 }
 
 func typeName(v any) string {

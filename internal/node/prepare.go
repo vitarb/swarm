@@ -77,7 +77,7 @@ func (a *attempt) prepare(ctx context.Context, dp deps) (spool.Job, runtime.Unit
 			a.log.Warn("harness", "warning", w)
 		}
 		sb.Argv = plan.Argv
-		sb.LoopbackPorts = plan.LoopbackPorts
+		sb.LoopbackPorts = append(append([]int(nil), plan.LoopbackPorts...), cfg.LoopbackPorts...)
 		maps.Copy(sb.Env, plan.Env)
 		for _, b := range plan.Binds {
 			sb.Binds = append(sb.Binds, runtime.Bind{Source: b.Source, Target: b.Target, Writable: b.Writable})

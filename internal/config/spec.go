@@ -258,6 +258,19 @@ func (c *Config) validate() error {
 			return fail("node.ro_mounts", "entry %q target must be an absolute path", entry)
 		}
 	}
+	for _, port := range n.LoopbackPorts {
+		if port < 1 || port > 65535 {
+			return fail("node.loopback_ports", "port %d must be in 1..65535", port)
+		}
+	}
+	for _, note := range n.BriefNotes {
+		if strings.TrimSpace(note) == "" {
+			return fail("node.brief_notes", "entries must be non-empty")
+		}
+		if strings.ContainsAny(note, "\r\n") {
+			return fail("node.brief_notes", "entry %q must be a single line", note)
+		}
+	}
 	return nil
 }
 

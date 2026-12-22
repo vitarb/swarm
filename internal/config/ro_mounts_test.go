@@ -35,4 +35,21 @@ func TestNodeROMountsValidation(t *testing.T) {
 			t.Errorf("expected validation error for %q", bad)
 		}
 	}
+	if err := write("[node]\nloopback_ports = [9000]\n"); err != nil {
+		t.Fatalf("valid loopback_ports rejected: %v", err)
+	}
+	for _, bad := range []string{
+		"[node]\nloopback_ports = [0]\n",
+		"[node]\nloopback_ports = [70000]\n",
+		"[node]\nbrief_notes = [\"\"]\n",
+		"[node]\nbrief_notes = [\"   \"]\n",
+		"[node]\nbrief_notes = [\"line1\\nline2\"]\n",
+	} {
+		if err := write(bad); err == nil {
+			t.Errorf("expected validation error for %q", bad)
+		}
+	}
+	if err := write("[node]\nbrief_notes = [\"Local docs CLI on PATH: docs-cli search <query>\"]\n"); err != nil {
+		t.Fatalf("valid brief_notes rejected: %v", err)
+	}
 }

@@ -200,6 +200,7 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 			prevPatchApplyable:   salvaged.patchApplyable,
 			hasIndex:             hasIndex,
 			hasConflictsManifest: hasConflictsManifest,
+			briefNotes:           a.n.o.Config.BriefNotes,
 		})), prompt...)
 	}
 	if err := os.WriteFile(d.Prompt(), prompt, 0o600); err != nil {
