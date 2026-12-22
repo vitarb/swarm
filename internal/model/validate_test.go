@@ -128,6 +128,15 @@ func TestTaskSpecValidate(t *testing.T) {
 		{"in from and ref", agent(func(s *TaskSpec) { s.From, s.Ref = []TaskID{"x"}, []TaskID{"x"} }), false},
 		{"diff_base with from", agent(func(s *TaskSpec) { s.From = []TaskID{"x"}; s.DiffBase = "HEAD~1" }), false},
 		{"diff_inputs traversal", agent(func(s *TaskSpec) { s.DiffInputs = []File{{Path: "../x", Digest: dg("d"), Size: 1}} }), false},
+		{"input_files valid with from", agent(func(s *TaskSpec) {
+			s.From = []TaskID{"x"}
+			s.InputFiles = []File{{Path: "spec.md", Digest: dg("f1"), Size: 12}}
+		}), true},
+		{"input_files traversal", agent(func(s *TaskSpec) { s.InputFiles = []File{{Path: "../x", Digest: dg("d"), Size: 1}} }), false},
+		{"input_files duplicate", agent(func(s *TaskSpec) {
+			s.InputFiles = []File{{Path: "a.md", Digest: dg("d1"), Size: 1}, {Path: "a.md", Digest: dg("d2"), Size: 2}}
+		}), false},
+		{"check with input_files", check(func(s *TaskSpec) { s.InputFiles = []File{{Path: "a.md", Digest: dg("d"), Size: 1}} }), false},
 		{"stage non-printable", agent(func(s *TaskSpec) { s.Stage = "build\nnext" }), false},
 		{"check with hold", check(func(s *TaskSpec) { s.Hold = true }), false},
 		{"check with role", check(func(s *TaskSpec) { s.Role = "scout" }), false},

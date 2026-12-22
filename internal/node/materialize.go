@@ -161,6 +161,16 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 			return runtime.Unit{}, fmt.Errorf("downloading diff input %s: %w", f.Path, err)
 		}
 	}
+	for _, f := range as.Task.InputFiles {
+		dst, ok := inputFilePath(d, f.Path)
+		if !ok {
+			a.log.Warn("skipping an input file with an unsafe path", "path", f.Path)
+			continue
+		}
+		if err := a.download(ctx, f.Digest, dst); err != nil {
+			return runtime.Unit{}, fmt.Errorf("downloading input file %s: %w", f.Path, err)
+		}
+	}
 	// Optional _prev and optional_ref salvage happen BEFORE the brief: the brief
 	// may only name files that actually mounted, and a missing, corrupt or
 	// otherwise unusable optional file is skipped with a warning instead of
@@ -213,6 +223,15 @@ func diffInputPath(d spool.Dir, p string) (string, bool) {
 		return "", false
 	}
 	return filepath.Join(d.Inputs(), "_diff", filepath.FromSlash(p)), true
+}
+
+// inputFilePath maps a task's InputFiles entry under inputs/_files/.
+// "_files" starts with '_' so it can never collide with a valid model.TaskID.
+func inputFilePath(d spool.Dir, p string) (string, bool) {
+	if !model.ValidRelPath(p) {
+		return "", false
+	}
+	return filepath.Join(d.Inputs(), "_files", filepath.FromSlash(p)), true
 }
 
 // prevInputPath maps a prior attempt's partial output under inputs/_prev/.

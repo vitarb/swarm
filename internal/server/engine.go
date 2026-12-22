@@ -55,6 +55,8 @@ type Engine struct {
 	placements map[model.AttemptID]*api.PlacementRecord
 	alertAcks  map[string]alertAck
 	conns      map[model.NodeID]*conn
+	interrupts map[model.AttemptID]uint64
+	liveDiffs  map[string]*liveDiffWaiter
 	obs        *obsStore
 	policy     PolicySnapshot
 	loading    bool
@@ -101,6 +103,7 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 		runs: map[model.RunID]*runState{}, skipped: map[model.RunID]bool{}, attempts: map[model.AttemptID]model.RunID{},
 		runKeys: map[string]model.RunID{}, nodes: map[model.NodeID]*NodeState{}, leases: map[string]api.Lease{},
 		placements: map[model.AttemptID]*api.PlacementRecord{}, alertAcks: map[string]alertAck{}, conns: map[model.NodeID]*conn{},
+		interrupts: map[model.AttemptID]uint64{}, liveDiffs: map[string]*liveDiffWaiter{},
 		obs: newObsStore(),
 		policy: PolicySnapshot{
 			Models:    maps.Clone(cfg.Models),
@@ -338,11 +341,15 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 		e.attempts[b.Attempt] = rs.id
 	case *model.AttemptFinished:
 		delete(rs.lastProgress, b.Attempt)
+		delete(e.interrupts, b.Attempt)
+		e.abortLiveDiffsLocked(b.Attempt, "attempt finished before live diff completed")
 		rs.closePhase(b.Attempt, ev.Time)
 		if !e.loading {
 			e.obs.recordFinished(rs, ev, b, e.policy.Rev)
 		}
 	case *model.AttemptLost:
+		delete(e.interrupts, b.Attempt)
+		e.abortLiveDiffsLocked(b.Attempt, "attempt lost before live diff completed")
 		rs.closePhase(b.Attempt, ev.Time)
 	}
 }

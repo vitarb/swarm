@@ -17,6 +17,7 @@ const (
 	ActUpdate    Action = "update"
 	ActAccept    Action = "accept"
 	ActCancel    Action = "cancel"
+	ActInterrupt Action = "interrupt"
 	ActRetry     Action = "retry"
 	ActPost      Action = "post a message"
 	ActJoin      Action = "manage run membership"
@@ -38,7 +39,7 @@ func Authorize(run *model.Run, caller model.TaskID, act Action, target model.Tas
 	switch act {
 	case ActRead, ActDeclare, ActPost:
 		return nil
-	case ActCancel, ActRetry, ActUpdate, ActAccept:
+	case ActCancel, ActInterrupt, ActRetry, ActUpdate, ActAccept:
 		if run != nil && slices.Contains(run.Descendants(caller), target) {
 			return nil
 		}

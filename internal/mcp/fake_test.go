@@ -34,6 +34,7 @@ type fakeLead struct {
 	retry      func(context.Context, client.RetryRequest) (*client.Agent, error)
 	accept     func(context.Context, client.AcceptRequest) (*client.Agent, error)
 	cancel     func(context.Context, client.CancelRequest) (*client.Agent, error)
+	interrupt  func(context.Context, client.InterruptRequest) (*client.Agent, error)
 	apply      func(context.Context, client.ApplyRequest) (*client.ApplyResult, error)
 	closeRun   func(context.Context, client.CloseRunRequest) (*client.RunInfo, error)
 }
@@ -160,6 +161,14 @@ func (f *fakeLead) Cancel(ctx context.Context, r client.CancelRequest) (*client.
 		return f.cancel(ctx, r)
 	}
 	return &client.Agent{ID: r.ID, Run: "r1", State: "cancelled", Settled: true}, nil
+}
+
+func (f *fakeLead) Interrupt(ctx context.Context, r client.InterruptRequest) (*client.Agent, error) {
+	f.record("Interrupt", r)
+	if f.interrupt != nil {
+		return f.interrupt(ctx, r)
+	}
+	return &client.Agent{ID: r.ID, Run: "r1", State: "running"}, nil
 }
 
 func (f *fakeLead) Apply(ctx context.Context, r client.ApplyRequest) (*client.ApplyResult, error) {

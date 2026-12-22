@@ -7,6 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,13 +86,19 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 			return nil, err
 		}
 	}
+	var inputFiles []model.File
+	if len(r.InputFiles) > 0 {
+		if inputFiles, err = s.prepareInputFiles(ctx, r.InputFiles, nil); err != nil {
+			return nil, err
+		}
+	}
 
 	req := api.TaskRequest{
 		Title: title, Role: r.Role, Stage: r.Stage, Track: r.Track, Isolated: r.Isolated, Hold: r.Hold,
 		Harness: r.Harness, Model: r.Model, Effort: r.Effort, Prompt: r.Task,
 		From: stripRunPrefixes(v.Run.ID, r.From), FromConflict: r.FromConflict,
 		Ref: stripRunPrefixes(v.Run.ID, r.Ref), OptionalRef: stripRunPrefixes(v.Run.ID, r.OptionalRef), Base: taskBase,
-		DiffBase: r.DiffBase, DiffInputs: diffInputs,
+		DiffBase: r.DiffBase, DiffInputs: diffInputs, InputFiles: inputFiles,
 		ReadOnly: r.ReadOnly, SkipChecks: r.SkipChecks, MaxChildren: r.MaxChildren,
 		Resources: model.Resources{CPU: r.CPU, MemoryMiB: r.MemoryMiB, TimeoutSeconds: r.TimeoutSeconds},
 		Placement: model.Placement{Node: model.NodeID(r.Node), Labels: r.Labels},
@@ -241,23 +250,32 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 		defaultTrack = fmt.Sprintf("w-%d", v.Run.Seq+1)
 	}
 
-	// Precompute diff inputs once per distinct diff_base across the batch.
+	// Precompute diff inputs once per distinct diff_base across the batch,
+	// and upload input_files (deduplicating identical host files).
 	diffCache := map[string][]model.File{}
+	inputFileCache := map[string]model.File{}
+	taskInputFiles := make([][]model.File, len(r.Tasks))
 	effBase := v.Run.Base
 	if taskBase != nil {
 		effBase = *taskBase
 	}
 	for _, idx := range order {
 		t := r.Tasks[idx]
-		if t.DiffBase == "" {
-			continue
+		if t.DiffBase != "" {
+			if _, ok := diffCache[t.DiffBase]; !ok {
+				files, err := s.prepareDiffInputs(ctx, st, v, effBase, t.DiffBase)
+				if err != nil {
+					return nil, fmt.Errorf("tasks[%d]: %w", idx, err)
+				}
+				diffCache[t.DiffBase] = files
+			}
 		}
-		if _, ok := diffCache[t.DiffBase]; !ok {
-			files, err := s.prepareDiffInputs(ctx, st, v, effBase, t.DiffBase)
+		if len(t.InputFiles) > 0 {
+			files, err := s.prepareInputFiles(ctx, t.InputFiles, inputFileCache)
 			if err != nil {
 				return nil, fmt.Errorf("tasks[%d]: %w", idx, err)
 			}
-			diffCache[t.DiffBase] = files
+			taskInputFiles[idx] = files
 		}
 	}
 
@@ -317,7 +335,7 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 				Harness: t.Harness, Model: t.Model, Effort: t.Effort, Prompt: t.Task,
 				From: stripRunPrefixes(v.Run.ID, t.From), FromConflict: t.FromConflict,
 				Ref: stripRunPrefixes(v.Run.ID, t.Ref), OptionalRef: stripRunPrefixes(v.Run.ID, t.OptionalRef), Base: base,
-				DiffBase: t.DiffBase, DiffInputs: slices.Clone(diffCache[t.DiffBase]),
+				DiffBase: t.DiffBase, DiffInputs: slices.Clone(diffCache[t.DiffBase]), InputFiles: slices.Clone(taskInputFiles[idx]),
 				ReadOnly: t.ReadOnly, SkipChecks: t.SkipChecks, MaxChildren: t.MaxChildren,
 				ChildRole: t.ChildRole, ChildResources: t.ChildResources,
 				Resources: model.Resources{CPU: t.CPU, MemoryMiB: t.MemoryMiB, TimeoutSeconds: t.TimeoutSeconds},
@@ -540,6 +558,85 @@ func topoSortBatch(tasks []BatchTaskSpec, inBatch map[string]int) ([]int, error)
 		}
 	}
 	return order, nil
+}
+
+const maxInputFileBytes = 16 << 20
+
+// prepareInputFiles reads host files (PATH or DEST=PATH), uploads each as a
+// content-addressed artifact, and returns model.File descriptors mounted
+// read-only under /inputs/_files/<DEST>.
+func (s *Session) prepareInputFiles(ctx context.Context, specs []string, cache map[string]model.File) ([]model.File, error) {
+	if s.attempt != nil {
+		return nil, errors.New("input_files is only supported for Lead-declared tasks")
+	}
+	out := make([]model.File, 0, len(specs))
+	seen := make(map[string]struct{}, len(specs))
+	for _, raw := range specs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return nil, errors.New("input_files entry is empty")
+		}
+		var dest, src string
+		if before, after, ok := strings.Cut(raw, "="); ok {
+			dest = strings.TrimSpace(before)
+			src = strings.TrimSpace(after)
+			if dest == "" || src == "" {
+				return nil, fmt.Errorf("invalid input_files entry %q: use PATH or DEST=PATH", raw)
+			}
+		} else {
+			src = raw
+		}
+		absSrc := src
+		if !filepath.IsAbs(absSrc) {
+			absSrc = filepath.Join(s.dir, absSrc)
+		}
+		absSrc = filepath.Clean(absSrc)
+		if dest == "" {
+			dest = filepath.Base(absSrc)
+		}
+		dest = path.Clean(filepath.ToSlash(dest))
+		if !model.ValidRelPath(dest) {
+			return nil, fmt.Errorf("input_files destination %q is not a safe relative path", dest)
+		}
+		if _, dup := seen[dest]; dup {
+			return nil, fmt.Errorf("duplicate input_files destination %q", dest)
+		}
+		seen[dest] = struct{}{}
+
+		if cache != nil {
+			if cached, ok := cache[absSrc]; ok {
+				f := cached
+				f.Path = dest
+				out = append(out, f)
+				continue
+			}
+		}
+		info, err := os.Stat(absSrc)
+		if err != nil {
+			return nil, fmt.Errorf("input_files %q: %w", src, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("input_files %q must be a regular file", src)
+		}
+		if info.Size() > maxInputFileBytes {
+			return nil, fmt.Errorf("input_files %q is %d bytes (max %d)", src, info.Size(), maxInputFileBytes)
+		}
+		data, err := os.ReadFile(absSrc)
+		if err != nil {
+			return nil, fmt.Errorf("reading input_files %q: %w", src, err)
+		}
+		sum := sha256.Sum256(data)
+		d := model.Digest(hex.EncodeToString(sum[:]))
+		if err := s.api.PutArtifact(ctx, d, bytes.NewReader(data)); err != nil {
+			return nil, fmt.Errorf("uploading input_files %q: %w", dest, s.serverErr(err))
+		}
+		f := model.File{Path: dest, Digest: d, Size: int64(len(data))}
+		if cache != nil {
+			cache[absSrc] = f
+		}
+		out = append(out, f)
+	}
+	return out, nil
 }
 
 // prepareDiffInputs resolves diffBase against effectiveBase, generates

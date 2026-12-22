@@ -781,7 +781,7 @@ func taskSpec(tr api.TaskRequest, parent model.TaskID) model.TaskSpec {
 		ID: tr.ID, Kind: tr.Kind, Title: tr.Title, Role: tr.Role, Track: tr.Track, Stage: tr.Stage,
 		Isolated: tr.Isolated, Hold: tr.Hold,
 		Parent: parent, Base: base, From: slices.Clone(tr.From), FromConflict: tr.FromConflict,
-		Ref: slices.Clone(tr.Ref), OptionalRef: slices.Clone(tr.OptionalRef), DiffBase: tr.DiffBase, DiffInputs: slices.Clone(tr.DiffInputs),
+		Ref: slices.Clone(tr.Ref), OptionalRef: slices.Clone(tr.OptionalRef), DiffBase: tr.DiffBase, DiffInputs: slices.Clone(tr.DiffInputs), InputFiles: slices.Clone(tr.InputFiles),
 		Harness: tr.Harness, Model: tr.Model, Effort: tr.Effort, Prompt: prompt, SkipChecks: tr.SkipChecks,
 		ChildRole: tr.ChildRole, ChildResources: tr.ChildResources,
 		Check: tr.Check, Command: tr.Command, Offline: tr.Offline != nil && *tr.Offline,
@@ -802,6 +802,38 @@ func (e *Engine) Cancel(run model.RunID, c Caller, task model.TaskID, reason str
 		return 0, err
 	}
 	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskCancelled{Task: task, Reason: reason}})
+}
+
+// Interrupt requests SIGINT delivery to active child tool subprocesses of
+// task's running attempt without stopping the worker harness session itself.
+func (e *Engine) Interrupt(run model.RunID, c Caller, task model.TaskID) (api.InterruptResponse, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	rs, rc, err := e.writer(run, c)
+	if err != nil {
+		return api.InterruptResponse{}, err
+	}
+	if err := rc.authorize(rs.run, ActInterrupt, task); err != nil {
+		return api.InterruptResponse{}, err
+	}
+	t := rs.run.Task(task)
+	if t == nil {
+		return api.InterruptResponse{}, notFound("no task %s in run %s", task, run)
+	}
+	a := t.Current()
+	if a == nil || !a.Active() || a.Lost != nil || a.Node == "" {
+		return api.InterruptResponse{}, conflict("task %s is %s and has no running attempt to interrupt", task, t.State)
+	}
+	n := e.nodes[a.Node]
+	if n == nil || !n.Live(e.now(), e.cfg.Lease) {
+		return api.InterruptResponse{}, conflict("node %s running task %s is offline", a.Node, task)
+	}
+	seq := e.interrupts[a.ID] + 1
+	e.interrupts[a.ID] = seq
+	if conn := e.conns[a.Node]; conn != nil {
+		conn.notify()
+	}
+	return api.InterruptResponse{Attempt: a.ID, Seq: seq}, nil
 }
 
 // AcceptTask permanently promotes a terminal non-done agent task's partial

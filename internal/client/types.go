@@ -45,6 +45,8 @@ type Lead interface {
 	Accept(ctx context.Context, r AcceptRequest) (*Agent, error)
 	// Cancel stops an agent and everything it started.
 	Cancel(ctx context.Context, r CancelRequest) (*Agent, error)
+	// Interrupt sends SIGINT to active child tool subprocesses of a running agent without killing the worker.
+	Interrupt(ctx context.Context, r InterruptRequest) (*Agent, error)
 	// Apply merges an agent's patch into the Lead's checkout.
 	Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, error)
 	// CloseRun closes an open run once settled (or with Force on CLI).
@@ -355,6 +357,9 @@ type SpawnRequest struct {
 	// DiffBase is a git ref or "run_base" whose immutable diff against the
 	// task's snapshot base is mounted under /inputs/_diff/ (tasks without from).
 	DiffBase string `json:"diff_base,omitempty"`
+	// InputFiles are local host files (PATH or DEST=PATH) uploaded as immutable
+	// artifacts and mounted read-only under /inputs/_files/.
+	InputFiles []string `json:"input_files,omitempty"`
 
 	// ReadOnly mounts /workspace read-only, skips post-agent checks, and produces
 	// no patch. Pointer preserves explicit false over a role's read_only = true.
@@ -383,6 +388,7 @@ type BatchTaskSpec struct {
 	Isolated       bool              `json:"isolated,omitempty"`
 	Hold           bool              `json:"hold,omitempty"`
 	DiffBase       string            `json:"diff_base,omitempty"`
+	InputFiles     []string          `json:"input_files,omitempty"`
 	Harness        string            `json:"harness,omitempty"`
 	Model          string            `json:"model,omitempty"`
 	Effort         string            `json:"effort,omitempty"`
@@ -804,6 +810,7 @@ type InspectRequest struct {
 	// its end is always shown; everything else is cut at its end.
 	MaxBytes int  `json:"max_bytes,omitempty"`
 	Verbose  bool `json:"verbose,omitempty"` // with view log: show full captured shell output tails and fast tool durations
+	Live     bool `json:"live,omitempty"`    // with view diff: capture a live working-tree diff from a running attempt
 }
 
 // Inspection is one view. Text is ready to read.
@@ -875,6 +882,13 @@ type CancelRequest struct {
 	Run     string `json:"run,omitempty"`
 	ID      string `json:"id"`
 	Reason  string `json:"reason,omitempty"`
+}
+
+type InterruptRequest struct {
+	Dir     string `json:"dir,omitempty"`
+	Session string `json:"session,omitempty"`
+	Run     string `json:"run,omitempty"`
+	ID      string `json:"id"`
 }
 
 // ApplyRequest applies one agent's patch. ExpectedSHA is the patch sha the

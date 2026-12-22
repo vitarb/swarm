@@ -187,11 +187,12 @@ const (
 // every attempt it holds in every poll; that report is also the
 // acknowledgement of the assignment.
 type AttemptReport struct {
-	Attempt  model.AttemptID `json:"attempt"`
-	Stage    string          `json:"stage"`
-	Waiting  bool            `json:"waiting,omitempty"` // blocked on wait/ask: needs memory, not a slot
-	Progress Progress        `json:"progress"`
-	Inbox    uint64          `json:"inbox,omitempty"` // seq of the newest message written to the inbox
+	Attempt      model.AttemptID `json:"attempt"`
+	Stage        string          `json:"stage"`
+	Waiting      bool            `json:"waiting,omitempty"` // blocked on wait/ask: needs memory, not a slot
+	Progress     Progress        `json:"progress"`
+	Inbox        uint64          `json:"inbox,omitempty"`         // seq of the newest message written to the inbox
+	InterruptSeq uint64          `json:"interrupt_seq,omitempty"` // seq of the newest interrupt signal delivered to the unit
 }
 
 // GPUUsage describes one GPU on a host. A missing sensor is distinct from
@@ -318,16 +319,56 @@ type Delivery struct {
 	Messages []model.Message `json:"messages"`
 }
 
+// InterruptRequest asks a node to deliver SIGINT to active child tool
+// subprocesses of an attempt without terminating the harness session itself.
+type InterruptRequest struct {
+	Attempt model.AttemptID `json:"attempt"`
+	Seq     uint64          `json:"seq"`
+}
+
+// InterruptResponse acknowledges a task interrupt request.
+type InterruptResponse struct {
+	Attempt model.AttemptID `json:"attempt"`
+	Seq     uint64          `json:"seq"`
+}
+
+// LiveDiffRequest asks a node to compute a read-only working-tree diff for an
+// active attempt and post it back via RouteAttemptLiveDiff.
+type LiveDiffRequest struct {
+	Attempt   model.AttemptID `json:"attempt"`
+	RequestID string          `json:"request_id"`
+}
+
+// LiveDiffSubmission is posted by a node to answer a LiveDiffRequest.
+type LiveDiffSubmission struct {
+	Node      model.NodeID `json:"node"`
+	RequestID string       `json:"request_id"`
+	Diff      string       `json:"diff,omitempty"`
+	Truncated bool         `json:"truncated,omitempty"`
+	Bytes     int64        `json:"bytes,omitempty"`
+	Error     string       `json:"error,omitempty"`
+}
+
+// LiveDiffResponse is returned by GET /v1/runs/{run}/tasks/{task}/live-diff.
+type LiveDiffResponse struct {
+	Attempt   model.AttemptID `json:"attempt"`
+	Diff      string          `json:"diff,omitempty"`
+	Truncated bool            `json:"truncated,omitempty"`
+	Bytes     int64           `json:"bytes,omitempty"`
+}
+
 // PollResponse is desired state. Everything in it is repeated until the node's
 // next report shows it has taken effect.
 type PollResponse struct {
-	Assignments []Assignment      `json:"assignments,omitempty"`
-	Stop        []model.AttemptID `json:"stop,omitempty"`
-	Unknown     []model.AttemptID `json:"unknown,omitempty"` // reported by the node, unknown to the server: stop and discard
-	Deliveries  []Delivery        `json:"deliveries,omitempty"`
-	Drain       bool              `json:"drain,omitempty"`
-	Summary     *SummaryJob       `json:"summary,omitempty"`
-	Title       *TitleJob         `json:"title,omitempty"`
+	Assignments []Assignment       `json:"assignments,omitempty"`
+	Stop        []model.AttemptID  `json:"stop,omitempty"`
+	Unknown     []model.AttemptID  `json:"unknown,omitempty"` // reported by the node, unknown to the server: stop and discard
+	Deliveries  []Delivery         `json:"deliveries,omitempty"`
+	Interrupt   []InterruptRequest `json:"interrupt,omitempty"`
+	LiveDiff    []LiveDiffRequest  `json:"live_diff,omitempty"`
+	Drain       bool               `json:"drain,omitempty"`
+	Summary     *SummaryJob        `json:"summary,omitempty"`
+	Title       *TitleJob          `json:"title,omitempty"`
 }
 
 // Node states as the server sees them.
@@ -579,6 +620,7 @@ type TaskRequest struct {
 	OptionalRef    []model.TaskID  `json:"optional_ref,omitempty"`
 	DiffBase       string          `json:"diff_base,omitempty"`
 	DiffInputs     []model.File    `json:"diff_inputs,omitempty"`
+	InputFiles     []model.File    `json:"input_files,omitempty"`
 	Harness        string          `json:"harness,omitempty"`
 	Model          string          `json:"model,omitempty"`
 	Effort         string          `json:"effort,omitempty"`

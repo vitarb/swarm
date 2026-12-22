@@ -256,22 +256,33 @@ func (s *TaskSpec) validateAgent() error {
 	if err := validateModelList("agent task "+string(s.ID), s.Model, s.Models); err != nil {
 		return err
 	}
-	if len(s.DiffInputs) > 0 {
-		seen := make(map[string]struct{}, len(s.DiffInputs))
-		for _, f := range s.DiffInputs {
-			if !ValidRelPath(f.Path) {
-				return invalid("agent task %s: diff_inputs path %q is not a safe relative path", s.ID, f.Path)
-			}
-			if _, dup := seen[f.Path]; dup {
-				return invalid("agent task %s: duplicate diff_inputs path %q", s.ID, f.Path)
-			}
-			seen[f.Path] = struct{}{}
-			if !f.Digest.Valid() {
-				return invalid("agent task %s: diff_inputs %q has invalid digest %q", s.ID, f.Path, f.Digest)
-			}
-			if f.Size < 0 {
-				return invalid("agent task %s: diff_inputs %q has negative size %d", s.ID, f.Path, f.Size)
-			}
+	if err := validateTaskFiles(s.ID, "diff_inputs", s.DiffInputs); err != nil {
+		return err
+	}
+	if err := validateTaskFiles(s.ID, "input_files", s.InputFiles); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateTaskFiles(id TaskID, field string, files []File) error {
+	if len(files) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		if !ValidRelPath(f.Path) {
+			return invalid("agent task %s: %s path %q is not a safe relative path", id, field, f.Path)
+		}
+		if _, dup := seen[f.Path]; dup {
+			return invalid("agent task %s: duplicate %s path %q", id, field, f.Path)
+		}
+		seen[f.Path] = struct{}{}
+		if !f.Digest.Valid() {
+			return invalid("agent task %s: %s %q has invalid digest %q", id, field, f.Path, f.Digest)
+		}
+		if f.Size < 0 {
+			return invalid("agent task %s: %s %q has negative size %d", id, field, f.Path, f.Size)
 		}
 	}
 	return nil
@@ -283,7 +294,7 @@ func (s *TaskSpec) validateCheck() error {
 		return invalid("check task %s: command is empty", s.ID)
 	case s.Check != "" && !ValidName(s.Check):
 		return invalid("check task %s: check %q is not a valid name", s.ID, s.Check)
-	case s.Role != "" || s.ChildRole != "" || s.ChildResources != (Resources{}) || s.Isolated || s.Hold || s.DiffBase != "" || len(s.DiffInputs) > 0 ||
+	case s.Role != "" || s.ChildRole != "" || s.ChildResources != (Resources{}) || s.Isolated || s.Hold || s.DiffBase != "" || len(s.DiffInputs) > 0 || len(s.InputFiles) > 0 ||
 		s.Harness != "" || s.Model != "" || len(s.Models) > 0 || s.Effort != "" || s.Prompt != "" || s.ReadOnly || s.SkipChecks || s.MaxChildren != 0:
 		return invalid("check task %s: agent-only fields are not allowed on check tasks", s.ID)
 	}

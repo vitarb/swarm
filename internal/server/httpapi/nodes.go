@@ -196,3 +196,30 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request) {
 	}
 	reply(w, resp)
 }
+
+func (s *Server) submitLiveDiff(w http.ResponseWriter, r *http.Request) {
+	var req api.LiveDiffSubmission
+	if !s.nodeRoute(w, r) {
+		return
+	}
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	aid := attemptParam(r)
+	if p := principalOf(r); p.kind == principalNode {
+		if req.Node != p.node {
+			s.fail(w, r, apiErr(api.CodeForbidden, "node %s cannot submit live diff for node %s", p.node, req.Node))
+			return
+		}
+		if err := s.eng.CheckAttemptNode(aid, p.node, false); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	if err := s.eng.SubmitLiveDiff(aid, req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, struct{}{})
+}

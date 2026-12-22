@@ -268,7 +268,7 @@ func TestBadArguments(t *testing.T) {
 		want string
 	}{
 		{"spawn_agent", map[string]any{"task": "x", "prompt": "y"},
-			`unknown argument "prompt": spawn_agent takes task, id, title, role, stage, track, isolated, hold, key, harness, model, effort, from, from_conflict, ref, optional_ref, diff_base, read_only, skip_checks, max_children, timeout_seconds, cpu, memory_mib, node, labels, goal, new_run, run, max_tasks, max_parallel, workspace, dir, session`},
+			`unknown argument "prompt": spawn_agent takes task, id, title, role, stage, track, isolated, hold, key, harness, model, effort, from, from_conflict, ref, optional_ref, diff_base, input_files, read_only, skip_checks, max_children, timeout_seconds, cpu, memory_mib, node, labels, goal, new_run, run, max_tasks, max_parallel, workspace, dir, session`},
 		{"spawn_agent", map[string]any{}, `missing required argument "task"`},
 		{"spawn_agent", map[string]any{"task": ""}, `argument "task" must not be empty`},
 		{"spawn_agent", map[string]any{"task": "x", "from": "a0"}, `argument "from" must be an array of strings, got a string`},
@@ -279,7 +279,7 @@ func TestBadArguments(t *testing.T) {
 		{"spawn_agents", map[string]any{"tasks": []any{map[string]any{"task": "ok"}, map[string]any{"task": "ok"}, map[string]any{"task": "ok", "memory_mib": "big"}}},
 			`argument "tasks[2].memory_mib" must be an integer, got a string`},
 		{"spawn_agents", map[string]any{"tasks": []any{map[string]any{"task": "ok", "bogus": 1}}},
-			`unknown argument "tasks[0].bogus": tasks[0] takes task, id, title, role, stage, track, isolated, hold, diff_base, harness, model, effort, from, from_conflict, ref, optional_ref, read_only, skip_checks, max_children, timeout_seconds, cpu, memory_mib, node, labels`},
+			`unknown argument "tasks[0].bogus": tasks[0] takes task, id, title, role, stage, track, isolated, hold, diff_base, input_files, harness, model, effort, from, from_conflict, ref, optional_ref, read_only, skip_checks, max_children, timeout_seconds, cpu, memory_mib, node, labels`},
 		{"close_run", map[string]any{"force": true},
 			`unknown argument "force": close_run takes run, reason, dir, session`},
 		{"wait_agents", map[string]any{"timeout_seconds": "30"}, `argument "timeout_seconds" must be an integer, got a string`},

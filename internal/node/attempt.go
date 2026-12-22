@@ -35,14 +35,16 @@ type attempt struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed when run returns
 
-	mu       sync.Mutex
-	st       attemptState
-	inbox    uint64             // seq of the newest message in the inbox
-	waiting  int                // long-polls in flight through the socket
-	lastWait time.Time          // most recent active/completed socket long-poll (resets idle stall clock)
-	stopping bool               // a stop was asked for
-	stopMat  context.CancelFunc // cancels materialization while it runs
-	sock     *socketServer
+	mu           sync.Mutex
+	st           attemptState
+	inbox        uint64             // seq of the newest message in the inbox
+	interruptSeq uint64             // seq of the newest interrupt signal written to spool
+	liveDiffs    map[string]bool    // in-flight live-diff request IDs
+	waiting      int                // long-polls in flight through the socket
+	lastWait     time.Time          // most recent active/completed socket long-poll (resets idle stall clock)
+	stopping     bool               // a stop was asked for
+	stopMat      context.CancelFunc // cancels materialization while it runs
+	sock         *socketServer
 
 	pullMu sync.Mutex // held by a pull while it merges into the workspace
 }
@@ -55,7 +57,8 @@ func (n *Node) newAttempt(as api.Assignment) *attempt {
 		unit: runtime.UnitName(n.tag, string(as.Attempt)),
 		log:  n.log.With("attempt", as.Attempt),
 		ctx:  ctx, cancel: cancel, done: make(chan struct{}),
-		st: attemptState{Stage: api.StageAccepted},
+		liveDiffs: map[string]bool{},
+		st:        attemptState{Stage: api.StageAccepted},
 	}
 	a.ship = &shipper{a: a, off: map[string]int64{}, known: map[string]bool{}}
 	return a
@@ -105,7 +108,13 @@ func (a *attempt) finishedRecord() *model.AttemptFinished {
 // report is the attempt as the next poll describes it.
 func (a *attempt) report() api.AttemptReport {
 	a.mu.Lock()
-	r := api.AttemptReport{Attempt: a.id, Stage: a.st.Stage, Waiting: a.waiting > 0, Inbox: a.inbox}
+	r := api.AttemptReport{
+		Attempt:      a.id,
+		Stage:        a.st.Stage,
+		Waiting:      a.waiting > 0,
+		Inbox:        a.inbox,
+		InterruptSeq: a.interruptSeq,
+	}
 	lastWait := a.lastWait
 	a.mu.Unlock()
 	if r.Stage == api.StageRunning || r.Stage == api.StageCapturing {
@@ -203,10 +212,106 @@ func (a *attempt) stop() {
 	}
 }
 
+// stopRequested reports whether a stop was asked for.
 func (a *attempt) stopRequested() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.stopping
+}
+
+const maxLiveDiffBytes = 4 << 20
+
+// interrupt writes a monotonic interrupt trigger file into the attempt spool so
+// the supervisor sends SIGINT to active child tool subprocesses without killing
+// the worker harness itself.
+func (a *attempt) interrupt(seq uint64) {
+	a.mu.Lock()
+	if seq <= a.interruptSeq || a.st.finished() != nil {
+		a.mu.Unlock()
+		return
+	}
+	if err := spool.WriteJSON(a.dir.Interrupt(), spool.InterruptSignal{Seq: seq}); err != nil {
+		a.mu.Unlock()
+		a.log.Warn("writing interrupt signal", "seq", seq, "err", err)
+		return
+	}
+	a.interruptSeq = seq
+	a.mu.Unlock()
+	a.log.Info("interrupt requested", "seq", seq)
+	a.n.kick()
+}
+
+// requestLiveDiff schedules a read-only live diff of the running workspace and
+// posts the result back to the server. Duplicate poll deliveries of the same
+// reqID are ignored while in flight.
+func (a *attempt) requestLiveDiff(reqID string) {
+	a.mu.Lock()
+	if reqID == "" || a.liveDiffs[reqID] {
+		a.mu.Unlock()
+		return
+	}
+	if a.liveDiffs == nil {
+		a.liveDiffs = map[string]bool{}
+	}
+	a.liveDiffs[reqID] = true
+	a.mu.Unlock()
+
+	a.n.goDo(func() {
+		defer func() {
+			a.mu.Lock()
+			delete(a.liveDiffs, reqID)
+			a.mu.Unlock()
+		}()
+		sub := a.computeLiveDiff(reqID)
+		ctx, cancel := context.WithTimeout(a.n.ctx, 10*time.Second)
+		defer cancel()
+		if err := a.n.client.SubmitLiveDiff(ctx, a.id, sub); err != nil && ctx.Err() == nil {
+			a.log.Warn("submitting live diff", "request_id", reqID, "err", err)
+		}
+	})
+}
+
+func (a *attempt) computeLiveDiff(reqID string) api.LiveDiffSubmission {
+	sub := api.LiveDiffSubmission{Node: a.n.id, RequestID: reqID}
+	a.mu.Lock()
+	stage := a.st.Stage
+	start := a.st.Start
+	excludes := slices.Clone(a.st.Excludes)
+	pulled := a.st.pulledCommits()
+	a.mu.Unlock()
+
+	if a.asg.Task.ReadOnly || a.asg.Workspace.Scratch {
+		return sub
+	}
+	if stage != api.StageRunning || start == "" {
+		sub.Error = "attempt is in stage " + stage + " (not running)"
+		return sub
+	}
+	a.pullMu.Lock()
+	defer a.pullMu.Unlock()
+
+	ws := repo.Workspace{Dir: a.dir.Work(), Start: start, Excludes: excludes, Pulled: pulled}
+	ctx, cancel := context.WithTimeout(a.n.ctx, 15*time.Second)
+	defer cancel()
+	var (
+		diff      string
+		truncated bool
+		total     int64
+		err       error
+	)
+	// Retry once if the active worker removed a temporary file mid-walk.
+	for try := 0; try < 2; try++ {
+		diff, truncated, total, err = a.n.objects.LiveDiff(ctx, ws, a.asg.Base.Commit, maxLiveDiffBytes)
+		if err == nil || !errors.Is(err, os.ErrNotExist) {
+			break
+		}
+	}
+	if err != nil {
+		sub.Error = err.Error()
+		return sub
+	}
+	sub.Diff, sub.Truncated, sub.Bytes = diff, truncated, total
+	return sub
 }
 
 func (a *attempt) stopUnit() {

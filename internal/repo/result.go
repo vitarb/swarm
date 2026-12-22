@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -45,6 +46,52 @@ func (s *Store) Result(ctx context.Context, ws Workspace, base model.GitHash, pa
 		}
 	}
 	return p, snap.Skipped, nil
+}
+
+// LiveDiff computes a strictly read-only unified diff of ws against base
+// without mutating ws.Dir or leaving kept refs in the object store. When
+// maxBytes > 0, the captured diff text is bounded to maxBytes while totalBytes
+// still reports the full patch size.
+func (s *Store) LiveDiff(ctx context.Context, ws Workspace, base model.GitHash, maxBytes int64) (diff string, truncated bool, totalBytes int64, err error) {
+	baseTree, err := s.TreeOf(ctx, base)
+	if err != nil {
+		return "", false, 0, err
+	}
+	snap, _, err := s.snapshotWorkspace(ctx, ws, "live-diff", false)
+	if err != nil {
+		return "", false, 0, err
+	}
+	defer s.dropHold(snap)
+	if snap.Tree == baseTree {
+		return "", false, 0, nil
+	}
+	cw := &cappedBuffer{limit: maxBytes}
+	_, totalBytes, err = s.writePatch(ctx, baseTree, snap.Tree, cw)
+	if err != nil {
+		return "", false, 0, err
+	}
+	return cw.buf.String(), cw.truncated, totalBytes, nil
+}
+
+type cappedBuffer struct {
+	limit     int64
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	if c.limit <= 0 {
+		return c.buf.Write(p)
+	}
+	rem := c.limit - int64(c.buf.Len())
+	if rem > 0 {
+		take := min(int64(len(p)), rem)
+		c.buf.Write(p[:take])
+	}
+	if int64(len(p)) > rem {
+		c.truncated = true
+	}
+	return len(p), nil
 }
 
 // VerifyPatch checks the approved SHA-256 against the same base and result

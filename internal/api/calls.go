@@ -87,6 +87,10 @@ func (c *Client) Records(ctx context.Context, attempt model.AttemptID, req Recor
 	return fetch[RecordsResponse](ctx, c, RouteRecords, RouteRecords.Expand(string(attempt)), nil, 0, req)
 }
 
+func (c *Client) SubmitLiveDiff(ctx context.Context, attempt model.AttemptID, req LiveDiffSubmission) error {
+	return c.call(ctx, RouteAttemptLiveDiff, RouteAttemptLiveDiff.Expand(string(attempt)), nil, 0, req, nil)
+}
+
 // ---- Git objects ----
 
 func (c *Client) GitHave(ctx context.Context, commits []model.GitHash) ([]model.GitHash, error) {
@@ -247,6 +251,18 @@ func (c *Client) CancelTask(ctx context.Context, run model.RunID, task model.Tas
 	var out SeqResponse
 	err := c.call(ctx, RouteTaskCancel, RouteTaskCancel.Expand(string(run), string(task)), nil, 0, req, &out)
 	return out.Seq, err
+}
+
+func (c *Client) InterruptTask(ctx context.Context, run model.RunID, task model.TaskID) (*InterruptResponse, error) {
+	return fetch[InterruptResponse](ctx, c, RouteTaskInterrupt, RouteTaskInterrupt.Expand(string(run), string(task)), nil, 0, nil)
+}
+
+func (c *Client) LiveDiff(ctx context.Context, run model.RunID, task model.TaskID, attempt int) (*LiveDiffResponse, error) {
+	var q url.Values
+	if attempt > 0 {
+		q = url.Values{ParamAttempt: {strconv.Itoa(attempt)}}
+	}
+	return fetch[LiveDiffResponse](ctx, c, RouteTaskLiveDiff, RouteTaskLiveDiff.Expand(string(run), string(task)), q, 25*time.Second, nil)
 }
 
 func (c *Client) RetryTask(ctx context.Context, run model.RunID, task model.TaskID, req RetryRequest) (uint64, error) {

@@ -177,6 +177,13 @@
             "type": "string",
             "description": "Git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without from)."
           },
+          "input_files": {
+            "type": "array",
+            "description": "Host files (PATH or DEST=PATH) uploaded as immutable artifacts and mounted read-only under /inputs/_files/.",
+            "items": {
+              "type": "string"
+            }
+          },
           "read_only": {
             "type": "boolean",
             "description": "Mount the repository read-only, skip checks, and produce no patch. Good for audits and reviews; reports still go to /publish/."
@@ -301,6 +308,13 @@
                 "diff_base": {
                   "type": "string",
                   "description": "Git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without from)."
+                },
+                "input_files": {
+                  "type": "array",
+                  "description": "Host files (PATH or DEST=PATH) uploaded as immutable artifacts and mounted read-only under /inputs/_files/.",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "harness": {
                   "type": "string",
@@ -730,6 +744,10 @@
             "type": "boolean",
             "description": "With view log: show full captured shell output tails and fast tool durations."
           },
+          "live": {
+            "type": "boolean",
+            "description": "With view diff: capture a live read-only working-tree diff from a running attempt."
+          },
           "dir": {
             "type": "string",
             "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
@@ -986,6 +1004,35 @@
           "reason": {
             "type": "string",
             "description": "Why this partial output is accepted."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
+          },
+          "session": {
+            "type": "string",
+            "description": "Session name. Defaults to the MCP server's session."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "interrupt_agent",
+      "description": "Send SIGINT to active child tool subprocesses of a running agent without killing the worker harness session itself.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Agent id."
+          },
+          "run": {
+            "type": "string",
+            "description": "Optional run id to disambiguate the agent id."
           },
           "dir": {
             "type": "string",

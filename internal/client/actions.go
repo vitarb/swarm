@@ -1156,6 +1156,32 @@ func (s *Session) Accept(ctx context.Context, r AcceptRequest) (*Agent, error) {
 	return ag, err
 }
 
+// Interrupt delivers SIGINT to active child tool subprocesses of a running
+// agent without killing the worker harness session itself.
+func (s *Session) Interrupt(ctx context.Context, r InterruptRequest) (*Agent, error) {
+	if r.ID == "" {
+		return nil, errors.New("id is required")
+	}
+	targetID, err := TargetID(r.ID, r.Run)
+	if err != nil {
+		return nil, err
+	}
+	r.ID = targetID
+	f, _, err := s.lookup(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.memberOpContext(ctx, f.view, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := op.api.InterruptTask(ctx, f.view.Run.ID, f.task.Spec.ID); err != nil {
+		return nil, s.serverErr(err)
+	}
+	ag, _, err := s.reload(ctx, f.view.Run.ID, f.task.Spec.ID)
+	return ag, err
+}
+
 // CloseRun closes an open run once settled (or forcefully on CLI). While
 // explicitly joined to a run, omitting r.Run strictly targets that joined run
 // and never falls back to closing another local run.

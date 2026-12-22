@@ -399,5 +399,15 @@ func (n *Node) obey(resp *api.PollResponse) error {
 			}
 		}
 	}
+	for _, ir := range resp.Interrupt {
+		if a := n.get(ir.Attempt); a != nil {
+			a.interrupt(ir.Seq)
+		}
+	}
+	for _, ld := range resp.LiveDiff {
+		if a := n.get(ld.Attempt); a != nil {
+			a.requestLiveDiff(ld.RequestID)
+		}
+	}
 	return err
 }

@@ -35,6 +35,9 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 	if r.Attempt < 0 {
 		return nil, fmt.Errorf("attempt must be >= 1 (got %d)", r.Attempt)
 	}
+	if r.Live && view != ViewDiff {
+		return nil, errors.New("live is only supported with view diff")
+	}
 	max := r.MaxBytes
 	if max == 0 {
 		max = defaultMaxBytes
@@ -81,6 +84,23 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 		}
 		return s.artifactView(ctx, spec.Prompt, max)
 	case ViewDiff:
+		if r.Live && a != nil && a.Active() && a.Lost == nil {
+			resp, err := s.api.LiveDiff(ctx, f.view.Run.ID, f.task.Spec.ID, r.Attempt)
+			if err != nil {
+				return nil, s.serverErr(err)
+			}
+			if resp.Diff == "" {
+				return &Inspection{Text: fmt.Sprintf("%s has no uncommitted workspace changes yet", f.task.Spec.ID)}, nil
+			}
+			in := cutEnd(resp.Diff, max)
+			if resp.Truncated && !in.Truncated {
+				in.Truncated = true
+				in.Bytes = resp.Bytes
+			} else if resp.Truncated && resp.Bytes > in.Bytes {
+				in.Bytes = resp.Bytes
+			}
+			return in, nil
+		}
 		if a == nil || a.Result == nil || a.Result.Patch == nil || a.Result.Patch.Bytes == 0 {
 			return &Inspection{Text: noOutput(f.task, "changed nothing")}, nil
 		}

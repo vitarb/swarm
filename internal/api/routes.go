@@ -69,6 +69,7 @@ const (
 	ParamDays    = "days"
 	ParamOS      = "os"
 	ParamArch    = "arch"
+	ParamAttempt = "attempt"
 )
 
 var (
@@ -88,9 +89,10 @@ var (
 
 	// Attempts. Logs are raw bytes addressed by offset; both directions
 	// answer with HeaderLogSize.
-	RouteRecords = Route{"POST", "/v1/attempts/{attempt}/records"} // RecordsRequest → RecordsResponse
-	RouteLogPut  = Route{"PUT", "/v1/attempts/{attempt}/logs/{name}"}
-	RouteLogGet  = Route{"GET", "/v1/attempts/{attempt}/logs/{name}"} // ?offset&wait
+	RouteRecords         = Route{"POST", "/v1/attempts/{attempt}/records"}   // RecordsRequest → RecordsResponse
+	RouteAttemptLiveDiff = Route{"POST", "/v1/attempts/{attempt}/live-diff"} // LiveDiffSubmission → empty
+	RouteLogPut          = Route{"PUT", "/v1/attempts/{attempt}/logs/{name}"}
+	RouteLogGet          = Route{"GET", "/v1/attempts/{attempt}/logs/{name}"} // ?offset&wait
 
 	// Artifacts: raw bytes named by their SHA-256, which the server verifies.
 	RouteArtifactPut  = Route{"PUT", "/v1/artifacts/{sha}"}
@@ -120,11 +122,13 @@ var (
 	RouteConfigReload = Route{"POST", "/v1/config/reload"} // → ConfigReloadResponse
 
 	// Tasks.
-	RouteTasks      = Route{"POST", "/v1/runs/{run}/tasks"}               // DeclareRequest → DeclareResponse
-	RouteTaskUpdate = Route{"POST", "/v1/runs/{run}/tasks/{task}/update"} // UpdateTaskRequest → SeqResponse
-	RouteTaskAccept = Route{"POST", "/v1/runs/{run}/tasks/{task}/accept"} // AcceptTaskRequest → SeqResponse
-	RouteTaskCancel = Route{"POST", "/v1/runs/{run}/tasks/{task}/cancel"} // CancelRequest → SeqResponse
-	RouteTaskRetry  = Route{"POST", "/v1/runs/{run}/tasks/{task}/retry"}  // RetryRequest → SeqResponse
+	RouteTasks         = Route{"POST", "/v1/runs/{run}/tasks"}                  // DeclareRequest → DeclareResponse
+	RouteTaskUpdate    = Route{"POST", "/v1/runs/{run}/tasks/{task}/update"}    // UpdateTaskRequest → SeqResponse
+	RouteTaskAccept    = Route{"POST", "/v1/runs/{run}/tasks/{task}/accept"}    // AcceptTaskRequest → SeqResponse
+	RouteTaskCancel    = Route{"POST", "/v1/runs/{run}/tasks/{task}/cancel"}    // CancelRequest → SeqResponse
+	RouteTaskInterrupt = Route{"POST", "/v1/runs/{run}/tasks/{task}/interrupt"} // → InterruptResponse
+	RouteTaskLiveDiff  = Route{"GET", "/v1/runs/{run}/tasks/{task}/live-diff"}  // ?attempt → LiveDiffResponse
+	RouteTaskRetry     = Route{"POST", "/v1/runs/{run}/tasks/{task}/retry"}     // RetryRequest → SeqResponse
 
 	// Actions.
 	RouteMessages = Route{"POST", "/v1/runs/{run}/messages"} // MessageRequest → MessageResponse
@@ -142,12 +146,12 @@ var (
 var Routes = []Route{
 	RouteHealth, RouteShutdown, RouteBinary, RouteJoinTicketCreate, RouteJoin,
 	RouteNodeRegister, RouteNodePoll, RouteNodes, RouteNodeDrain, RouteNodeLeave, RouteNodeRevoke,
-	RouteRecords, RouteLogPut, RouteLogGet,
+	RouteRecords, RouteAttemptLiveDiff, RouteLogPut, RouteLogGet,
 	RouteArtifactPut, RouteArtifactGet, RouteArtifactHead,
 	RouteGitHave, RouteGitAncestry, RouteBundlePut, RouteBundleGet,
 	RouteRunCreate, RouteRuns, RouteRun, RouteRunEvents, RouteRunTitle, RouteRunSummary, RouteRunClose,
 	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteInsights, RouteConfigReload,
-	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskRetry,
+	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskInterrupt, RouteTaskLiveDiff, RouteTaskRetry,
 	RouteMessages, RouteApplied,
 	RouteLeaseAcquire, RouteLeases, RouteLeaseRenew, RouteLeaseBind, RouteLeaseRelease,
 }

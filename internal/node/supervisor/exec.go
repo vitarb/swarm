@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/runtime"
 )
 
@@ -87,6 +88,9 @@ func (r *run) runCommand(ctx context.Context, cmd *exec.Cmd, readOut, readErr fu
 	read := make(chan struct{})
 	go func() { readers.Wait(); close(read) }()
 	exited := make(chan struct{})
+	if r.job.Kind == model.KindAgent {
+		go r.watchInterrupts(pid, exited)
+	}
 	go func() {
 		defer close(exited)
 		if setpgid {

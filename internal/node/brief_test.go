@@ -177,6 +177,23 @@ func TestBrief(t *testing.T) {
 				"Keep chatter terse and end with a concise findings report.\n\n",
 		},
 		{
+			"input_files mounted read-only",
+			api.Assignment{
+				Task: model.TaskSpec{
+					ReadOnly: true,
+					InputFiles: []model.File{
+						{Path: "design.md"},
+						{Path: "sub/cfg.toml"},
+					},
+				},
+			},
+			"You are agent \"t1\" on swarm. /workspace is a read-only copy of the repository; do not modify files there or run builds that write into /workspace.\n" +
+				"Input files are mounted read-only at /inputs/_files/design.md and /inputs/_files/sub/cfg.toml.\n" +
+				"Write any reports or artifacts you want to hand over in /publish/.\n" +
+				inbox +
+				"Keep chatter terse and end with a concise findings report.\n\n",
+		},
+		{
 			"read-only from with diff.patch",
 			api.Assignment{
 				Task: model.TaskSpec{ReadOnly: true},

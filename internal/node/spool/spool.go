@@ -60,6 +60,16 @@ func (d Dir) Log(name string) string { return d.path("spool", name) }
 // whatever systemd reports afterwards is read as "stopped".
 func (d Dir) StopMarker() string { return d.path("spool", "stop") }
 
+// Interrupt carries the latest monotonic interrupt sequence requested by the
+// node agent so the supervisor can deliver SIGINT to active child tool
+// subprocesses without killing the worker harness.
+func (d Dir) Interrupt() string { return d.path("spool", "interrupt.json") }
+
+// InterruptSignal is written atomically to Dir.Interrupt() by the node agent.
+type InterruptSignal struct {
+	Seq uint64 `json:"seq"`
+}
+
 const (
 	SocketName = "agent.sock"
 	// SocketEnv names the socket for a swarm CLI that runs outside a sandbox

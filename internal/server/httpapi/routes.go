@@ -37,9 +37,10 @@ func (s *Server) mux() http.Handler {
 		api.RouteNodeLeave:    {s.leave, policyNodeOrAdmin},
 		api.RouteNodeRevoke:   {s.revokeNode, policyAdminOnly},
 
-		api.RouteRecords: {s.records, policyNodeOrAdmin},
-		api.RouteLogPut:  {s.putLog, policyNodeOrAdmin},
-		api.RouteLogGet:  {s.getLog, policyAttemptOrAdmin},
+		api.RouteRecords:         {s.records, policyNodeOrAdmin},
+		api.RouteAttemptLiveDiff: {s.submitLiveDiff, policyNodeOrAdmin},
+		api.RouteLogPut:          {s.putLog, policyNodeOrAdmin},
+		api.RouteLogGet:          {s.getLog, policyAttemptOrAdmin},
 
 		api.RouteArtifactPut:  {s.putArtifact, policyNodeOrAdmin},
 		api.RouteArtifactGet:  {s.getArtifact, policyNodeOrAdmin},
@@ -65,11 +66,13 @@ func (s *Server) mux() http.Handler {
 		api.RouteInsightsAck:  {s.ackAlerts, policyAdminOnly},
 		api.RouteConfigReload: {s.reloadConfig, policyAdminOnly},
 
-		api.RouteTasks:      {s.declare, policyAttemptOrAdmin},
-		api.RouteTaskUpdate: {s.update, policyAttemptOrAdmin},
-		api.RouteTaskAccept: {s.accept, policyAttemptOrAdmin},
-		api.RouteTaskCancel: {s.cancel, policyAttemptOrAdmin},
-		api.RouteTaskRetry:  {s.retry, policyAttemptOrAdmin},
+		api.RouteTasks:         {s.declare, policyAttemptOrAdmin},
+		api.RouteTaskUpdate:    {s.update, policyAttemptOrAdmin},
+		api.RouteTaskAccept:    {s.accept, policyAttemptOrAdmin},
+		api.RouteTaskCancel:    {s.cancel, policyAttemptOrAdmin},
+		api.RouteTaskInterrupt: {s.interrupt, policyAttemptOrAdmin},
+		api.RouteTaskLiveDiff:  {s.liveDiff, policyAttemptOrAdmin},
+		api.RouteTaskRetry:     {s.retry, policyAttemptOrAdmin},
 
 		api.RouteMessages: {s.post, policyAttemptOrAdmin},
 		api.RouteApplied:  {s.applied, policyAdminOnly},

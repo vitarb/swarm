@@ -214,7 +214,7 @@ func (e *Engine) Poll(ctx context.Context, id model.NodeID, req api.PollRequest)
 		// at most once while unacknowledged via DisplayID. Stops take effect
 		// later and are not repeated within the wait.
 		display := resp.Title != nil || resp.Summary != nil
-		lost := fresh && (len(resp.Assignments)+len(resp.Deliveries) > 0 ||
+		lost := fresh && (len(resp.Assignments)+len(resp.Deliveries)+len(resp.Interrupt)+len(resp.LiveDiff) > 0 ||
 			display && !c.display.acked && c.display.deliveries < 2)
 		if timeout == nil || lost || (!empty(resp) && !bytes.Equal(said, c.said)) {
 			if display && !c.display.dispatch(&resp, e.now()) {
@@ -248,7 +248,8 @@ func (e *Engine) Poll(ctx context.Context, id model.NodeID, req api.PollRequest)
 }
 
 func empty(r api.PollResponse) bool {
-	return r.Title == nil && r.Summary == nil && !r.Drain && len(r.Assignments)+len(r.Stop)+len(r.Unknown)+len(r.Deliveries) == 0
+	return r.Title == nil && r.Summary == nil && !r.Drain &&
+		len(r.Assignments)+len(r.Stop)+len(r.Unknown)+len(r.Deliveries)+len(r.Interrupt)+len(r.LiveDiff) == 0
 }
 
 // report takes in what the node holds. A changed report marks the run's live
@@ -306,6 +307,15 @@ func (e *Engine) desired(n *NodeState) api.PollResponse {
 			if msgs := Owed(rs.run, a.Task, n.Held[id].Inbox); len(msgs) > 0 {
 				resp.Deliveries = append(resp.Deliveries, api.Delivery{Attempt: id, Messages: msgs})
 			}
+			if seq := e.interrupts[id]; seq > n.Held[id].InterruptSeq {
+				resp.Interrupt = append(resp.Interrupt, api.InterruptRequest{Attempt: id, Seq: seq})
+			}
+		}
+	}
+	for _, reqID := range slices.Sorted(maps.Keys(e.liveDiffs)) {
+		w := e.liveDiffs[reqID]
+		if w.node == n.ID && hasKey(n.Held, w.attempt) {
+			resp.LiveDiff = append(resp.LiveDiff, api.LiveDiffRequest{Attempt: w.attempt, RequestID: reqID})
 		}
 	}
 	for _, rs := range e.order {

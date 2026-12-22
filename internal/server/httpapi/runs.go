@@ -188,6 +188,9 @@ func (s *Server) declare(w http.ResponseWriter, r *http.Request) {
 		for _, f := range t.DiffInputs {
 			unpins = append(unpins, s.pinArtifact(f.Digest))
 		}
+		for _, f := range t.InputFiles {
+			unpins = append(unpins, s.pinArtifact(f.Digest))
+		}
 		if t.Prompt != "" && t.PromptSHA == "" {
 			sha, err := s.artifacts.put(strings.NewReader(t.Prompt), "")
 			if err != nil {
@@ -302,6 +305,33 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	seq, err := s.eng.Cancel(runParam(r), caller(r), taskParam(r), req.Reason)
 	s.seq(w, r, seq, err)
+}
+
+func (s *Server) interrupt(w http.ResponseWriter, r *http.Request) {
+	resp, err := s.eng.Interrupt(runParam(r), caller(r), taskParam(r))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, resp)
+}
+
+func (s *Server) liveDiff(w http.ResponseWriter, r *http.Request) {
+	attemptN := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get(api.ParamAttempt)); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			s.fail(w, r, invalid("attempt %q must be a positive integer", raw))
+			return
+		}
+		attemptN = n
+	}
+	resp, err := s.eng.RequestLiveDiff(r.Context(), runParam(r), caller(r), taskParam(r), attemptN)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, resp)
 }
 
 func (s *Server) retry(w http.ResponseWriter, r *http.Request) {

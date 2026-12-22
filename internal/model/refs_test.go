@@ -43,12 +43,14 @@ func TestRefsIncludesPriorSpecsAndDiffInputsAcrossJSONRoundTrip(t *testing.T) {
 	sp.Base = &Base{Tree: gh("base1-tree"), Commit: gh("base1-commit")}
 	sp.DiffBase = "HEAD~1"
 	sp.DiffInputs = []File{{Path: "diff.patch", Digest: dg("diff1"), Size: 42}}
+	sp.InputFiles = []File{{Path: "notes.md", Digest: dg("in1"), Size: 11}}
 	s.declare(sp)
 
 	sp2 := sp.Clone()
 	sp2.Prompt = dg("prompt a v2")
 	sp2.Base = &Base{Tree: gh("base2-tree"), Commit: gh("base2-commit")}
 	sp2.DiffInputs = []File{{Path: "diff.patch", Digest: dg("diff2"), Size: 84}}
+	sp2.InputFiles = []File{{Path: "notes.md", Digest: dg("in2"), Size: 22}}
 	s.do(ActorLead, &TaskUpdated{Task: "a", Spec: sp2})
 
 	raw := runJSON(t, s.run)
@@ -57,7 +59,7 @@ func TestRefsIncludesPriorSpecsAndDiffInputsAcrossJSONRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	arts, commits := restored.Refs()
-	for _, want := range []Digest{dg("prompt a"), dg("prompt a v2"), dg("diff1"), dg("diff2")} {
+	for _, want := range []Digest{dg("prompt a"), dg("prompt a v2"), dg("diff1"), dg("diff2"), dg("in1"), dg("in2")} {
 		if !slices.Contains(arts, want) {
 			t.Errorf("missing artifact digest %s in %v", want, arts)
 		}

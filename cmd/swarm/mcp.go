@@ -311,6 +311,14 @@ func (l *lazyLead) Cancel(ctx context.Context, r client.CancelRequest) (*client.
 	return s.Cancel(ctx, r)
 }
 
+func (l *lazyLead) Interrupt(ctx context.Context, r client.InterruptRequest) (*client.Agent, error) {
+	s, err := l.open(ctx, r.Dir, r.Session)
+	if err != nil {
+		return nil, err
+	}
+	return s.Interrupt(ctx, r)
+}
+
 func (l *lazyLead) Apply(ctx context.Context, r client.ApplyRequest) (*client.ApplyResult, error) {
 	s, err := l.open(ctx, r.Dir, r.Session)
 	if err != nil {

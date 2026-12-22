@@ -48,6 +48,9 @@ func addSpec(s *TaskSpec, add func(Digest), commit func(GitHash)) {
 	for _, f := range s.DiffInputs {
 		add(f.Digest)
 	}
+	for _, f := range s.InputFiles {
+		add(f.Digest)
+	}
 }
 
 func addResult(res *AttemptFinished, add func(Digest), commit func(GitHash)) {

@@ -152,6 +152,7 @@ type TaskSpec struct {
 	OptionalRef  []TaskID `json:"optional_ref,omitempty"`  // advisory inputs mounted best-effort once settled (usable, partial, absent, or cancelled)
 	DiffBase     string   `json:"diff_base,omitempty"`     // git ref or "run_base" for checkout review diff context
 	DiffInputs   []File   `json:"diff_inputs,omitempty"`   // immutable diff artifacts mounted under /inputs/_diff/
+	InputFiles   []File   `json:"input_files,omitempty"`   // immutable read-only input files mounted under /inputs/_files/
 
 	// Agent tasks.
 	Harness        string    `json:"harness,omitempty"`
@@ -200,6 +201,11 @@ func (s TaskSpec) Clone() TaskSpec {
 		out.DiffInputs = append([]File(nil), s.DiffInputs...)
 	} else {
 		out.DiffInputs = nil
+	}
+	if len(s.InputFiles) > 0 {
+		out.InputFiles = append([]File(nil), s.InputFiles...)
+	} else {
+		out.InputFiles = nil
 	}
 	if len(s.Models) > 0 {
 		out.Models = append([]string(nil), s.Models...)

@@ -191,6 +191,24 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 			line(`Diff context is mounted at %s.`, and(diffPaths))
 		}
 	}
+	if len(as.Task.InputFiles) > 0 {
+		const maxShown = 4
+		shown := make([]string, 0, min(maxShown, len(as.Task.InputFiles)))
+		for i, f := range as.Task.InputFiles {
+			if i >= maxShown {
+				break
+			}
+			shown = append(shown, path.Join("/inputs/_files", sanitizeDisplay(f.Path)))
+		}
+		if extra := len(as.Task.InputFiles) - len(shown); extra > 0 {
+			shown = append(shown, fmt.Sprintf("+%d more under /inputs/_files/", extra))
+		}
+		if len(as.Task.InputFiles) == 1 {
+			line(`An input file is mounted read-only at %s.`, shown[0])
+		} else {
+			line(`Input files are mounted read-only at %s.`, and(shown))
+		}
+	}
 	if as.PrevAttempt > 0 && (as.PrevPatch != nil || as.PrevResult != nil || len(as.PrevPublished) > 0) {
 		shown := make([]string, 0, min(3, prevOutputCount(as)))
 		if as.PrevPatch != nil {

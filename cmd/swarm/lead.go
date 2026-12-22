@@ -134,6 +134,18 @@ func (l *idsFlag) Set(v string) error {
 	return nil
 }
 
+// filesFlag collects a repeatable list of file specs without splitting on commas.
+type filesFlag []string
+
+func (l *filesFlag) String() string { return strings.Join(*l, ",") }
+
+func (l *filesFlag) Set(v string) error {
+	if v = strings.TrimSpace(v); v != "" {
+		*l = append(*l, v)
+	}
+	return nil
+}
+
 // labelFlag collects key=value pairs.
 type labelFlag map[string]string
 

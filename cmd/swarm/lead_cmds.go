@@ -21,6 +21,7 @@ func runSpawn(c *cli, args []string) int {
 	fs, lf := c.leadFlags("spawn")
 	var r client.SpawnRequest
 	var from, ref, optionalRef idsFlag
+	var inputFiles filesFlag
 	labels := labelFlag{}
 	file := fs.String("file", "", "read the task from this file")
 	var readOnly bool
@@ -42,6 +43,7 @@ func runSpawn(c *cli, args []string) int {
 	fs.Var(&ref, "ref", "let the agent read these agents' reports and published files, under /inputs/<id>/")
 	fs.Var(&optionalRef, "optional-ref", "advisory upstream agents mounted best-effort once settled (usable, partial, absent, or cancelled)")
 	fs.StringVar(&r.DiffBase, "diff-base", "", "git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without --from)")
+	fs.Var(&inputFiles, "input-file", "upload a local file (PATH or DEST=PATH) mounted read-only under /inputs/_files/ (repeatable)")
 	fs.BoolVar(&readOnly, "read-only", false, "mount the repository read-only (for audits and reviews)")
 	fs.BoolVar(&r.SkipChecks, "skip-checks", false, "skip post-agent run checks on this task (for intermediate slices checked downstream)")
 	fs.IntVar(&maxChildren, "max-children", 0, "let the agent start this many agents of its own")
@@ -66,7 +68,7 @@ func runSpawn(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm spawn:", err)
 		return exitUsage
 	}
-	r.Task, r.From, r.Ref, r.OptionalRef = task, from, ref, optionalRef
+	r.Task, r.From, r.Ref, r.OptionalRef, r.InputFiles = task, from, ref, optionalRef, inputFiles
 	if set["read-only"] {
 		r.ReadOnly = &readOnly
 	}
@@ -548,6 +550,7 @@ func runInspect(c *cli, args []string) int {
 	filePath := fs.String("path", "", "path to a published file (with view files; alias for positional PATH)")
 	follow := fs.Bool("follow", false, "stream the log until the attempt finishes")
 	fs.BoolVar(follow, "f", false, "shorthand for --follow")
+	live := fs.Bool("live", false, "with view diff: capture a live working-tree diff from a running attempt")
 	verbose := fs.Bool("verbose", false, "with view log: show full captured shell output tails and fast tool durations")
 	fs.BoolVar(verbose, "v", false, "shorthand for --verbose")
 	pos, set, code, ok := c.parseMixedSet(fs, args, 1, 3)
@@ -559,7 +562,7 @@ func runInspect(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm inspect:", err)
 		return exitUsage
 	}
-	r := client.InspectRequest{ID: id, Attempt: *attempt, MaxBytes: *maxBytes, Verbose: *verbose}
+	r := client.InspectRequest{ID: id, Attempt: *attempt, MaxBytes: *maxBytes, Verbose: *verbose, Live: *live}
 	if len(pos) > 1 {
 		r.View = pos[1]
 	}
@@ -574,6 +577,10 @@ func runInspect(c *cli, args []string) int {
 	}
 	if !set["max-bytes"] && (r.View == client.ViewDiff || (r.View == client.ViewFiles && r.Path != "")) {
 		r.MaxBytes = client.UnlimitedMaxBytes
+	}
+	if *live && r.View != client.ViewDiff {
+		fmt.Fprintln(c.stderr, "swarm inspect: --live requires the diff view")
+		return exitUsage
 	}
 	if *follow {
 		switch {
@@ -902,6 +909,34 @@ func runUpdate(c *cli, args []string) int {
 		return c.emit(ag)
 	}
 	agentTable(c.stdout, []client.Agent{*ag})
+	return exitOK
+}
+
+func runInterrupt(c *cli, args []string) int {
+	fs, lf := c.leadFlags("interrupt")
+	runID := fs.String("run", "", "target run id (disambiguate an agent id across runs)")
+	pos, code, ok := c.parseMixed(fs, args, 1, 1)
+	if !ok {
+		return code
+	}
+	targetID, err := client.TargetID(pos[0], *runID)
+	if err != nil {
+		fmt.Fprintln(c.stderr, "swarm interrupt:", err)
+		return exitUsage
+	}
+	ctx, s, done, err := c.lead(lf)
+	if err != nil {
+		return c.fail(err)
+	}
+	defer done()
+	ag, err := s.Interrupt(ctx, client.InterruptRequest{ID: targetID})
+	if err != nil {
+		return c.fail(err)
+	}
+	if lf.json {
+		return c.emit(ag)
+	}
+	fmt.Fprintf(c.stdout, "interrupted active child tool(s) of %s\n", ag.ID)
 	return exitOK
 }
 
