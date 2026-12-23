@@ -669,17 +669,36 @@
     },
     {
       "name": "message_agent",
-      "description": "Send a note to an agent or peer lead(s) (\"leads\", \"lead\", or \"lead:<member>\"), or answer a worker question by setting reply_to to the question's id. Returns the message sent.",
+      "description": "Send a note to an agent or peer lead(s) (\"leads\", \"lead\", or \"lead:<member>\"), post a discovery/warning/decision to the Run Blackboard (to: \"board\"), or answer a worker question by setting reply_to to the question's id. Returns the message sent.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "to": {
             "type": "string",
-            "description": "Agent id, or peer-lead target: \"leads\", \"lead\", or \"lead:<id>\"."
+            "description": "Agent id, \"board\", or peer-lead target: \"leads\", \"lead\", or \"lead:<id>\"."
           },
           "text": {
             "type": "string",
-            "description": "The message."
+            "description": "The message (may be empty only when kind is \"retraction\" with supersedes)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Optional message kind: \"note\" (default) or board kinds \"finding\", \"warning\", \"decision\", \"retraction\".",
+            "enum": [
+              "note",
+              "finding",
+              "warning",
+              "decision",
+              "retraction"
+            ]
+          },
+          "track": {
+            "type": "string",
+            "description": "Optional track scope for Lead board posts (empty = run-wide)."
+          },
+          "supersedes": {
+            "type": "string",
+            "description": "Optional prior board message id replaced or retracted by this board post."
           },
           "reply_to": {
             "type": "string",
@@ -687,7 +706,7 @@
           },
           "run": {
             "type": "string",
-            "description": "Optional run id (useful for peer-lead messages or disambiguating task ids)."
+            "description": "Optional run id (useful for peer-lead/board messages or disambiguating task ids)."
           },
           "dir": {
             "type": "string",

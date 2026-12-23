@@ -15,16 +15,17 @@ import (
 // browser and the Lead read the same words; this adds only what drawing a
 // timeline and opening an agent's views need.
 type Page struct {
-	SummaryPending uint64          `json:"summary_pending,omitempty"`
-	History        []api.Milestone `json:"history,omitempty"`
-	Waits          []api.Milestone `json:"waits,omitempty"`
-	Run            Head            `json:"run"`
-	Agents         []Row           `json:"agents"`                  // org-tree order: each agent followed by its children
-	DefaultAgent   string          `json:"default_agent,omitempty"` // selected until the operator picks an agent
-	Messages       []Message       `json:"messages,omitempty"`
-	Attention      []Attention     `json:"attention,omitempty"`
-	Version        uint64          `json:"version"` // pass as `after` to wait for the next change
-	Now            time.Time       `json:"now"`     // the server's clock, so live bars line up with its times
+	SummaryPending uint64           `json:"summary_pending,omitempty"`
+	History        []api.Milestone  `json:"history,omitempty"`
+	Waits          []api.Milestone  `json:"waits,omitempty"`
+	Run            Head             `json:"run"`
+	Agents         []Row            `json:"agents"`                  // org-tree order: each agent followed by its children
+	DefaultAgent   string           `json:"default_agent,omitempty"` // selected until the operator picks an agent
+	Messages       []Message        `json:"messages,omitempty"`
+	Board          []api.BoardEntry `json:"board,omitempty"` // full Run Blackboard projection with derived validity
+	Attention      []Attention      `json:"attention,omitempty"`
+	Version        uint64           `json:"version"` // pass as `after` to wait for the next change
+	Now            time.Time        `json:"now"`     // the server's clock, so live bars line up with its times
 }
 
 // Member summarizes one active participant on a run for the dashboard and TUI.
@@ -139,7 +140,7 @@ type CheckRow struct {
 	LostAt       time.Time `json:"lost_at,omitzero"`
 }
 
-// Message is a note, question or answer as posted.
+// Message is a note, question, answer, or Run Blackboard publication.
 type Message struct {
 	ID         string    `json:"id"`
 	Time       time.Time `json:"time"`
@@ -148,6 +149,10 @@ type Message struct {
 	Recipients []string  `json:"recipients,omitempty"`
 	Kind       string    `json:"kind"`
 	ReplyTo    string    `json:"reply_to,omitempty"`
+	Attempt    string    `json:"attempt,omitempty"`
+	Track      string    `json:"track,omitempty"`
+	Supersedes string    `json:"supersedes,omitempty"`
+	Validity   string    `json:"validity,omitempty"`
 	Body       string    `json:"body,omitempty"`
 }
 
@@ -197,9 +202,32 @@ func Project(v *api.RunView, now time.Time) Page {
 		p.Run.Title = agents[0].Title
 	}
 	p.Run.Totals = totals(v, rows)
+	boardEntries := run.BoardEntries()
+	validityByID := make(map[string]model.BoardValidity, len(boardEntries))
+	for _, be := range boardEntries {
+		validityByID[be.ID] = be.Validity
+		p.Board = append(p.Board, api.BoardEntry{
+			Run:          run.ID,
+			Seq:          be.Seq,
+			ID:           be.ID,
+			Time:         be.Time,
+			From:         be.From,
+			Attempt:      be.Attempt,
+			Kind:         be.Kind,
+			Track:        be.Track,
+			Body:         be.Body,
+			Validity:     be.Validity,
+			Supersedes:   be.Supersedes,
+			SupersededBy: be.SupersededBy,
+		})
+	}
 	for _, m := range run.Messages {
-		p.Messages = append(p.Messages, Message{ID: m.ID, Time: m.Time, From: m.From, To: m.To,
-			Recipients: m.Recipients, Kind: string(m.Kind), ReplyTo: m.ReplyTo, Body: m.Body})
+		p.Messages = append(p.Messages, Message{
+			ID: m.ID, Time: m.Time, From: m.From, To: m.To,
+			Recipients: m.Recipients, Kind: string(m.Kind), ReplyTo: m.ReplyTo,
+			Attempt: string(m.Attempt), Track: m.Track, Supersedes: m.Supersedes,
+			Validity: string(validityByID[m.ID]), Body: m.Body,
+		})
 	}
 	p.Attention = attention(v, p.Agents)
 	projectStatus(run, p.Agents)

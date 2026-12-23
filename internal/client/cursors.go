@@ -63,6 +63,12 @@ type cursors struct {
 	Seen map[model.RunID]uint64 `json:"seen,omitempty"`
 	// SeenByMember is the highest message seq per "<run>/<member>" already reported.
 	SeenByMember map[string]uint64 `json:"seen_by_member,omitempty"`
+	// SeenBoard is the highest Run Blackboard seq per run already delivered
+	// via wait (kept independent of Seen so addressed messages and board deltas
+	// never skip or double-deliver each other).
+	SeenBoard map[model.RunID]uint64 `json:"seen_board,omitempty"`
+	// SeenBoardByMember is the highest Run Blackboard seq per "<run>/<member>".
+	SeenBoardByMember map[string]uint64 `json:"seen_board_by_member,omitempty"`
 	// SeenMemberSeq is the highest peer-update seq per "<run>/<member>" already reported.
 	SeenMemberSeq map[string]uint64 `json:"seen_member_seq,omitempty"`
 	// Spawned holds "<run>/<task>" of every agent this instance started: a
@@ -237,6 +243,28 @@ func (c *cursors) seeForMember(run model.RunID, member string, seq uint64) {
 	}
 	k := memberCursorKey(run, member)
 	c.SeenByMember[k] = max(c.SeenByMember[k], seq)
+}
+
+func (c *cursors) seenBoard(run model.RunID, member string) uint64 {
+	if member != "" {
+		return c.SeenBoardByMember[memberCursorKey(run, member)]
+	}
+	return c.SeenBoard[run]
+}
+
+func (c *cursors) seeBoardForMember(run model.RunID, member string, seq uint64) {
+	if member == "" {
+		if c.SeenBoard == nil {
+			c.SeenBoard = map[model.RunID]uint64{}
+		}
+		c.SeenBoard[run] = max(c.SeenBoard[run], seq)
+		return
+	}
+	if c.SeenBoardByMember == nil {
+		c.SeenBoardByMember = map[string]uint64{}
+	}
+	k := memberCursorKey(run, member)
+	c.SeenBoardByMember[k] = max(c.SeenBoardByMember[k], seq)
 }
 
 func (c *cursors) seenPeerSeq(run model.RunID, member string) uint64 {

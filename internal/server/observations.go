@@ -90,6 +90,15 @@ type attemptObs struct {
 	hasRequiredCheck    bool
 	requiredCheckPassed bool
 
+	hasBoardExposure    bool
+	boardExposedCount   int
+	boardExposedBytes   int
+	boardExposedOmitted int
+	boardPosted         int
+	boardWarnings       int
+	boardSuperseded     int
+	boardInvalidated    int
+
 	explicitNodePin bool
 	policyRev       uint64
 }
@@ -240,7 +249,46 @@ func buildAttemptObs(rs *runState, t *model.Task, a *model.Attempt, finishSeq ui
 		explicitNodePin:    explicitPin,
 		policyRev:          policyRev,
 	}
+	if a.Board != nil {
+		obs.hasBoardExposure = true
+		obs.boardExposedCount = len(a.Board.IDs)
+		obs.boardExposedBytes = a.Board.Bytes
+		obs.boardExposedOmitted = a.Board.Omitted
+	}
 	return obs
+}
+
+func (s *obsStore) applyRunBoardStats(rs *runState) {
+	if rs == nil || rs.run == nil {
+		return
+	}
+	type counts struct{ posted, warnings, superseded, invalidated int }
+	byAttempt := map[model.AttemptID]counts{}
+	for _, e := range rs.run.BoardEntries() {
+		if e.Attempt == "" {
+			continue
+		}
+		c := byAttempt[e.Attempt]
+		c.posted++
+		if e.Kind == model.MsgWarning {
+			c.warnings++
+		}
+		if e.Validity == model.BoardSuperseded || e.Validity == model.BoardRetracted {
+			c.superseded++
+		}
+		if e.Validity == model.BoardInvalidated {
+			c.invalidated++
+		}
+		byAttempt[e.Attempt] = c
+	}
+	for _, k := range s.byRun[rs.id] {
+		obs := s.byKey[k]
+		c := byAttempt[k.attempt]
+		obs.boardPosted = c.posted
+		obs.boardWarnings = c.warnings
+		obs.boardSuperseded = c.superseded
+		obs.boardInvalidated = c.invalidated
+	}
 }
 
 // rebuild hydrates the observation store deterministically across all loaded
@@ -272,14 +320,16 @@ func (s *obsStore) rebuild(runs []*runState) {
 				s.upsert(obs)
 			}
 		}
-		// Attach required-check evidence from completed check tasks in the same run.
+		// Attach required-check evidence and attempt-indexed board stats in the same run.
 		s.applyRunChecks(rs)
+		s.applyRunBoardStats(rs)
 	}
 	s.sortOrder()
 }
 
 func (s *obsStore) applyRunChecks(rs *runState) {
-	// Map target agent attempt -> required check outcomes.
+	// Map target agent attempt -> required check outcomes. All configured
+	// required checks must finish and pass before requiredCheckPassed is true.
 	reqChecks := map[string]bool{}
 	for _, c := range rs.run.Spec.Checks {
 		if c.Required {
@@ -290,7 +340,7 @@ func (s *obsStore) applyRunChecks(rs *runState) {
 		return
 	}
 	passed := map[obsKey]bool{}
-	seen := map[obsKey]bool{}
+	seenCount := map[obsKey]int{}
 	for _, tid := range rs.run.Order {
 		ct := rs.run.Tasks[tid]
 		if ct.Spec.Kind != model.KindCheck || !reqChecks[ct.Spec.Check] {
@@ -304,17 +354,22 @@ func (s *obsStore) applyRunChecks(rs *runState) {
 		if _, ok := s.byKey[k]; !ok {
 			continue
 		}
-		if !seen[k] {
-			seen[k] = true
+		if seenCount[k] == 0 {
 			passed[k] = dec.Result.Outcome == model.OutcomeDone
 		} else if dec.Result.Outcome != model.OutcomeDone {
 			passed[k] = false
 		}
+		seenCount[k]++
 	}
-	for k := range seen {
+	for k, n := range seenCount {
 		obs := s.byKey[k]
-		obs.hasRequiredCheck = true
-		obs.requiredCheckPassed = passed[k]
+		if !passed[k] {
+			obs.hasRequiredCheck = true
+			obs.requiredCheckPassed = false
+		} else if n >= len(reqChecks) {
+			obs.hasRequiredCheck = true
+			obs.requiredCheckPassed = true
+		}
 	}
 }
 
@@ -357,6 +412,7 @@ func (s *obsStore) recordFinished(rs *runState, ev model.Event, af *model.Attemp
 	}
 	existed := s.byKey[obs.key] != nil
 	s.upsert(obs)
+	s.applyRunBoardStats(rs)
 	if !existed {
 		s.sortOrder()
 	}

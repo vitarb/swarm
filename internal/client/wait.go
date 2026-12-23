@@ -169,12 +169,13 @@ func (s *Session) Wait(ctx context.Context, r WaitRequest) (*WaitResult, error) 
 		defer t.Stop()
 		stallC = t.C
 	}
+	var lastProgress string
 	for {
 		res, deliv, done := s.evaluate(ctx, byRun, scopeRuns, watchRuns, targets, explicit, r.All, r.WaitMessages, stallSeconds, &cur, runOps)
 		timedOut := ctx.Err() != nil && parent.Err() == nil
 		if done || timedOut {
 			res.TimedOut = !done
-			if len(targets) == 0 && len(res.Messages) == 0 && len(res.Gates) == 0 && len(res.PeerUpdates) == 0 {
+			if len(targets) == 0 && len(res.Messages) == 0 && len(res.Board) == 0 && len(res.Gates) == 0 && len(res.PeerUpdates) == 0 {
 				if r.WaitMessages && len(watchRuns) == 0 {
 					res.Note = "no open run to wait for messages on; join or start a run first"
 				} else if !r.WaitMessages {
@@ -185,6 +186,12 @@ func (s *Session) Wait(ctx context.Context, r WaitRequest) (*WaitResult, error) 
 				return nil, err
 			}
 			return res, nil
+		}
+		if r.OnProgress != nil {
+			if msg := formatWaitProgress(res, len(targets)); msg != "" && msg != lastProgress {
+				lastProgress = msg
+				r.OnProgress(msg)
+			}
 		}
 		if parent.Err() != nil {
 			return nil, parent.Err()
@@ -329,9 +336,10 @@ func (s *Session) watchList(byRun map[model.RunID]*api.RunView, scopeRuns map[mo
 }
 
 type waitDeliveries struct {
-	msgSeq  map[model.RunID]uint64
-	peerSeq map[model.RunID]uint64
-	stalls  map[target]stallCursor
+	msgSeq   map[model.RunID]uint64
+	boardSeq map[model.RunID]uint64
+	peerSeq  map[model.RunID]uint64
+	stalls   map[target]stallCursor
 }
 
 // evaluate projects targets, detects ready gates (including transitive upstream
@@ -340,9 +348,10 @@ type waitDeliveries struct {
 func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunView, scopeRuns map[model.RunID]bool, watchRuns []model.RunID, targets []target, explicit, all, waitMessages bool, stallSeconds int, cur *cursors, runOps map[model.RunID]opContext) (*WaitResult, waitDeliveries, bool) {
 	res := &WaitResult{}
 	deliv := waitDeliveries{
-		msgSeq:  map[model.RunID]uint64{},
-		peerSeq: map[model.RunID]uint64{},
-		stalls:  map[target]stallCursor{},
+		msgSeq:   map[model.RunID]uint64{},
+		boardSeq: map[model.RunID]uint64{},
+		peerSeq:  map[model.RunID]uint64{},
+		stalls:   map[target]stallCursor{},
 	}
 	var settled []target
 	views := make([]*api.RunView, 0, len(byRun))
@@ -509,8 +518,30 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 				wakeOnMessage = true
 			}
 		}
+		if s.attempt == nil {
+			seenBoard := cur.seenBoard(rid, op.memberID)
+			var unseen []api.BoardEntry
+			for _, e := range boardEntriesOf(v.Run, true, 0) {
+				if e.Seq > seenBoard {
+					unseen = append(unseen, e)
+				}
+			}
+			const maxWaitBoard = 16
+			if len(unseen) > maxWaitBoard {
+				res.BoardOmitted += len(unseen) - maxWaitBoard
+				unseen = unseen[len(unseen)-maxWaitBoard:]
+			}
+			for _, e := range unseen {
+				res.Board = append(res.Board, e)
+				deliv.boardSeq[rid] = max(deliv.boardSeq[rid], e.Seq)
+				if waitMessages {
+					wakeOnMessage = true
+				}
+			}
+		}
 	}
 	slices.SortStableFunc(res.Messages, func(a, b Message) int { return a.Time.Compare(b.Time) })
+	slices.SortStableFunc(res.Board, func(a, b api.BoardEntry) int { return a.Time.Compare(b.Time) })
 	slices.SortStableFunc(res.PeerUpdates, func(a, b PeerUpdateInfo) int { return a.Time.Compare(b.Time) })
 
 	hasEvents := wakeOnMessage || wakeOnPeerUpdate || wakeOnStall || wakeOnGate
@@ -564,6 +595,11 @@ func (s *Session) commit(res *WaitResult, byRun map[model.RunID]*api.RunView, de
 			ownedAny = true
 		}
 	}
+	for rid, seq := range deliv.boardSeq {
+		if seq > 0 && owned[rid] {
+			ownedAny = true
+		}
+	}
 	for rid, seq := range deliv.peerSeq {
 		if seq > 0 && owned[rid] {
 			ownedAny = true
@@ -604,6 +640,12 @@ func (s *Session) commit(res *WaitResult, byRun map[model.RunID]*api.RunView, de
 			if seq > 0 && owned[rid] {
 				op := runOps[rid]
 				c.seeForMember(rid, op.memberID, seq)
+			}
+		}
+		for rid, seq := range deliv.boardSeq {
+			if seq > 0 && owned[rid] {
+				op := runOps[rid]
+				c.seeBoardForMember(rid, op.memberID, seq)
 			}
 		}
 		for rid, seq := range deliv.peerSeq {
@@ -678,4 +720,76 @@ func transientErr(err error) bool {
 	var ne net.Error
 	var ue *url.Error
 	return errors.As(err, &ne) || errors.As(err, &ue) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// formatWaitProgress produces a compact, single-line live progress summary
+// from an in-progress WaitResult using only structured counts, phases, active
+// tool telemetry, and blocked dependencies (never raw worker prose).
+func formatWaitProgress(res *WaitResult, total int) string {
+	if res == nil || (total == 0 && len(res.Running) == 0 && len(res.Settled) == 0) {
+		return ""
+	}
+	settled := len(res.Settled)
+	var running, queued, blocked int
+	var activeSnips []string
+	var waitSnip string
+	for _, ag := range res.Running {
+		switch ag.State {
+		case string(model.StateRunning), string(model.StatePlaced):
+			running++
+			if len(activeSnips) < 3 {
+				snip := ag.ID
+				switch {
+				case ag.Activity != nil && ag.Activity.ActiveTool != "":
+					snip += " " + ag.Activity.ActiveTool
+					if ag.Activity.ActiveToolCount > 1 {
+						snip += fmt.Sprintf("(+%d)", ag.Activity.ActiveToolCount-1)
+					}
+					if ag.Activity.ActiveToolSeconds >= 1 {
+						snip += fmt.Sprintf(" %ds", ag.Activity.ActiveToolSeconds)
+					}
+				case ag.Activity != nil && ag.Activity.Phase != "":
+					snip += " " + ag.Activity.Phase
+				default:
+					snip += " " + ag.State
+				}
+				activeSnips = append(activeSnips, snip)
+			}
+		case string(model.StatePending):
+			queued++
+		case string(model.StateBlocked):
+			blocked++
+			if waitSnip == "" {
+				if ag.Why != "" {
+					waitSnip = ag.ID + " " + ag.Why
+				} else if deps := slices.Concat(ag.From, ag.Ref); len(deps) > 0 {
+					if len(deps) > 2 {
+						deps = deps[:2]
+					}
+					waitSnip = ag.ID + " waiting on " + strings.Join(deps, ", ")
+				}
+			}
+		}
+	}
+	var counts []string
+	if total > 0 {
+		counts = append(counts, fmt.Sprintf("%d/%d settled", settled, total))
+	}
+	if running > 0 {
+		counts = append(counts, fmt.Sprintf("%d running", running))
+	}
+	if queued > 0 {
+		counts = append(counts, fmt.Sprintf("%d queued", queued))
+	}
+	if blocked > 0 {
+		counts = append(counts, fmt.Sprintf("%d blocked", blocked))
+	}
+	parts := []string{strings.Join(counts, " · ")}
+	if len(activeSnips) > 0 {
+		parts = append(parts, strings.Join(activeSnips, " · "))
+	}
+	if waitSnip != "" {
+		parts = append(parts, waitSnip)
+	}
+	return strings.Join(parts, " | ")
 }

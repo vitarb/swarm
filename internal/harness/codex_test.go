@@ -97,10 +97,19 @@ func TestCodexPrepare(t *testing.T) {
 	if a[0] != "/opt/codex" || a[1] != "--no-daemon" || a[len(a)-1] != "-" {
 		t.Errorf("argv = %q", a)
 	}
-	for _, f := range []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config"} {
+	for _, f := range []string{"exec", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config"} {
 		if !has(a, f) {
 			t.Errorf("argv lacks %s", f)
 		}
+	}
+	hooksPath := filepath.Join(r.Home, ".codex", "hooks.json")
+	assertMode(t, hooksPath, 0o600)
+	hooksRaw, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatalf("read codex hooks.json: %v", err)
+	}
+	if !strings.Contains(string(hooksRaw), "/opt/swarm/bin/swarm _worker-hook codex post-tool") || !strings.Contains(string(hooksRaw), "PostToolUse") {
+		t.Fatalf("unexpected codex hooks.json: %s", hooksRaw)
 	}
 	if after(a, "-m") != "gpt-5" || !has(a, `model_reasoning_effort="high"`) || after(a, "--color") != "never" {
 		t.Errorf("argv = %q", a)

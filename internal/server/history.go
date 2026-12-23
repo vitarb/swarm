@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
@@ -150,6 +151,22 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 				m.Text = historySubject(ref) + " cancelled"
 			}
 		case *model.MessagePosted:
+			if b.To == model.AddrBoard {
+				agent := ""
+				if !model.IsLeadActor(b.From) {
+					agent = b.From
+				}
+				m.Sources = []api.Evidence{{Agent: agent, MessageID: b.ID}}
+				m.Kind = string(b.Kind)
+				if b.Kind == model.MsgRetraction {
+					m.Text = b.From + " retracted " + b.Supersedes
+				} else {
+					m.Text = b.From + ": " + boardHeadline(b.Body)
+				}
+				// Board posts are self-representing headlines; exclude from
+				// speculative RequestSummary inputs so result summaries stay focused.
+				break
+			}
 			to := b.To
 			if len(b.Recipients) > 0 {
 				to = historyList(b.Recipients)
@@ -214,6 +231,10 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 		m := &out[i]
 		// Link inputs and finished events to results that arrived later.
 		for j, ref := range m.Sources {
+			// Preserve message citations verbatim so MessageID is never clobbered.
+			if ref.MessageID != "" {
+				continue
+			}
 			// A handoff starts the recipient. Only its inputs had results then.
 			if m.Kind == "handoff" && j == 0 {
 				continue
@@ -406,4 +427,30 @@ func historyOutcome(ref api.Evidence, b *model.AttemptFinished) (string, string)
 		text += fmt.Sprintf(" (%s)", b.Error.Code)
 	}
 	return "failed", text
+}
+
+// boardHeadline extracts a single sanitized headline line from a board post
+// for Run Log milestones, collapsing whitespace and stripping control runes.
+func boardHeadline(body string) string {
+	line := ""
+	for raw := range strings.SplitSeq(body, "\n") {
+		if s := strings.TrimSpace(raw); s != "" {
+			line = s
+			break
+		}
+	}
+	if line == "" {
+		return "(empty)"
+	}
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, line)
+	clean = strings.Join(strings.Fields(clean), " ")
+	if r := []rune(clean); len(r) > 160 {
+		return string(r[:159]) + "…"
+	}
+	return clean
 }

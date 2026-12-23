@@ -338,6 +338,9 @@ assert.equal(data.lastElementChild.style.textAlign, "right");
   assert.equal(nested.children[1].textContent, "After");
   // Timed-out failure milestone gets warn tone; start/lost/retry with attempt cite log.
   assert.match(dashboard.milestoneTag({ kind: "failed", text: "a timed out" }).className, /\bwarn\b/);
+  assert.match(dashboard.milestoneTag({ kind: "finding", text: "a: found quirk" }).textContent, /Finding/);
+  assert.match(dashboard.milestoneTag({ kind: "warning", text: "a: broke check" }).textContent, /Warning/);
+  assert.match(dashboard.milestoneTag({ kind: "decision", text: "lead: freeze API" }).textContent, /Decision/);
   assert.equal(dashboard.citation({ agent: "a", attempt: "a1", result }, "start").tab, "log");
   assert.equal(dashboard.citation({ agent: "a", attempt: "a1", result }, "lost").tab, "log");
   S.page = page;

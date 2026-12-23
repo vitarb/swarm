@@ -7,27 +7,74 @@ import (
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/client"
+	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/ui"
 )
 
 // Hold the bounded list the reader opened. The watch and live streams keep
 // moving, even if the selected event has since fallen out of the window.
 type historySelection struct {
-	open, evidence bool
-	items          []api.Milestone
-	index, source  int
-	previous       selection
+	open, evidence, boardOnly bool
+	items                     []api.Milestone
+	index, source             int
+	previous                  selection
+}
+
+func isBoardKind(k string) bool {
+	return k == "finding" || k == "warning" || k == "decision" || k == "retraction"
 }
 
 func historyItems(p *ui.Page, scrub bool) []api.Milestone {
 	if p == nil {
 		return nil
 	}
-	generated := func(m api.Milestone) bool { return m.Kind == "insight" }
-	if !scrub || !slices.ContainsFunc(p.History, generated) {
+	if !scrub {
 		return p.History
 	}
-	return slices.DeleteFunc(slices.Clone(p.History), generated)
+	out := make([]api.Milestone, 0, len(p.History))
+	for _, m := range p.History {
+		if m.Kind == "insight" {
+			continue
+		}
+		if isBoardKind(m.Kind) {
+			who := "lead"
+			if len(m.Sources) > 0 && m.Sources[0].Agent != "" {
+				who = m.Sources[0].Agent
+			}
+			m.Text = fmt.Sprintf("%s posted a %s (hidden in presentation mode)", who, m.Kind)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func boardHistoryRows(p *ui.Page, scrub bool) []api.Milestone {
+	if p == nil || len(p.Board) == 0 {
+		return nil
+	}
+	out := make([]api.Milestone, 0, len(p.Board))
+	for i := len(p.Board) - 1; i >= 0; i-- {
+		b := p.Board[i]
+		text := fmt.Sprintf("%s: %s", b.From, strings.Split(b.Body, "\n")[0])
+		if b.Validity != "" && b.Validity != model.BoardCurrent {
+			text = fmt.Sprintf("%s [%s]: %s", b.From, b.Validity, strings.Split(b.Body, "\n")[0])
+		}
+		if scrub {
+			text = fmt.Sprintf("%s posted a %s (hidden in presentation mode)", b.From, b.Kind)
+		}
+		agent := b.From
+		if model.IsLeadActor(agent) {
+			agent = ""
+		}
+		out = append(out, api.Milestone{
+			Seq:     b.Seq,
+			Time:    b.Time,
+			Kind:    string(b.Kind),
+			Text:    text,
+			Sources: []api.Evidence{{Agent: agent, MessageID: b.ID}},
+		})
+	}
+	return out
 }
 
 // Waits are a snapshot of current blockers, not timestamped events.
@@ -89,21 +136,25 @@ func (h historySelection) current() (m api.Milestone, src api.Evidence) {
 }
 
 var historyLabels = map[string]rowStatus{
-	"start":     {"Started", "●", ansiCyan},
-	"handoff":   {"Handoff", "◇", ansiBlue},
-	"done":      {"Done", "✓", ansiGreen},
-	"check":     {"Check", "✓", ansiGreen},
-	"failed":    {"Failed", "×", ansiRed},
-	"lost":      {"Lost", "×", ansiRed},
-	"retry":     {"Retry", "↻", ansiOrange},
-	"cancelled": {"Cancelled", "⊘", ansiMuted},
-	"question":  {"Question", "?", ansiYellow},
-	"answer":    {"Answer", "◆", ansiCyan},
-	"note":      {"Note", "•", ansiBlue},
-	"applied":   {"Applied", "✓", ansiGreen},
-	"closed":    {"Closed", "○", ansiMuted},
-	"insight":   {"Insight", "✦", ansiPurple},
-	"wait":      {"Waiting", "◷", ansiYellow},
+	"start":      {"Started", "●", ansiCyan},
+	"handoff":    {"Handoff", "◇", ansiBlue},
+	"done":       {"Done", "✓", ansiGreen},
+	"check":      {"Check", "✓", ansiGreen},
+	"failed":     {"Failed", "×", ansiRed},
+	"lost":       {"Lost", "×", ansiRed},
+	"retry":      {"Retry", "↻", ansiOrange},
+	"cancelled":  {"Cancelled", "⊘", ansiMuted},
+	"question":   {"Question", "?", ansiYellow},
+	"answer":     {"Answer", "◆", ansiCyan},
+	"note":       {"Note", "•", ansiBlue},
+	"finding":    {"Finding", "◈", ansiGreen},
+	"warning":    {"Warning", "▲", ansiOrange},
+	"decision":   {"Decision", "◆", ansiPurple},
+	"retraction": {"Retracted", "⊘", ansiMuted},
+	"applied":    {"Applied", "✓", ansiGreen},
+	"closed":     {"Closed", "○", ansiMuted},
+	"insight":    {"Insight", "✦", ansiPurple},
+	"wait":       {"Waiting", "◷", ansiYellow},
 }
 
 func historyLabel(m api.Milestone) rowStatus {
@@ -126,8 +177,22 @@ func (r *runner) moveHistory(k key, s Snapshot, l layout, w int) {
 		}
 		return
 	}
+	if k == 'd' && !h.evidence {
+		h.boardOnly = !h.boardOnly
+		if h.boardOnly {
+			h.items = boardHistoryRows(s.Page, r.cfg.Options.Scrub)
+		} else {
+			h.items = historyRows(s.Page, r.cfg.Options.Scrub)
+		}
+		h.index, h.source = 0, 0
+		return
+	}
 	if k == keyHome && !h.evidence {
-		h.items = historyRows(s.Page, r.cfg.Options.Scrub)
+		if h.boardOnly {
+			h.items = boardHistoryRows(s.Page, r.cfg.Options.Scrub)
+		} else {
+			h.items = historyRows(s.Page, r.cfg.Options.Scrub)
+		}
 		h.index, h.source = 0, 0
 	}
 	m, _ := h.current()

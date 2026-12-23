@@ -222,10 +222,16 @@
     text(tile.state, stateLabel(a));
     tile.state.title = a.unblocks ? "Unblocks " + a.unblocks + (a.unblocks === 1 ? " agent" : " agents") : "";
     const quiet = a.activity?.quiet_seconds || 0;
+    const activeTool = a.activity?.active_tool || "";
+    const activeToolSec = a.activity?.active_tool_seconds || 0;
+    const activeToolCount = a.activity?.active_tool_count || 0;
+    const activeToolLabel = activeTool && (activeToolSec >= 2 || activeToolCount > 1)
+      ? activeTool + (activeToolCount > 1 ? " ×" + activeToolCount : "") + (activeToolSec >= 1 ? " " + dur(activeToolSec) : "")
+      : "";
     const tools = Math.max(a.tool_calls || 0, f.tools);
     const sec = agentElapsed(a);
     const metrics = [
-      quiet >= 5 && dur(quiet) + " quiet",
+      activeToolLabel || (quiet >= 5 && dur(quiet) + " quiet"),
       tools && tools + (tools === 1 ? " tool" : " tools"),
       (a.token_reported || a.tokens) && tokenText(a) + " tok", sec >= 1 && dur(sec),
     ];

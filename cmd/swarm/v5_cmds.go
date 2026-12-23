@@ -389,6 +389,7 @@ type fpRun struct {
 	Primary    string     `json:"primary,omitempty"`
 	Members    []fpMember `json:"members,omitempty"`
 	ReadyGates []string   `json:"ready_gates,omitempty"`
+	BoardSeq   uint64     `json:"board_seq,omitempty"`
 }
 
 type fpClusterRun struct {
@@ -409,7 +410,7 @@ func probeFingerprint(res contextProbe) string {
 	}
 	st := fpState{RepoRuns: []fpRun{}, Cluster: []fpClusterRun{}}
 	for _, r := range res.RepoRuns {
-		fr := fpRun{ID: string(r.ID), Primary: r.Primary, ReadyGates: slices.Sorted(slices.Values(r.ReadyGates))}
+		fr := fpRun{ID: string(r.ID), Primary: r.Primary, ReadyGates: slices.Sorted(slices.Values(r.ReadyGates)), BoardSeq: r.BoardSeq}
 		for _, m := range r.Members {
 			fr.Members = append(fr.Members, fpMember{
 				ID:     m.ID,
@@ -883,6 +884,9 @@ func formatContextText(p contextProbe) string {
 			}
 			if len(r.ReadyGates) > 0 {
 				parts = append(parts, "ready_gates: "+strings.Join(r.ReadyGates, ","))
+			}
+			if r.BoardCount > 0 {
+				parts = append(parts, fmt.Sprintf("board: %d (inspect with `swarm messages --board`)", r.BoardCount))
 			}
 			lines = append(lines, fmt.Sprintf("Active Swarm run %s on this repo (%s).", r.ID, strings.Join(parts, "; ")))
 		}

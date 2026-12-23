@@ -64,13 +64,14 @@ const (
 	AddrParent   = "parent"
 	AddrChildren = "children"
 	AddrPeers    = "peers"
+	AddrBoard    = "board"
 	AddrSystem   = "system"
 )
 
 // ReservedTaskID reports whether id collides with a message address or actor.
 func ReservedTaskID(id TaskID) bool {
 	switch string(id) {
-	case AddrLead, AddrLeads, AddrParent, AddrChildren, AddrPeers, AddrSystem:
+	case AddrLead, AddrLeads, AddrParent, AddrChildren, AddrPeers, AddrBoard, AddrSystem:
 		return true
 	}
 	return false

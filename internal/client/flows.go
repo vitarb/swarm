@@ -747,7 +747,7 @@ func buildCodeBuilders(a flowBuildArgs, downstreamLabel string, warn *[]string) 
 			From:           slices.Clone(a.From), // propagate top-level from to every builder
 			Ref:            buildRefs,
 			Task: fmt.Sprintf(
-				"Implement your owned slice cleanly without editing unrelated files, leave concise persistent unit/regression tests covering your owned behavior (unless slice instructions restrict test file edits), run ONLY focused tests for your changed files/packages synchronously (skip unrelated subpackages and full-repo race suites; downstream %s owns full verification), coordinate shared interfaces with currently-running siblings via `swarm message peers` if needed (`peers` only reaches active siblings), and end with a terse 4-bullet handoff (to /publish/ or your final summary: requirements/symbols, tests added, focused verification results, caveats).\n\n"+
+				"Implement your owned slice cleanly without editing unrelated files, leave concise persistent unit/regression tests covering your owned behavior (unless slice instructions restrict test file edits), run ONLY focused tests for your changed files/packages synchronously (skip unrelated subpackages and full-repo race suites; downstream %s owns full verification), coordinate shared interfaces with same-stage siblings via `swarm message peers` if needed (`peers` delivers to active and queued siblings), and end with a terse 4-bullet handoff (to /publish/ or your final summary: requirements/symbols, tests added, focused verification results, caveats).\n\n"+
 					"Your slice:\n%s\n\nOverall task:\n%s",
 				downstreamLabel, sl.Task, a.Task,
 			),

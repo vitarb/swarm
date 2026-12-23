@@ -32,6 +32,7 @@ type briefOptions struct {
 	prevPatchApplyable   bool
 	hasIndex             bool
 	hasConflictsManifest bool
+	hasBoard             bool
 	briefNotes           []string
 }
 
@@ -268,6 +269,9 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		}
 		line(`Optional inputs: %s; proceed independently if missing or partial.`, strings.Join(parts, "; "))
 	}
+	if opts.hasBoard {
+		line(`Shared peer observations are at /inputs/_board.md; verify relevant claims against source or tests.`)
+	}
 	if as.Task.ReadOnly {
 		line(`Write any reports or artifacts you want to hand over in /publish/.`)
 	} else {
@@ -288,6 +292,9 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		} else {
 			line(`Peers: %s; swarm message peers 'note' or swarm inspect <id> result.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers+1))
 		}
+	}
+	if as.BoardWritable {
+		line(`Share verified cross-task facts with: swarm note 'path: fact; evidence' [--warning] (skip status updates).`)
 	}
 	if n := canDelegate; n > 0 {
 		noun := "agents"

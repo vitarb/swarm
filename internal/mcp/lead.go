@@ -244,12 +244,16 @@ func leadTools(l client.Lead) []*tool {
 		{
 			name: "message_agent",
 			desc: "Send a note to an agent or peer lead(s) (\"leads\", \"lead\", or \"lead:<member>\"), " +
+				"post a discovery/warning/decision to the Run Blackboard (to: \"board\"), " +
 				"or answer a worker question by setting reply_to to the question's id. Returns the message sent.",
 			params: []param{
-				{name: "to", kind: kString, desc: "Agent id, or peer-lead target: \"leads\", \"lead\", or \"lead:<id>\"."},
-				{name: "text", kind: kString, desc: "The message."},
+				{name: "to", kind: kString, desc: "Agent id, \"board\", or peer-lead target: \"leads\", \"lead\", or \"lead:<id>\"."},
+				{name: "text", kind: kString, desc: "The message (may be empty only when kind is \"retraction\" with supersedes)."},
+				{name: "kind", kind: kString, desc: "Optional message kind: \"note\" (default) or board kinds \"finding\", \"warning\", \"decision\", \"retraction\".", enum: []string{"note", "finding", "warning", "decision", "retraction"}},
+				{name: "track", kind: kString, desc: "Optional track scope for Lead board posts (empty = run-wide)."},
+				{name: "supersedes", kind: kString, desc: "Optional prior board message id replaced or retracted by this board post."},
 				{name: "reply_to", kind: kString, desc: "Id of the worker question this answers."},
-				{name: "run", kind: kString, desc: "Optional run id (useful for peer-lead messages or disambiguating task ids)."},
+				{name: "run", kind: kString, desc: "Optional run id (useful for peer-lead/board messages or disambiguating task ids)."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},
@@ -403,6 +407,18 @@ func waitAgents(ctx context.Context, l client.Lead, c *call) (output, error) {
 	if err := json.Unmarshal(c.args, &r); err != nil {
 		return output{}, err
 	}
+	var (
+		mu       sync.Mutex
+		lastMsg  string
+		lastEmit time.Time
+	)
+	r.OnProgress = func(msg string) {
+		mu.Lock()
+		lastMsg = msg
+		lastEmit = time.Now()
+		mu.Unlock()
+		c.progress(msg)
+	}
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	if every := waitProgressEvery; every > 0 {
@@ -419,8 +435,20 @@ func waitAgents(ctx context.Context, l client.Lead, c *call) (output, error) {
 				case <-ctx.Done():
 					return
 				case <-t.C:
+					mu.Lock()
+					msg := lastMsg
+					since := time.Since(lastEmit)
+					haveEmit := !lastEmit.IsZero()
+					mu.Unlock()
+					if haveEmit && since < every/2 {
+						continue
+					}
 					secs := max(1, int(time.Since(start).Round(time.Second)/time.Second))
-					c.progress(fmt.Sprintf("waiting for swarm agents (%ds)...", secs))
+					if msg != "" {
+						c.progress(fmt.Sprintf("%s (%ds)", msg, secs))
+					} else {
+						c.progress(fmt.Sprintf("waiting for swarm agents (%ds)...", secs))
+					}
 				}
 			}
 		}()

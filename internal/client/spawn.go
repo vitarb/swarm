@@ -237,19 +237,6 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 	}
 	views = append(views, v)
 
-	// Assign a shared default Track on unnamed batches with >= 2 tasks sharing
-	// no explicit track so concurrent unnamed fan-outs stay isolated for peers.
-	var defaultTrack string
-	untracked := 0
-	for _, t := range r.Tasks {
-		if t.Track == "" {
-			untracked++
-		}
-	}
-	if untracked >= 2 {
-		defaultTrack = fmt.Sprintf("w-%d", v.Run.Seq+1)
-	}
-
 	// Precompute diff inputs once per distinct diff_base across the batch,
 	// and upload input_files (deduplicating identical host files).
 	diffCache := map[string][]model.File{}
@@ -323,9 +310,6 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 				title = titleOf(t.Task)
 			}
 			track := t.Track
-			if track == "" {
-				track = defaultTrack
-			}
 			var base *model.Base
 			if len(t.From) == 0 && !v.Run.Spec.Workspace.Scratch {
 				base = taskBase

@@ -18,12 +18,13 @@ import (
 // snapshot is one published version of a run. Everything in it is immutable;
 // readers hold it without any lock.
 type snapshot struct {
-	version uint64
-	view    []byte        // api.RunView JSON
-	events  []model.Event // the log up to this version; seq i is events[i-1]
-	summary api.RunSummary
-	asking  map[model.TaskID]bool // agents with unanswered questions for the Lead
-	changed chan struct{}         // closed when a newer snapshot replaces this one
+	version     uint64
+	view        []byte        // api.RunView JSON (Lead / UI callers)
+	attemptView []byte        // api.RunView JSON with Run Blackboard stripped (attempt callers)
+	events      []model.Event // the log up to this version; seq i is events[i-1]
+	summary     api.RunSummary
+	asking      map[model.TaskID]bool // agents with unanswered questions for the Lead
+	changed     chan struct{}         // closed when a newer snapshot replaces this one
 }
 
 // feed is a run's current snapshot.
@@ -100,14 +101,40 @@ func (e *Engine) publish(rs *runState, now time.Time) {
 			}
 		}
 	}
-	view, err := json.Marshal(api.RunView{
+	fullView := api.RunView{
 		Run: rs.run, Live: live, Phases: rs.clonePhases(), MemberSeen: memberSeen, Pending: rs.pending, Placements: placements, Fault: rs.fault, Version: next.version, Title: rs.title,
 		SummaryPending: rs.pendingSummary(), History: rs.history(), Waits: currentWaits(rs.run, rs.pending, live),
-	})
+	}
+	view, err := json.Marshal(fullView)
 	if err != nil {
 		panic(fmt.Sprintf("server: run %s: marshal view: %v", rs.id, err))
 	}
 	next.view = view
+	next.attemptView = view
+	if next.summary.BoardSeq > 0 {
+		redactedRun := *rs.run
+		redactedMsgs := make([]model.Message, 0, len(rs.run.Messages))
+		for _, m := range rs.run.Messages {
+			if m.To == model.AddrBoard {
+				continue
+			}
+			redactedMsgs = append(redactedMsgs, m)
+		}
+		redactedRun.Messages = redactedMsgs
+		redactedHist := make([]api.Milestone, 0, len(fullView.History))
+		for _, m := range fullView.History {
+			if model.MessageKind(m.Kind).IsBoard() {
+				continue
+			}
+			redactedHist = append(redactedHist, m)
+		}
+		attView := fullView
+		attView.Run = &redactedRun
+		attView.History = redactedHist
+		if ab, err := json.Marshal(attView); err == nil {
+			next.attemptView = ab
+		}
+	}
 	rs.feed.cur.Store(next)
 	if old == nil {
 		e.feeds.add(rs.id, rs.feed)
@@ -155,6 +182,9 @@ func (e *Engine) live(rs *runState, now time.Time) map[model.AttemptID]api.Live 
 						// Only the current report can describe transient activity.
 						cum.Phase, cum.LastAction = r.Progress.Phase, r.Progress.LastAction
 						cum.MemoryMiB, cum.IdleSeconds = r.Progress.MemoryMiB, r.Progress.IdleSeconds
+						cum.ActiveTool = r.Progress.ActiveTool
+						cum.ActiveToolSeconds = r.Progress.ActiveToolSeconds
+						cum.ActiveToolCount = r.Progress.ActiveToolCount
 						put(a.ID, api.Live{Node: n.ID, Stage: r.Stage, Waiting: r.Waiting, Progress: cum, Seen: seen})
 					} else if hasCumulative(cum) {
 						put(a.ID, api.Live{Node: n.ID, Progress: cum, Seen: seen})
@@ -195,6 +225,7 @@ func (next *snapshot) summarize(rs *runState, live map[model.AttemptID]api.Live,
 		Status: run.Status, Created: run.Created, Seq: run.Seq, Fault: rs.fault, Primary: run.Primary,
 		Tasks: map[model.TaskState]int{}, AgentStates: map[model.TaskState]int{},
 	}
+	s.BoardCount, s.BoardSeq = run.ActiveBoardSummary()
 	for _, m := range run.ActiveMembers() {
 		s.Members = append(s.Members, rs.memberSummary(m, now))
 	}
@@ -331,6 +362,13 @@ func (next *snapshot) summarize(rs *runState, live map[model.AttemptID]api.Live,
 // after, or when wait elapses or the engine shuts down (then the current
 // one). A cancelled ctx returns its error.
 func (e *Engine) View(ctx context.Context, run model.RunID, after uint64, wait time.Duration) ([]byte, uint64, error) {
+	return e.ViewFor(ctx, run, Caller{}, after, wait)
+}
+
+// ViewFor returns the run view scoped to caller. Attempt callers receive an
+// isolated view with raw Run Blackboard entries and derived board milestones
+// stripped; workers consume authorized startup snapshots via /inputs/_board.md.
+func (e *Engine) ViewFor(ctx context.Context, run model.RunID, caller Caller, after uint64, wait time.Duration) ([]byte, uint64, error) {
 	f := e.feeds.get(run)
 	if f == nil {
 		return nil, 0, notFound("no run %s", run)
@@ -339,12 +377,21 @@ func (e *Engine) View(ctx context.Context, run model.RunID, after uint64, wait t
 	if err != nil {
 		return nil, 0, err
 	}
+	if caller.Attempt != "" {
+		return s.attemptView, s.version, nil
+	}
 	return s.view, s.version, nil
 }
 
 // Events returns the events after seq after, waiting like View for there to
 // be some.
 func (e *Engine) Events(ctx context.Context, run model.RunID, after uint64, wait time.Duration) (api.EventsResponse, error) {
+	return e.EventsFor(ctx, run, Caller{}, after, wait)
+}
+
+// EventsFor returns events after seq after, stripping Run Blackboard events
+// for attempt-scoped callers so isolated tasks cannot read board prose via API.
+func (e *Engine) EventsFor(ctx context.Context, run model.RunID, caller Caller, after uint64, wait time.Duration) (api.EventsResponse, error) {
 	f := e.feeds.get(run)
 	if f == nil {
 		return api.EventsResponse{}, notFound("no run %s", run)
@@ -355,7 +402,18 @@ func (e *Engine) Events(ctx context.Context, run model.RunID, after uint64, wait
 	}
 	resp := api.EventsResponse{Events: []model.Event{}, Seq: uint64(len(s.events))}
 	if after < resp.Seq {
-		resp.Events = s.events[after:]
+		if caller.Attempt == "" {
+			resp.Events = s.events[after:]
+		} else {
+			filtered := make([]model.Event, 0, len(s.events)-int(after))
+			for _, ev := range s.events[after:] {
+				if mp, ok := ev.Body.(*model.MessagePosted); ok && mp.To == model.AddrBoard {
+					continue
+				}
+				filtered = append(filtered, ev)
+			}
+			resp.Events = filtered
+		}
 	}
 	return resp, nil
 }

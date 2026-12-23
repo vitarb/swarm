@@ -127,6 +127,11 @@ func (r *Run) mutate(e Event) {
 	case *AttemptStarted:
 		a := r.attempts[b.Attempt]
 		a.Phase, a.StartTree, a.Demoted, a.Started = PhaseRunning, b.StartTree, slices.Clone(b.Demoted), e.Time
+		if b.Board != nil {
+			cp := *b.Board
+			cp.IDs = slices.Clone(b.Board.IDs)
+			a.Board = &cp
+		}
 	case *AttemptLost:
 		r.attempts[b.Attempt].Lost = &Mark{Time: e.Time, By: e.Actor, Reason: b.Reason}
 	case *AttemptFinished:

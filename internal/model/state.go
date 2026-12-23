@@ -77,6 +77,7 @@ type Attempt struct {
 	Ref         []Input          `json:"ref,omitempty"`
 	OptionalRef []OptionalInput  `json:"optional_ref,omitempty"`
 	Demoted     []TaskID         `json:"demoted,omitempty"`
+	Board       *BoardExposure   `json:"board,omitempty"`
 	Phase       AttemptPhase     `json:"phase"`
 	Node        NodeID           `json:"node,omitempty"`
 	Epoch       uint64           `json:"epoch,omitempty"`

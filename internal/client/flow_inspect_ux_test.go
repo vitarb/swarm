@@ -93,8 +93,8 @@ model = "frontier-accept"
 	if err != nil {
 		t.Fatalf("inspect slice prompt: %v", err)
 	}
-	if !strings.Contains(slicePrompt.Text, "only reaches active siblings") {
-		t.Errorf("slice prompt missing peers active-siblings guidance:\n%s", slicePrompt.Text)
+	if !strings.Contains(slicePrompt.Text, "delivers to active and queued siblings") {
+		t.Errorf("slice prompt missing peers active/queued guidance:\n%s", slicePrompt.Text)
 	}
 }
 

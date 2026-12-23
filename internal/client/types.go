@@ -19,7 +19,7 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
-// Lead is everything a Lead does with its agents (14 clean single-verb actions).
+// Lead is everything a Lead does with its agents (15 clean single-verb actions).
 type Lead interface {
 	// Status returns compact run, repo-runs, cluster, members, agents, roles, flows, and fleet/budget state.
 	Status(ctx context.Context, r StatusRequest) (*StatusResult, error)
@@ -92,6 +92,8 @@ type OpenRunSummary struct {
 	Stages     []string       `json:"stages,omitempty"`
 	Agents     map[string]int `json:"agents,omitempty"`
 	ReadyGates []string       `json:"ready_gates,omitempty"`
+	BoardCount int            `json:"board_count,omitempty"`
+	BoardSeq   uint64         `json:"board_seq,omitempty"`
 }
 
 // MemberInfo describes one active participant in a run.
@@ -135,6 +137,8 @@ type RepoRunSummary struct {
 	Stages     []string            `json:"stages,omitempty"`
 	Agents     map[string]int      `json:"agents,omitempty"`
 	ReadyGates []string            `json:"ready_gates,omitempty"`
+	BoardCount int                 `json:"board_count,omitempty"`
+	BoardSeq   uint64              `json:"board_seq,omitempty"`
 }
 
 // ClusterRunSummary summarizes an open run on another repository so leads can
@@ -305,6 +309,7 @@ type StatusResult struct {
 	Overlaps          []model.ScopeOverlap `json:"overlaps,omitempty"`
 	OverlapsTruncated bool                 `json:"overlaps_truncated,omitempty"`
 	UnreadMessages    []Message            `json:"unread_messages,omitempty"`
+	Board             []api.BoardEntry     `json:"board,omitempty"`
 	Attention         []AttentionItem      `json:"attention,omitempty"`
 	Agents            []Agent              `json:"agents"`
 	Peers             []api.PeerRef        `json:"peers,omitempty"`
@@ -705,16 +710,20 @@ type Check struct {
 	Advisory bool `json:"advisory,omitempty"`
 }
 
-// Message is a note, question or answer between leads and agents.
+// Message is a note, question, answer, or Run Blackboard publication.
 type Message struct {
-	ID      string    `json:"id"`
-	Run     string    `json:"run,omitempty"`
-	From    string    `json:"from"` // an agent id, "lead", or "lead:<member>"
-	To      string    `json:"to,omitempty"`
-	Kind    string    `json:"kind"` // note, question or answer
-	ReplyTo string    `json:"reply_to,omitempty"`
-	Body    string    `json:"body"`
-	Time    time.Time `json:"time"`
+	ID         string    `json:"id"`
+	Run        string    `json:"run,omitempty"`
+	From       string    `json:"from"` // an agent id, "lead", or "lead:<member>"
+	To         string    `json:"to,omitempty"`
+	Kind       string    `json:"kind"` // note, question, answer, finding, warning, decision, retraction
+	ReplyTo    string    `json:"reply_to,omitempty"`
+	Attempt    string    `json:"attempt,omitempty"`
+	Track      string    `json:"track,omitempty"`
+	Supersedes string    `json:"supersedes,omitempty"`
+	Validity   string    `json:"validity,omitempty"`
+	Body       string    `json:"body"`
+	Time       time.Time `json:"time"`
 }
 
 // WaitRequest says what to wait for. With no IDs it is every agent of the
@@ -742,32 +751,42 @@ type WaitRequest struct {
 	// defaults.wait_stall_seconds; negative values disable it). Repeated waits
 	// on owned runs re-alert at most once per StallSeconds per attempt.
 	StallSeconds int `json:"stall_seconds,omitempty"`
+	// OnProgress receives compact single-line live progress summaries while
+	// Wait is blocked (used by MCP progress notifications). Never serialized.
+	OnProgress func(string) `json:"-"`
 }
 
 // WaitResult is what happened. An agent appears in Settled once per session
 // unless it is asked for by id.
 type WaitResult struct {
-	Settled     []Agent          `json:"settled,omitempty"`
-	Running     []Agent          `json:"running,omitempty"`      // not settled yet, in brief
-	Gates       []Agent          `json:"gates,omitempty"`        // held agents whose upstream inputs are ready for release
-	Stalled     []Agent          `json:"stalled,omitempty"`      // running agents quiet >= StallSeconds
-	Messages    []Message        `json:"messages,omitempty"`     // new for the Lead; answer a question with its id as reply_to
-	PeerUpdates []PeerUpdateInfo `json:"peer_updates,omitempty"` // peer member joins, focus/scope updates, promotions, or departures
-	TimedOut    bool             `json:"timed_out,omitempty"`
+	Settled      []Agent          `json:"settled,omitempty"`
+	Running      []Agent          `json:"running,omitempty"`       // not settled yet, in brief
+	Gates        []Agent          `json:"gates,omitempty"`         // held agents whose upstream inputs are ready for release
+	Stalled      []Agent          `json:"stalled,omitempty"`       // running agents quiet >= StallSeconds
+	Messages     []Message        `json:"messages,omitempty"`      // new for the Lead; answer a question with its id as reply_to
+	Board        []api.BoardEntry `json:"board,omitempty"`         // unseen active Run Blackboard entries delivered on an independent cursor
+	BoardOmitted int              `json:"board_omitted,omitempty"` // additional unseen board entries deferred beyond cap
+	PeerUpdates  []PeerUpdateInfo `json:"peer_updates,omitempty"`  // peer member joins, focus/scope updates, promotions, or departures
+	TimedOut     bool             `json:"timed_out,omitempty"`
 	// Note says, when there was nothing to wait for, so an empty result
 	// is not mistaken for one to poll again.
 	Note string `json:"note,omitempty"`
 }
 
-// MessageRequest sends Text to an agent or peer lead(s). ReplyTo makes it the
-// answer to a question, which is what unblocks an agent that asked one.
+// MessageRequest sends Text to an agent, peer lead(s), or the Run Blackboard
+// ("board"). ReplyTo makes it the answer to a question, which is what unblocks
+// an agent that asked one.
 type MessageRequest struct {
-	Dir     string `json:"dir,omitempty"`
-	Session string `json:"session,omitempty"`
-	Run     string `json:"run,omitempty"`
-	To      string `json:"to"`
-	Text    string `json:"text"`
-	ReplyTo string `json:"reply_to,omitempty"`
+	Dir         string `json:"dir,omitempty"`
+	Session     string `json:"session,omitempty"`
+	Run         string `json:"run,omitempty"`
+	To          string `json:"to"`
+	Kind        string `json:"kind,omitempty"` // note (default) or board kind: finding, warning, decision, retraction
+	Text        string `json:"text"`
+	ReplyTo     string `json:"reply_to,omitempty"`
+	Track       string `json:"track,omitempty"`        // board track scope ("" = Lead run-wide)
+	Supersedes  string `json:"supersedes,omitempty"`   // prior board message ID replaced or retracted
+	NotifyPeers bool   `json:"notify_peers,omitempty"` // with board post: also notify active eligible peers
 }
 
 // MessagesRequest lists recorded messages for a run (open or closed).
@@ -776,6 +795,7 @@ type MessagesRequest struct {
 	Session string `json:"session,omitempty"`
 	Run     string `json:"run,omitempty"`
 	Task    string `json:"task,omitempty"`  // optional filter: sender, target, or recipient matches task id
+	Board   bool   `json:"board,omitempty"` // show only Run Blackboard entries
 	Limit   int    `json:"limit,omitempty"` // optional tail cap (>0 returns at most the newest Limit messages)
 }
 

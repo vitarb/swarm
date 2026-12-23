@@ -141,8 +141,9 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.eng.TouchMember(runParam(r), caller(r))
-	view, _, err := s.eng.View(r.Context(), runParam(r), after, wait)
+	c := caller(r)
+	s.eng.TouchMember(runParam(r), c)
+	view, _, err := s.eng.ViewFor(r.Context(), runParam(r), c, after, wait)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -157,8 +158,9 @@ func (s *Server) runEvents(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.eng.TouchMember(runParam(r), caller(r))
-	resp, err := s.eng.Events(r.Context(), runParam(r), after, wait)
+	c := caller(r)
+	s.eng.TouchMember(runParam(r), c)
+	resp, err := s.eng.EventsFor(r.Context(), runParam(r), c, after, wait)
 	if err != nil {
 		s.fail(w, r, err)
 		return

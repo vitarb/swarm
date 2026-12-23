@@ -36,7 +36,18 @@
         for (const receipt of a.applied_in || []) delete receipt.checkout;
       }
       delete data.run.generated_title;
-      data.history = data.history?.filter(m => m.kind !== "insight");
+      const isBoardKind = k => k === "finding" || k === "warning" || k === "decision" || k === "retraction";
+      data.history = data.history?.filter(m => m.kind !== "insight").map(m => {
+        if (!isBoardKind(m.kind)) return m;
+        const who = m.sources?.[0]?.agent || "lead";
+        return { ...m, text: `${who} posted a ${m.kind} (hidden in presentation mode)` };
+      });
+      if (data.messages) {
+        data.messages = data.messages.map(m => m.to === "board" ? { ...m, body: "(hidden in presentation mode)" } : m);
+      }
+      if (data.board) {
+        data.board = data.board.map(b => ({ ...b, body: "(hidden in presentation mode)" }));
+      }
     }
     return data;
   }

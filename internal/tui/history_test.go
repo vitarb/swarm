@@ -230,14 +230,18 @@ func TestHistoryScrubAndBounds(t *testing.T) {
 	r.page = gridSnapshot(1).Page
 	r.page.History = []api.Milestone{
 		{Seq: 1, Kind: "insight", Text: "private insight", Model: "test-model", Node: "secret-box"},
+		{Seq: 2, Kind: "finding", Text: "a1: SECRET_BOARD_FACT", Sources: []api.Evidence{{Agent: "a1", MessageID: "m2"}}},
 		{Seq: 1, Kind: "start", Node: "buildbox", Text: "Started on buildbox /home/private/先行👋🏽.go\x1b[2J"},
+	}
+	r.page.Board = []api.BoardEntry{
+		{Seq: 2, ID: "m2", From: "a1", Kind: model.MsgFinding, Body: "SECRET_BOARD_FACT", Validity: model.BoardCurrent},
 	}
 	press(r, 'h')
 	r.page.History = nil // The retained list must still scrub the host.
 	for _, size := range [][2]int{{1, 1}, {2, 3}, {18, 6}, {42, 9}, {80, 24}, {145, 39}} {
 		w, h := size[0], size[1]
 		got := Render(r.snapshot(time.Now()), r.cfg.Options, w, h)
-		for _, private := range []string{"private", "buildbox", "secret-box", "test-model", "✦", "\x1b[2J"} {
+		for _, private := range []string{"private", "buildbox", "secret-box", "test-model", "✦", "\x1b[2J", "SECRET_BOARD_FACT"} {
 			if strings.Contains(got, private) {
 				t.Fatalf("history leaked %q: %q", private, got)
 			}

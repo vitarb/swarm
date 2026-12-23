@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
@@ -22,16 +23,17 @@ func declareKey(key string, i int) string {
 	return fmt.Sprintf("declare/%s/%d", key, i)
 }
 
-func messageKey(key string) string {
+func messageKey(actor, key string) string {
 	if key == "" {
 		return ""
 	}
-	return "message/" + key
+	return "message/" + actor + "/" + key
 }
 
 type resolvedCaller struct {
-	task   model.TaskID
-	member *model.Member
+	task    model.TaskID
+	attempt model.AttemptID
+	member  *model.Member
 }
 
 func (rc resolvedCaller) actor() string {
@@ -158,7 +160,7 @@ func (e *Engine) writer(id model.RunID, c Caller) (*runState, resolvedCaller, er
 		if a.Lost != nil || rs.run.Tasks[a.Task].Current() != a || MustStop(rs.run, a) {
 			return nil, resolvedCaller{}, conflict("attempt %s no longer controls task %s", c.Attempt, a.Task)
 		}
-		return rs, resolvedCaller{task: a.Task}, nil
+		return rs, resolvedCaller{task: a.Task, attempt: a.ID}, nil
 	}
 	if c.Member != "" {
 		m := rs.run.Members[c.Member]
@@ -221,6 +223,21 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 		return api.DeclareResponse{}, invalidf("no tasks to declare")
 	}
 
+	// Allocate a unique server-atomic default track for unnamed multi-task
+	// Lead batches so concurrent batches never collide on client-side Seq.
+	var defaultBatchTrack string
+	if rc.task == "" {
+		untrackedAgents := 0
+		for _, tr := range req.Tasks {
+			if (tr.Kind == "" || tr.Kind == model.KindAgent) && tr.Track == "" {
+				untrackedAgents++
+			}
+		}
+		if untrackedAgents >= 2 {
+			defaultBatchTrack = fmt.Sprintf("w-%d", rs.run.Seq+1)
+		}
+	}
+
 	// Track effective bases for tasks declared earlier in the same batch so
 	// downstream batch entries inherit checkpoint bases atomically.
 	batchBases := make(map[model.TaskID]model.Base, len(req.Tasks))
@@ -235,6 +252,9 @@ func (e *Engine) Declare(run model.RunID, c Caller, req api.DeclareRequest) (api
 	var evs []model.Event
 	resp := api.DeclareResponse{Tasks: make([]model.TaskID, len(req.Tasks))}
 	for i, tr := range req.Tasks {
+		if defaultBatchTrack != "" && (tr.Kind == "" || tr.Kind == model.KindAgent) && tr.Track == "" {
+			tr.Track = defaultBatchTrack
+		}
 		key := declareKey(req.Key, i)
 		if seq, ok := rs.keys[key]; ok && key != "" {
 			prev := rs.events[seq-1].Body.(*model.TaskDeclared).Spec
@@ -973,7 +993,35 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 	return e.write(rs, model.Event{Actor: rc.actor(), Body: body})
 }
 
-// Post posts a message, resolving its address into recipients.
+const (
+	maxBoardBodyBytes       = 512
+	maxBoardPostsPerAttempt = 3
+)
+
+func messageResponseFromEvent(ev model.Event) api.MessageResponse {
+	b := ev.Body.(*model.MessagePosted)
+	return api.MessageResponse{
+		ID:         b.ID,
+		Seq:        ev.Seq,
+		Time:       ev.Time,
+		From:       b.From,
+		To:         b.To,
+		Recipients: slices.Clone(b.Recipients),
+		Kind:       b.Kind,
+		ReplyTo:    b.ReplyTo,
+		Body:       b.Body,
+		Attempt:    b.Attempt,
+		Track:      b.Track,
+		Supersedes: b.Supersedes,
+	}
+}
+
+func normalizeBoardBody(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// Post posts a message, resolving its address into recipients (or publishing
+// to the Run Blackboard when To == AddrBoard).
 func (e *Engine) Post(run model.RunID, c Caller, req api.MessageRequest) (api.MessageResponse, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -984,11 +1032,14 @@ func (e *Engine) Post(run model.RunID, c Caller, req api.MessageRequest) (api.Me
 	if err := rc.authorize(rs.run, ActPost, ""); err != nil {
 		return api.MessageResponse{}, err
 	}
-	key := messageKey(req.Key)
+	key := messageKey(rc.actor(), req.Key)
 	if seq, ok := rs.keys[key]; ok && key != "" {
-		return api.MessageResponse{ID: rs.events[seq-1].Body.(*model.MessagePosted).ID, Seq: seq}, nil
+		return messageResponseFromEvent(rs.events[seq-1]), nil
 	}
 	sender := rc.sender()
+	if req.To == model.AddrBoard || req.Kind.IsBoard() {
+		return e.postBoard(rs, rc, key, req)
+	}
 	if req.Kind == model.MsgAnswer {
 		if req.ReplyTo == "" {
 			return api.MessageResponse{}, invalidf("answer requires reply_to")
@@ -1019,7 +1070,142 @@ func (e *Engine) Post(run model.RunID, c Caller, req api.MessageRequest) (api.Me
 	if err != nil {
 		return api.MessageResponse{}, err
 	}
-	return api.MessageResponse{ID: body.ID, Seq: seq}, nil
+	return messageResponseFromEvent(rs.events[seq-1]), nil
+}
+
+func (e *Engine) postBoard(rs *runState, rc resolvedCaller, key string, req api.MessageRequest) (api.MessageResponse, error) {
+	if req.To != "" && req.To != model.AddrBoard {
+		return api.MessageResponse{}, invalidf("board kind %q must target %q", req.Kind, model.AddrBoard)
+	}
+	if req.ReplyTo != "" {
+		return api.MessageResponse{}, invalidf("board posts do not use reply_to; use supersedes")
+	}
+	if len(req.Artifacts) != 0 {
+		return api.MessageResponse{}, invalidf("board posts do not support file attachments")
+	}
+	bodyText := strings.TrimSpace(req.Body)
+	kind := req.Kind
+	if kind == "" || kind == model.MsgNote {
+		if req.Supersedes != "" && bodyText == "" {
+			kind = model.MsgRetraction
+		} else {
+			kind = model.MsgFinding
+		}
+	}
+	if !kind.IsBoard() {
+		return api.MessageResponse{}, invalidf("board target requires finding, warning, decision, or retraction kind (got %q)", kind)
+	}
+	if kind == model.MsgRetraction {
+		if req.Supersedes == "" {
+			return api.MessageResponse{}, invalidf("retraction requires supersedes")
+		}
+	} else {
+		if bodyText == "" {
+			return api.MessageResponse{}, invalidf("board %s body cannot be empty", kind)
+		}
+		if len(bodyText) > maxBoardBodyBytes {
+			return api.MessageResponse{}, invalidf("board %s exceeds %d UTF-8 bytes (%d bytes); keep discoveries concise", kind, maxBoardBodyBytes, len(bodyText))
+		}
+	}
+	if len(bodyText) > maxBoardBodyBytes {
+		return api.MessageResponse{}, invalidf("board retraction note exceeds %d UTF-8 bytes (%d bytes)", maxBoardBodyBytes, len(bodyText))
+	}
+
+	sender := rc.sender()
+	isLead := rc.task == ""
+	var track string
+	var attempt model.AttemptID
+	if !isLead {
+		if kind == model.MsgDecision {
+			return api.MessageResponse{}, forbidden("only leads may post board decisions; use finding or warning")
+		}
+		t := rs.run.Tasks[rc.task]
+		if t == nil {
+			return api.MessageResponse{}, notFound("no task %s in run %s", rc.task, rs.id)
+		}
+		if t.Spec.Isolated {
+			return api.MessageResponse{}, forbidden("isolated task %s may not post to the run board", rc.task)
+		}
+		if t.Spec.Track == "" {
+			return api.MessageResponse{}, invalidf("standalone untracked task %s has no board scope; use swarm message or a tracked wave", rc.task)
+		}
+		if req.Track != "" && req.Track != t.Spec.Track {
+			return api.MessageResponse{}, forbidden("task %s may post only to its own track %q, not %q", rc.task, t.Spec.Track, req.Track)
+		}
+		track = t.Spec.Track
+		attempt = rc.attempt
+	} else {
+		track = strings.TrimSpace(req.Track)
+		if track == "" && req.Supersedes != "" {
+			for i := range rs.run.Messages {
+				if rs.run.Messages[i].ID == req.Supersedes && rs.run.Messages[i].To == model.AddrBoard {
+					track = rs.run.Messages[i].Track
+					break
+				}
+			}
+		}
+		if track != "" && !model.ValidName(track) {
+			return api.MessageResponse{}, invalidf("invalid board track %q", track)
+		}
+	}
+
+	// Provenance-aware deduplication BEFORE consuming the per-attempt cap.
+	norm := normalizeBoardBody(bodyText)
+	for _, m := range rs.run.Messages {
+		if m.To == model.AddrBoard && m.From == sender && m.Attempt == attempt &&
+			m.Kind == kind && m.Track == track && m.Supersedes == req.Supersedes &&
+			normalizeBoardBody(m.Body) == norm {
+			return messageResponseFromEvent(rs.events[m.Seq-1]), nil
+		}
+	}
+
+	// Enforce per-attempt worker cap (retractions do not consume budget).
+	if !isLead && kind != model.MsgRetraction {
+		posted := 0
+		for _, m := range rs.run.Messages {
+			if m.To == model.AddrBoard && m.Attempt == attempt && m.Kind != model.MsgRetraction {
+				posted++
+			}
+		}
+		if posted >= maxBoardPostsPerAttempt {
+			return api.MessageResponse{}, conflict("attempt %s already reached the limit of %d board posts; use --supersedes to update an existing entry", attempt, maxBoardPostsPerAttempt)
+		}
+	}
+
+	boardBody := &model.MessagePosted{
+		ID:         messageID(rs.run.Seq + 1),
+		From:       sender,
+		To:         model.AddrBoard,
+		Kind:       kind,
+		Body:       bodyText,
+		Attempt:    attempt,
+		Track:      track,
+		Supersedes: req.Supersedes,
+	}
+	evs := []model.Event{{Actor: rc.actor(), Key: key, Body: boardBody}}
+
+	// Optional single-op peer notification alongside a board post.
+	if req.NotifyPeers && !isLead && kind != model.MsgRetraction {
+		if activePeers, err := peers(rs.run, rc.task); err == nil && len(activePeers) > 0 {
+			evs = append(evs, model.Event{
+				Actor: rc.actor(),
+				Body: &model.MessagePosted{
+					ID:         messageID(rs.run.Seq + 2),
+					From:       sender,
+					To:         model.AddrPeers,
+					Recipients: activePeers,
+					Kind:       model.MsgNote,
+					Body:       fmt.Sprintf("[%s %s] %s", kind, boardBody.ID, bodyText),
+				},
+			})
+		}
+	}
+	if _, err := e.appendBatch(rs, evs); err != nil {
+		return api.MessageResponse{}, err
+	}
+	e.commit()
+	boardSeq := rs.run.Seq - uint64(len(evs)-1)
+	return messageResponseFromEvent(rs.events[boardSeq-1]), nil
 }
 
 // Applied records that a member applied a patch to a specific checkout.

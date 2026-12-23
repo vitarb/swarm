@@ -1,8 +1,13 @@
   // ---- Run progress ---------------------------------------------------------
 
   const provenance = m => "Generated" + (m.model ? " by " + m.model : "") + (m.node ? " on " + m.node : "");
+  const isBoardKind = k => k === "finding" || k === "warning" || k === "decision" || k === "retraction";
   function milestoneTag(m) {
     if (m.kind === "insight") return h("span", { class: "pill insight", title: provenance(m) }, "✦ Insight");
+    if (m.kind === "finding") return h("span", { class: "pill ok" }, "◈ Finding");
+    if (m.kind === "warning") return h("span", { class: "pill warn" }, "▲ Warning");
+    if (m.kind === "decision") return h("span", { class: "pill insight" }, "◆ Decision");
+    if (m.kind === "retraction") return h("span", { class: "pill" }, "⊘ Retracted");
     const tone = { question: "wait", done: "ok", check: "ok", applied: "ok", failed: "bad", lost: "bad", retry: "warn" };
     let cls = tone[m.kind] || "";
     if (m.kind === "failed" && /\btimed out\b/i.test(m.text || "")) cls = "warn";
@@ -116,6 +121,29 @@
     }
   }
 
+  function recentDiscovery(history) {
+    // Never mask a newer failure, lost attempt, or cancellation behind an older discovery.
+    for (const m of history) {
+      if (m.kind === "failed" || m.kind === "lost" || m.kind === "cancelled") return null;
+      if (m.kind === "warning" || m.kind === "decision" || m.kind === "finding") return m;
+      if (m.kind === "done" || m.kind === "applied" || m.kind === "closed") return null;
+    }
+    return null;
+  }
+
+  function boardRowsOf(page) {
+    return (page?.board || []).slice().reverse().map(b => ({
+      seq: b.seq,
+      t: b.t,
+      kind: b.kind,
+      text: S.scrub
+        ? `${b.from} posted a ${b.kind} (hidden in presentation mode)`
+        : `${b.from}${b.validity && b.validity !== "current" ? " [" + b.validity + "]" : ""}: ${(b.body || "").split("\n")[0]}`,
+      sources: [{ agent: b.from.startsWith("lead") ? "" : b.from, message_id: b.id }],
+    }));
+  }
+
+  let historyFilter = "all"; // "all" | "board"
   const progress = $("progress"), milestones = $("milestones");
   const historyPosition = h("span", { class: "mono muted" });
   const historyTitle = h("bdi", { class: "mono ell", "aria-live": "polite" });
@@ -124,11 +152,15 @@
     h("button", { class: "icon-btn", type: "button", "aria-label": "Previous source", onclick: () => moveSource(-1, false) }, "←"),
     sourceCount,
     h("button", { class: "icon-btn", type: "button", "aria-label": "Next source", onclick: () => moveSource(1, false) }, "→"));
+  const historyFilterBtn = h("button", {
+    type: "button", class: "link", title: "Toggle Discoveries-only filter",
+    onclick: () => { historyFilter = historyFilter === "board" ? "all" : "board"; refreshHistory(); },
+  }, "Discoveries");
   const historyOpen = h("button", { type: "button", class: "btn", onclick: () => openEvidence(held.ref) }, "Open ↵");
   const historyRefresh = h("button", { type: "button", class: "link", title: "Refresh waits and history (Home)", onclick: refreshHistory }, "Refresh");
   const historyPreview = h("div", { class: "history-preview", tabindex: 0, "aria-label": "Evidence preview" });
   progress.append(h("div", { class: "history-detail" },
-    h("div", { class: "history-tools" }, historyPosition, sourcePicker, historyTitle, historyOpen, historyRefresh),
+    h("div", { class: "history-tools" }, historyPosition, sourcePicker, historyTitle, historyFilterBtn, historyOpen, historyRefresh),
     historyPreview));
 
   let held = null, historyDrawer = null;
@@ -275,22 +307,28 @@
       if (!held.ctl) selectHistory(held.index, held.source, false);
       return;
     }
+    const boardCount = (S.page?.board || []).filter(b => b.validity === "current" || b.validity === "provisional" || b.validity === "partial").length;
+    historyFilterBtn.hidden = !((S.page?.board || []).length);
+    historyFilterBtn.className = historyFilter === "board" ? "btn on" : "link";
+    text(historyFilterBtn, historyFilter === "board" ? "All events" : `Discoveries (${boardCount})`);
     const heading = h("span", { class: "eyebrow" }, "History", history.length ? h("span", { class: "count" }, history.length) : null);
     const waiting = waits.length ? h("span", { class: "pill wait" }, waits.length + " waiting") : null;
     if (!progress.open) {
-      const first = waits[0] || recentInsight(history) || history[0];
+      const first = waits[0] || recentDiscovery(history) || recentInsight(history) || history[0];
       fill(summary, heading, waiting || milestoneTag(first),
         h("bdi", { class: "grow ell", title: first.text }, first.text),
         !waiting && when(T(first.t), "muted"));
       return;
     }
-    held = { stamp, rows: [...waits, ...history], seen: new Set(history.map(m => m.kind + ":" + m.seq)), index: -1 };
+    const rows = historyFilter === "board" ? boardRowsOf(S.page) : [...waits, ...history];
+    const waitLen = historyFilter === "board" ? 0 : waits.length;
+    held = { stamp, rows, seen: new Set(history.map(m => m.kind + ":" + m.seq)), index: -1 };
     milestones.tabIndex = -1; // Only the selected list item is in the Tab order.
     historyRefresh.className = "link";
     fill(summary, heading, waiting, h("span", { class: "history-hint muted" }, "↑↓ Select · ←→ Source · Enter Open"),
       h("span", { class: "grow ell" }, "Snapshot"));
     fill(milestones, held.rows.map((m, i) => {
-      const current = i < waits.length;
+      const current = i < waitLen;
       const t = T(m.t);
       return h("li", { tabindex: "-1", onclick: e => {
         if (!e.target.closest("button")) selectHistory(i);

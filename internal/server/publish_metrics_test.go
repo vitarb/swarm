@@ -199,6 +199,7 @@ func TestLeaseExpiryRefreshesSnapshotAndRetainsCumulativeMetrics(t *testing.T) {
 	rep.Waiting = true
 	rep.Progress = api.Progress{
 		Phase: "tool", LastAction: "running tests", Turns: 3, ToolCalls: 7, PeakMemoryMiB: 256, CPUSeconds: 4.5,
+		ActiveTool: "shell", ActiveToolSeconds: 47, ActiveToolCount: 2,
 		Usage: model.Usage{InputTokens: &in, OutputTokens: &out},
 	}
 	n.held[a] = rep
@@ -206,7 +207,8 @@ func TestLeaseExpiryRefreshesSnapshotAndRetainsCumulativeMetrics(t *testing.T) {
 	n.poll()
 
 	before := h.view(run)
-	if l := before.Live[a]; l.Stale || !l.Waiting || l.Stage != api.StageRunning || l.Progress.LastAction != "running tests" {
+	if l := before.Live[a]; l.Stale || !l.Waiting || l.Stage != api.StageRunning || l.Progress.LastAction != "running tests" ||
+		l.Progress.ActiveTool != "shell" || l.Progress.ActiveToolSeconds != 47 || l.Progress.ActiveToolCount != 2 {
 		t.Fatalf("live before expiry: %+v", l)
 	}
 	if s := h.e.Runs("")[0]; s.Waiting != 1 || s.Tokens != 350 {
@@ -221,6 +223,7 @@ func TestLeaseExpiryRefreshesSnapshotAndRetainsCumulativeMetrics(t *testing.T) {
 		t.Fatalf("snapshot did not refresh on lease expiry: version %d -> %d", before.Version, expired.Version)
 	}
 	if l := expired.Live[a]; !l.Stale || l.Waiting || l.Stage != "" || l.Progress.LastAction != "" || l.Progress.Phase != "" ||
+		l.Progress.ActiveTool != "" || l.Progress.ActiveToolSeconds != 0 || l.Progress.ActiveToolCount != 0 ||
 		l.Progress.Turns != 3 || l.Progress.ToolCalls != 7 || l.Progress.PeakMemoryMiB != 256 || l.Progress.CPUSeconds != 4.5 {
 		t.Fatalf("live after expiry: %+v", l)
 	}
@@ -237,7 +240,8 @@ func TestLeaseExpiryRefreshesSnapshotAndRetainsCumulativeMetrics(t *testing.T) {
 	if reconnected.Version <= expired.Version {
 		t.Fatalf("snapshot did not refresh on reconnect: version %d -> %d", expired.Version, reconnected.Version)
 	}
-	if l := reconnected.Live[a]; l.Stale || !l.Waiting || l.Stage != api.StageRunning || l.Progress.LastAction != "running tests" {
+	if l := reconnected.Live[a]; l.Stale || !l.Waiting || l.Stage != api.StageRunning || l.Progress.LastAction != "running tests" ||
+		l.Progress.ActiveTool != "shell" || l.Progress.ActiveToolSeconds != 47 || l.Progress.ActiveToolCount != 2 {
 		t.Fatalf("live after reconnect: %+v", l)
 	}
 }

@@ -186,14 +186,21 @@ func (codex) Prepare(_ context.Context, r Request) (*Plan, error) {
 	if err := writePrivateJSON(filepath.Join(r.Home, ".codex", "auth.json"), login); err != nil {
 		return nil, fmt.Errorf("cannot write the Codex login copy: %w", err)
 	}
+	if err := writeCodexWorkerHooks(r.Home); err != nil {
+		return nil, fmt.Errorf("cannot write Codex worker hooks: %w", err)
+	}
 
 	argv := []string{argv0, "--no-daemon"}
 	for _, f := range codexDisabled {
 		argv = append(argv, "--disable", f)
 	}
 	// The outer sandbox replaces Codex's own, which cannot nest inside it.
+	// --dangerously-bypass-hook-trust activates only our staged CODEX_HOME/hooks.json
+	// (verified against codex-cli 0.179.0: --ignore-user-config prevents loading
+	// untrusted repo-local .codex/hooks.json).
 	argv = append(argv, "exec",
 		"--dangerously-bypass-approvals-and-sandbox",
+		"--dangerously-bypass-hook-trust",
 		"--json",
 		"--strict-config", "--ignore-user-config", "--ignore-rules",
 		"--ephemeral",
@@ -234,4 +241,38 @@ func (codex) Prepare(_ context.Context, r Request) (*Plan, error) {
 		plan.Warnings = []string{warning}
 	}
 	return plan, nil
+}
+
+const codexWorkerSwarmBinary = "/opt/swarm/bin/swarm"
+
+// writeCodexWorkerHooks stages a PostToolUse command hook inside the attempt's
+// isolated CODEX_HOME (/worker/.codex/hooks.json). It emits trusted
+// soft-deadline and fixed-text unread-inbox notices via additionalContext
+// without injecting raw peer text into hook output.
+func writeCodexWorkerHooks(home string) error {
+	cfgDir := filepath.Join(home, ".codex")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return err
+	}
+	doc := map[string]any{
+		"hooks": map[string]any{
+			"PostToolUse": []map[string]any{
+				{
+					"matcher": "Bash",
+					"hooks": []map[string]any{
+						{
+							"type":    "command",
+							"command": codexWorkerSwarmBinary + " _worker-hook codex post-tool",
+							"timeout": 2,
+						},
+					},
+				},
+			},
+		},
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(cfgDir, "hooks.json"), append(b, '\n'), 0o600)
 }

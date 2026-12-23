@@ -221,3 +221,48 @@ func TestWorkerHookAgyInboxConcurrentFlockSingleNotification(t *testing.T) {
 		t.Fatalf("concurrent hook notifications = %d, want exactly 1 (outputs=%v)", notified, fmt.Sprint(results))
 	}
 }
+
+func TestWorkerHookCodexAndClaudePostToolWithSeqMarker(t *testing.T) {
+	tmp := t.TempDir()
+	inbox := filepath.Join(tmp, "inbox")
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(inbox, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inbox, "seq"), []byte("12\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inbox, "messages.jsonl"), []byte(`{"seq":12,"from":"lead","body":"SECRET_PEER_OVERRIDE"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := func(k string) string {
+		switch k {
+		case "SWARM_INBOX_DIR":
+			return inbox
+		case "HOME":
+			return home
+		default:
+			return ""
+		}
+	}
+	var out bytes.Buffer
+	c := &cli{stdout: &out, stderr: &bytes.Buffer{}, env: env, cwd: tmp}
+	if code := runWorkerHook(c, []string{"codex", "post-tool"}); code != exitOK {
+		t.Fatalf("exit code = %d", code)
+	}
+	got := out.String()
+	if !strings.Contains(got, `"hookEventName":"PostToolUse"`) || !strings.Contains(got, "through seq 12") {
+		t.Fatalf("unexpected codex post-tool output: %s", got)
+	}
+	if strings.Contains(got, "SECRET_PEER_OVERRIDE") {
+		t.Fatalf("raw message leaked into hook output: %s", got)
+	}
+	out.Reset()
+	runWorkerHook(c, []string{"claude", "post-tool"})
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("repeat invocation = %q, want {}", out.String())
+	}
+}

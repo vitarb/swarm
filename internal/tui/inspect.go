@@ -374,7 +374,11 @@ func inspectorBody(snap Snapshot, r ui.Row, sc Scrubber, w, limit int) []string 
 			for _, m := range snap.Page.Messages {
 				if m.ID == snap.MessageID {
 					add(ansiBlue, m.From+" to "+formatMessageRecipient(m)+"  ·  "+m.Kind+" "+m.ID)
-					return append(out, markdown(sc.Text(m.Body), w, limit-len(out))...)
+					body := m.Body
+					if sc.Enabled && m.To == "board" {
+						body = "(hidden in presentation mode)"
+					}
+					return append(out, markdown(sc.Text(body), w, limit-len(out))...)
 				}
 			}
 		}
@@ -776,7 +780,20 @@ func agentAction(page *ui.Page, r ui.Row) string {
 	if doing == "" {
 		doing = a.Phase
 	}
-	if a.Quiet >= 5 {
+	if a.ActiveTool != "" && (a.ActiveToolSeconds >= 2 || a.ActiveToolCount > 1) {
+		toolLabel := a.ActiveTool
+		if a.ActiveToolCount > 1 {
+			toolLabel += fmt.Sprintf(" (+%d)", a.ActiveToolCount-1)
+		}
+		if a.ActiveToolSeconds >= 1 {
+			toolLabel += " " + fmtShortDur(time.Duration(a.ActiveToolSeconds)*time.Second)
+		}
+		if doing == "" {
+			doing = toolLabel
+		} else {
+			doing += "  ·  " + toolLabel
+		}
+	} else if a.Quiet >= 5 {
 		doing += "  ·  quiet " + fmtShortDur(time.Duration(a.Quiet)*time.Second)
 	}
 	return doing

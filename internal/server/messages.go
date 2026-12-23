@@ -55,6 +55,8 @@ func recipients(run *model.Run, sender string, to string, kind model.MessageKind
 			return nil, invalidf("cannot ask a blocking question to \"peers\"; send a note with swarm message peers or ask parent / a specific agent")
 		}
 		return peers(run, model.TaskID(sender))
+	case model.AddrBoard:
+		return nil, invalidf("board posts are handled separately from addressed recipients")
 	}
 	if id, ok := model.MemberFromAddr(to); ok {
 		m := run.Members[id]

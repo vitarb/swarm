@@ -49,6 +49,12 @@ func ApplyChildDefaults(parent *TaskSpec, in TaskSpec) TaskSpec {
 	if out.Role == "" && out.Harness == "" && parent.ChildRole != "" {
 		out.Role = parent.ChildRole
 	}
+	if out.Track == "" && parent.Track != "" {
+		out.Track = parent.Track
+	}
+	if parent.Isolated {
+		out.Isolated = true
+	}
 	out.Resources = fillResources(out.Resources, parent.ChildResources)
 	return out
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -59,7 +60,7 @@ func TestMessagesLeadToTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := h.e.Post(run, Caller{}, api.MessageRequest{To: "a", Kind: model.MsgNote, Body: "hello", Key: "k"}); again != msg {
+	if again, _ := h.e.Post(run, Caller{}, api.MessageRequest{To: "a", Kind: model.MsgNote, Body: "hello", Key: "k"}); !reflect.DeepEqual(again, msg) {
 		t.Errorf("repeated post %+v, first %+v", again, msg)
 	}
 	for range 2 { // repeated until confirmed

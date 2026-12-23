@@ -84,6 +84,7 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 		return b
 	}
 
+	var boardTotalBytes int
 	for _, rs := range e.order {
 		r := rs.run
 		repoID := api.RepoIdentityOf(r.Spec.Repo, r.Spec.RepoKey, r.Spec.Workspace.Scratch)
@@ -94,6 +95,23 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 			continue
 		}
 		resp.Summary.Runs++
+		for _, be := range r.BoardEntries() {
+			resp.Summary.BoardPosts++
+			if be.Kind == model.MsgWarning {
+				resp.Summary.BoardWarnings++
+			}
+			if be.Kind == model.MsgDecision {
+				resp.Summary.BoardDecisions++
+			}
+			switch be.Validity {
+			case model.BoardSuperseded:
+				resp.Summary.BoardSuperseded++
+			case model.BoardRetracted:
+				resp.Summary.BoardRetracted++
+			case model.BoardInvalidated:
+				resp.Summary.BoardInvalidated++
+			}
+		}
 		for _, id := range r.Order {
 			t := r.Tasks[id]
 			if t.Spec.Kind != model.KindAgent {
@@ -127,6 +145,13 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 				}
 				resp.Summary.Attempts++
 				spec := t.SpecAt(a.SpecRev)
+				if !spec.Isolated && a.Board != nil {
+					resp.Summary.BoardEligibleAttempts++
+					if len(a.Board.IDs) > 0 {
+						resp.Summary.BoardExposedAttempts++
+						boardTotalBytes += a.Board.Bytes
+					}
+				}
 				modelName := a.ResolvedModel(spec)
 				// Do not attribute an unplaced unschedulable failure to an
 				// arbitrary first preference when multiple candidate models exist.
@@ -177,6 +202,9 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 
 	if resp.Summary.Runs > 0 {
 		resp.Summary.AvgAgents = round2(float64(resp.Summary.Agents) / float64(resp.Summary.Runs))
+	}
+	if resp.Summary.BoardExposedAttempts > 0 {
+		resp.Summary.BoardMeanBytes = boardTotalBytes / resp.Summary.BoardExposedAttempts
 	}
 
 	keys := make([]statsKey, 0, len(buckets))

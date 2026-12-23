@@ -131,6 +131,24 @@ func (r *Run) checkStart(b *AttemptStarted) error {
 			return invalid("attempt %s: demoted task %s is not in attempt from inputs", a.ID, id)
 		}
 	}
+	if b.Board != nil {
+		if b.Board.Bytes < 0 || b.Board.Omitted < 0 {
+			return invalid("attempt %s: negative board exposure counts", a.ID)
+		}
+		t := r.Tasks[a.Task]
+		if t != nil && t.SpecAt(a.SpecRev).Isolated && (len(b.Board.IDs) > 0 || b.Board.Bytes > 0) {
+			return errf(ErrIllegal, "attempt %s: isolated task %s cannot record board exposure", a.ID, a.Task)
+		}
+		for i, id := range b.Board.IDs {
+			if slices.Contains(b.Board.IDs[:i], id) {
+				return invalid("attempt %s: board exposure names %s twice", a.ID, id)
+			}
+			idx, ok := r.messages[id]
+			if !ok || r.Messages[idx].To != AddrBoard {
+				return errf(ErrUnknown, "attempt %s: board exposure references unknown board entry %q", a.ID, id)
+			}
+		}
+	}
 	return nil
 }
 

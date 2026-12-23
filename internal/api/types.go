@@ -10,10 +10,10 @@ import (
 )
 
 // ProtocolVersion must match exactly between a node and the server. A node
-// with another version is refused at registration. Version 5 adds named run
-// members, RepoKey discovery, Track/Isolated, checkout-scoped applied receipts,
-// and active sibling PeerRef lists.
-const ProtocolVersion = 5
+// with another version is refused at registration. Version 6 adds the
+// provenance-aware Run Blackboard (Assignment.Board, BoardExposure receipts,
+// and exact-scope board publications).
+const ProtocolVersion = 6
 
 const (
 	// HeaderAttempt scopes a request to one attempt. A node agent sets it when
@@ -273,6 +273,23 @@ type CheckRef struct {
 	Required bool   `json:"required,omitempty"`
 }
 
+// BoardEntry is one Run Blackboard publication projected for assignments,
+// Lead digests, or status views.
+type BoardEntry struct {
+	Run          model.RunID         `json:"run,omitempty"`
+	Seq          uint64              `json:"seq"`
+	ID           string              `json:"id"`
+	Time         time.Time           `json:"t"`
+	From         string              `json:"from"`
+	Attempt      model.AttemptID     `json:"attempt,omitempty"`
+	Kind         model.MessageKind   `json:"kind"` // finding, warning, decision
+	Track        string              `json:"track,omitempty"`
+	Body         string              `json:"body"`
+	Validity     model.BoardValidity `json:"validity,omitempty"`
+	Supersedes   string              `json:"supersedes,omitempty"`
+	SupersededBy string              `json:"superseded_by,omitempty"`
+}
+
 // Assignment is everything a node needs to run one attempt.
 type Assignment struct {
 	Run                     model.RunID     `json:"run"`
@@ -287,6 +304,10 @@ type Assignment struct {
 	OptionalInputs          []OptionalRef   `json:"optional_inputs,omitempty"`           // advisory inputs mounted best-effort under /inputs/<task>/
 	Peers                   []PeerRef       `json:"peers,omitempty"`                     // active same-wave siblings at placement time (capped at 16)
 	PeerCount               int             `json:"peer_count,omitempty"`                // total active siblings before cap
+	Board                   []BoardEntry    `json:"board,omitempty"`                     // authorized run board snapshot for /inputs/_board.md
+	BoardThrough            uint64          `json:"board_through,omitempty"`             // highest run seq observed when snapshotting Board
+	BoardOmitted            int             `json:"board_omitted,omitempty"`             // eligible board entries omitted by selection budget
+	BoardWritable           bool            `json:"board_writable,omitempty"`            // true when task has a non-isolated board audience
 	AutoChecks              []CheckRef      `json:"auto_checks,omitempty"`               // run-level checks scheduled automatically after this agent finishes
 	EffectiveChildAllowance *int            `json:"effective_child_allowance,omitempty"` // actual first-gen child budget after depth & run budget caps
 	RemainingRunBudget      int             `json:"remaining_run_budget,omitempty"`      // remaining run-wide policy.max_tasks budget at placement time
@@ -568,6 +589,8 @@ type RunSummary struct {
 	Lost             int                     `json:"lost,omitempty"`           // placed or running tasks whose current attempt was lost
 	Attention        int                     `json:"attention,omitempty"`      // Lead actions including any reconciler fault
 	AttentionKind    string                  `json:"attention_kind,omitempty"` // highest priority action for the Lead
+	BoardCount       int                     `json:"board_count,omitempty"`    // active run board entries (counts only, no prose)
+	BoardSeq         uint64                  `json:"board_seq,omitempty"`      // highest event seq of any board post/retraction
 	Title            *RunTitle               `json:"title,omitempty"`          // optional wording, never the stored goal
 }
 
@@ -750,17 +773,26 @@ type StatsRow struct {
 	TokensReported int     `json:"tokens_reported"`
 }
 
-// StatsSummary holds run-level topology and recovery metrics.
+// StatsSummary holds run-level topology, recovery, and Run Blackboard metrics.
 type StatsSummary struct {
-	Runs            int     `json:"runs"`
-	Agents          int     `json:"agents"`
-	AvgAgents       float64 `json:"avg_agents"`
-	Attempts        int     `json:"attempts"`
-	Retries         int     `json:"retries"`
-	RetryWins       int     `json:"retry_wins"`
-	Gates           int     `json:"gates"`
-	AcceptedPartial int     `json:"accepted_partial"`
-	Demotions       int     `json:"demotions"`
+	Runs                  int     `json:"runs"`
+	Agents                int     `json:"agents"`
+	AvgAgents             float64 `json:"avg_agents"`
+	Attempts              int     `json:"attempts"`
+	Retries               int     `json:"retries"`
+	RetryWins             int     `json:"retry_wins"`
+	Gates                 int     `json:"gates"`
+	AcceptedPartial       int     `json:"accepted_partial"`
+	Demotions             int     `json:"demotions"`
+	BoardPosts            int     `json:"board_posts,omitempty"`
+	BoardWarnings         int     `json:"board_warnings,omitempty"`
+	BoardDecisions        int     `json:"board_decisions,omitempty"`
+	BoardSuperseded       int     `json:"board_superseded,omitempty"`
+	BoardRetracted        int     `json:"board_retracted,omitempty"`
+	BoardInvalidated      int     `json:"board_invalidated,omitempty"`
+	BoardEligibleAttempts int     `json:"board_eligible_attempts,omitempty"`
+	BoardExposedAttempts  int     `json:"board_exposed_attempts,omitempty"`
+	BoardMeanBytes        int     `json:"board_mean_bytes,omitempty"`
 }
 
 // StatsResponse is returned by GET /v1/stats.
@@ -790,17 +822,30 @@ type CancelRequest struct {
 // ---- Messages and integration --------------------------------------------
 
 type MessageRequest struct {
-	To        string            `json:"to"` // lead, parent, children, or a task id
-	Kind      model.MessageKind `json:"kind"`
-	ReplyTo   string            `json:"reply_to,omitempty"`
-	Body      string            `json:"body,omitempty"`
-	Artifacts []model.File      `json:"artifacts,omitempty"`
-	Key       string            `json:"key,omitempty"`
+	To          string            `json:"to"` // lead, parent, children, peers, board, or a task id
+	Kind        model.MessageKind `json:"kind"`
+	ReplyTo     string            `json:"reply_to,omitempty"`
+	Body        string            `json:"body,omitempty"`
+	Artifacts   []model.File      `json:"artifacts,omitempty"`
+	Track       string            `json:"track,omitempty"`        // board scope ("" = Lead run-wide; derived for workers)
+	Supersedes  string            `json:"supersedes,omitempty"`   // prior board message ID replaced or retracted
+	NotifyPeers bool              `json:"notify_peers,omitempty"` // with board post: also notify active eligible peers
+	Key         string            `json:"key,omitempty"`
 }
 
 type MessageResponse struct {
-	ID  string `json:"id"`
-	Seq uint64 `json:"seq"`
+	ID         string            `json:"id"`
+	Seq        uint64            `json:"seq"`
+	Time       time.Time         `json:"t,omitzero"`
+	From       string            `json:"from,omitempty"`
+	To         string            `json:"to,omitempty"`
+	Recipients []string          `json:"recipients,omitempty"`
+	Kind       model.MessageKind `json:"kind,omitempty"`
+	ReplyTo    string            `json:"reply_to,omitempty"`
+	Body       string            `json:"body,omitempty"`
+	Attempt    model.AttemptID   `json:"attempt,omitempty"`
+	Track      string            `json:"track,omitempty"`
+	Supersedes string            `json:"supersedes,omitempty"`
 }
 
 type AppliedRequest struct {

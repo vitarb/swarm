@@ -8,19 +8,26 @@ func (r *Run) checkPost(b *MessagePosted) error {
 		return invalid("message has no id")
 	case b.To == "":
 		return invalid("message %s has no address", b.ID)
-	case len(b.Recipients) == 0:
-		return invalid("message %s has no recipients", b.ID)
-	}
-	switch b.Kind {
-	case MsgNote, MsgQuestion, MsgAnswer:
-	default:
-		return invalid("message %s: kind %q", b.ID, b.Kind)
 	}
 	if _, dup := r.messages[b.ID]; dup {
 		return errf(ErrDuplicate, "message %s", b.ID)
 	}
 	if !r.addressable(b.From) {
 		return errf(ErrUnknown, "message %s: sender %q", b.ID, b.From)
+	}
+	if b.To == AddrBoard || b.Kind.IsBoard() {
+		return r.checkBoardPost(b)
+	}
+	if len(b.Recipients) == 0 {
+		return invalid("message %s has no recipients", b.ID)
+	}
+	if b.Attempt != "" || b.Track != "" || b.Supersedes != "" {
+		return invalid("message %s: attempt, track, and supersedes are board-only fields", b.ID)
+	}
+	switch b.Kind {
+	case MsgNote, MsgQuestion, MsgAnswer:
+	default:
+		return invalid("message %s: kind %q", b.ID, b.Kind)
 	}
 	for _, to := range b.Recipients {
 		if !r.addressable(to) {
@@ -51,6 +58,77 @@ func (r *Run) checkPost(b *MessagePosted) error {
 		}
 	} else if b.Kind == MsgAnswer {
 		return invalid("message %s: answer requires reply_to", b.ID)
+	}
+	return nil
+}
+
+func (r *Run) checkBoardPost(b *MessagePosted) error {
+	if b.To != AddrBoard {
+		return invalid("message %s: board kind %q must target %q", b.ID, b.Kind, AddrBoard)
+	}
+	if !b.Kind.IsBoard() {
+		return invalid("message %s: board target requires finding, warning, decision, or retraction kind (got %q)", b.ID, b.Kind)
+	}
+	if len(b.Recipients) != 0 {
+		return invalid("message %s: board post must not carry deliverable recipients", b.ID)
+	}
+	if b.ReplyTo != "" {
+		return invalid("message %s: board post cannot set reply_to (use supersedes)", b.ID)
+	}
+	if len(b.Artifacts) != 0 {
+		return invalid("message %s: board post does not support arbitrary attachments", b.ID)
+	}
+	if b.Track != "" && !ValidName(b.Track) {
+		return invalid("message %s: invalid board track %q", b.ID, b.Track)
+	}
+	isLead := IsLeadActor(b.From)
+	if !isLead {
+		if b.Kind == MsgDecision {
+			return errf(ErrIllegal, "message %s: only leads may post board decisions", b.ID)
+		}
+		if b.Attempt == "" {
+			return invalid("message %s: worker board post requires originating attempt", b.ID)
+		}
+		a := r.Attempt(b.Attempt)
+		if a == nil || a.Task != TaskID(b.From) {
+			return errf(ErrUnknown, "message %s: attempt %q does not belong to %s", b.ID, b.Attempt, b.From)
+		}
+		t := r.Tasks[TaskID(b.From)]
+		if t == nil {
+			return errf(ErrUnknown, "message %s: sender %q", b.ID, b.From)
+		}
+		if t.Spec.Isolated {
+			return errf(ErrIllegal, "message %s: isolated task %s may not post to the board", b.ID, b.From)
+		}
+		if b.Track == "" {
+			return invalid("message %s: worker board post requires non-empty track", b.ID)
+		}
+	} else if b.Attempt != "" {
+		return invalid("message %s: lead board post cannot set attempt", b.ID)
+	}
+	if b.Kind == MsgRetraction && b.Supersedes == "" {
+		return invalid("message %s: retraction requires supersedes", b.ID)
+	}
+	if b.Supersedes != "" {
+		idx, ok := r.messages[b.Supersedes]
+		if !ok {
+			return errf(ErrUnknown, "message %s: supersedes %q", b.ID, b.Supersedes)
+		}
+		prev := r.Messages[idx]
+		if prev.To != AddrBoard || prev.Kind == MsgRetraction {
+			return invalid("message %s: supersedes %q is not a replaceable board entry", b.ID, b.Supersedes)
+		}
+		if prev.Track != b.Track {
+			return invalid("message %s: supersedes %q belongs to track %q, not %q", b.ID, b.Supersedes, prev.Track, b.Track)
+		}
+		if !isLead && prev.From != b.From {
+			return errf(ErrIllegal, "message %s: %s may not supersede %s authored by %s", b.ID, b.From, b.Supersedes, prev.From)
+		}
+		for _, m := range r.Messages {
+			if m.To == AddrBoard && m.Supersedes == b.Supersedes {
+				return errf(ErrIllegal, "message %s: board entry %q was already superseded by %s", b.ID, b.Supersedes, m.ID)
+			}
+		}
 	}
 	return nil
 }

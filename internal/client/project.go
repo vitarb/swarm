@@ -518,15 +518,52 @@ func toMessage(run *model.Run, m model.Message) Message {
 		to = m.Recipients[0]
 	}
 	return Message{
-		ID:      m.ID,
-		Run:     string(run.ID),
-		From:    m.From,
-		To:      to,
-		Kind:    string(m.Kind),
-		ReplyTo: m.ReplyTo,
-		Body:    m.Body,
-		Time:    m.Time,
+		ID:         m.ID,
+		Run:        string(run.ID),
+		From:       m.From,
+		To:         to,
+		Kind:       string(m.Kind),
+		ReplyTo:    m.ReplyTo,
+		Attempt:    string(m.Attempt),
+		Track:      m.Track,
+		Supersedes: m.Supersedes,
+		Body:       m.Body,
+		Time:       m.Time,
 	}
+}
+
+func boardEntriesOf(run *model.Run, activeOnly bool, limit int) []api.BoardEntry {
+	if run == nil {
+		return nil
+	}
+	all := run.BoardEntries()
+	if len(all) == 0 {
+		return nil
+	}
+	out := make([]api.BoardEntry, 0, len(all))
+	for _, e := range all {
+		if activeOnly && !e.Active() {
+			continue
+		}
+		out = append(out, api.BoardEntry{
+			Run:          run.ID,
+			Seq:          e.Seq,
+			ID:           e.ID,
+			Time:         e.Time,
+			From:         e.From,
+			Attempt:      e.Attempt,
+			Kind:         e.Kind,
+			Track:        e.Track,
+			Body:         e.Body,
+			Validity:     e.Validity,
+			Supersedes:   e.Supersedes,
+			SupersededBy: e.SupersededBy,
+		})
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
 }
 
 func shortCommit(h model.GitHash) string {

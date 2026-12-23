@@ -657,18 +657,27 @@ func runMessage(c *cli, args []string) int {
 	fs, lf := c.leadFlags("message")
 	var r client.MessageRequest
 	file := fs.String("file", "", "read the message from this file")
-	fs.StringVar(&r.Run, "run", "", "target run id (useful for peer-lead messages or disambiguating task ids)")
+	fs.StringVar(&r.Run, "run", "", "target run id (useful for peer-lead/board messages or disambiguating task ids)")
 	fs.StringVar(&r.ReplyTo, "reply-to", "", "the question this answers")
+	fs.StringVar(&r.Kind, "kind", "", "message kind: note, finding, warning, decision, or retraction")
+	fs.StringVar(&r.Track, "track", "", "board track scope (lead-only; empty = run-wide)")
+	fs.StringVar(&r.Supersedes, "supersedes", "", "prior board message id replaced or retracted")
+	fs.BoolVar(&r.NotifyPeers, "notify-peers", false, "with board posts: also notify active eligible peers")
 	pos, code, ok := c.parseMixed(fs, args, 1, -1)
 	if !ok {
 		return code
 	}
-	text, err := c.textArg(pos[1:], *file, "message", "give the message text: swarm message ID 'text' (or --file F, or - for stdin)")
-	if err != nil {
-		fmt.Fprintln(c.stderr, "swarm message:", err)
-		return exitUsage
+	r.To = pos[0]
+	if r.Kind == "retraction" && len(pos) == 1 && *file == "" {
+		r.Text = ""
+	} else {
+		text, err := c.textArg(pos[1:], *file, "message", "give the message text: swarm message ID 'text' (or --file F, or - for stdin)")
+		if err != nil {
+			fmt.Fprintln(c.stderr, "swarm message:", err)
+			return exitUsage
+		}
+		r.Text = text
 	}
-	r.To, r.Text = pos[0], text
 	ctx, s, done, err := c.lead(lf)
 	if err != nil {
 		return c.fail(err)
@@ -681,7 +690,92 @@ func runMessage(c *cli, args []string) int {
 	if lf.json {
 		return c.emit(m)
 	}
+	if m.To == "board" && m.Track != "" {
+		fmt.Fprintf(c.stdout, "posted %s %s to board (track %s)\n", m.Kind, m.ID, m.Track)
+		return exitOK
+	}
 	fmt.Fprintf(c.stdout, "sent %s %s to %s\n", m.Kind, m.ID, m.To)
+	return exitOK
+}
+
+func runNote(c *cli, args []string) int {
+	fs, lf := c.leadFlags("note")
+	var r client.MessageRequest
+	r.To = "board"
+	file := fs.String("file", "", "read the note from this file")
+	warning := fs.Bool("warning", false, "post as a warning")
+	decision := fs.Bool("decision", false, "post as a lead decision")
+	retract := fs.String("retract", "", "retract prior board message ID")
+	fs.StringVar(&r.Run, "run", "", "target run id")
+	fs.StringVar(&r.Track, "track", "", "board track scope (lead-only; empty = run-wide)")
+	fs.StringVar(&r.Supersedes, "supersedes", "", "replace prior board message ID")
+	fs.BoolVar(&r.NotifyPeers, "notify-peers", false, "also notify active eligible peers")
+	pos, code, ok := c.parseMixed(fs, args, 0, -1)
+	if !ok {
+		return code
+	}
+	modes := 0
+	if *warning {
+		modes++
+	}
+	if *decision {
+		modes++
+	}
+	if *retract != "" {
+		modes++
+	}
+	if modes > 1 {
+		fmt.Fprintln(c.stderr, "swarm note: --warning, --decision, and --retract are mutually exclusive")
+		return exitUsage
+	}
+	switch {
+	case *retract != "":
+		if r.Supersedes != "" && r.Supersedes != *retract {
+			fmt.Fprintln(c.stderr, "swarm note: --retract and --supersedes cannot name different IDs")
+			return exitUsage
+		}
+		r.Kind = "retraction"
+		r.Supersedes = *retract
+		if len(pos) > 0 || *file != "" {
+			text, err := c.textArg(pos, *file, "note", "")
+			if err != nil {
+				fmt.Fprintln(c.stderr, "swarm note:", err)
+				return exitUsage
+			}
+			r.Text = text
+		}
+	default:
+		if *warning {
+			r.Kind = "warning"
+		} else if *decision {
+			r.Kind = "decision"
+		} else {
+			r.Kind = "finding"
+		}
+		text, err := c.textArg(pos, *file, "note", "give the note text: swarm note 'path: fact; evidence' (or --file F, or - for stdin)")
+		if err != nil {
+			fmt.Fprintln(c.stderr, "swarm note:", err)
+			return exitUsage
+		}
+		r.Text = text
+	}
+	ctx, s, done, err := c.lead(lf)
+	if err != nil {
+		return c.fail(err)
+	}
+	defer done()
+	m, err := s.Message(ctx, r)
+	if err != nil {
+		return c.fail(err)
+	}
+	if lf.json {
+		return c.emit(m)
+	}
+	if m.Track != "" {
+		fmt.Fprintf(c.stdout, "posted %s %s to board (track %s)\n", m.Kind, m.ID, m.Track)
+	} else {
+		fmt.Fprintf(c.stdout, "posted %s %s to board\n", m.Kind, m.ID)
+	}
 	return exitOK
 }
 
@@ -690,6 +784,7 @@ func runMessages(c *cli, args []string) int {
 	var r client.MessagesRequest
 	fs.StringVar(&r.Run, "run", "", "target run id (works for open or closed runs)")
 	fs.StringVar(&r.Task, "task", "", "filter to messages sent by, addressed to, or delivered to this task id")
+	fs.BoolVar(&r.Board, "board", false, "show only Run Blackboard entries")
 	fs.IntVar(&r.Limit, "limit", 0, "show at most the newest N messages (0 shows all)")
 	if _, code, ok := c.parseMixed(fs, args, 0, 0); !ok {
 		return code
@@ -707,23 +802,38 @@ func runMessages(c *cli, args []string) int {
 		return c.emit(res)
 	}
 	if len(res.Messages) == 0 {
-		fmt.Fprintf(c.stdout, "no messages in run %s\n", res.Run)
+		if r.Board {
+			fmt.Fprintf(c.stdout, "no board entries in run %s\n", res.Run)
+		} else {
+			fmt.Fprintf(c.stdout, "no messages in run %s\n", res.Run)
+		}
 		return exitOK
 	}
 	fmt.Fprintf(c.stdout, "messages in run %s (%d)\n", res.Run, len(res.Messages))
 	for _, m := range res.Messages {
 		ts := m.Time.Local().Format("15:04:05")
-		reply := ""
+		meta := ""
 		if m.ReplyTo != "" {
-			reply = " (reply to " + m.ReplyTo + ")"
+			meta += " (reply to " + m.ReplyTo + ")"
+		}
+		if m.Supersedes != "" {
+			meta += " (supersedes " + m.Supersedes + ")"
+		}
+		if m.Track != "" {
+			meta += " [track=" + m.Track + "]"
+		}
+		if m.Validity != "" && m.Validity != "current" {
+			meta += " [" + m.Validity + "]"
 		}
 		to := m.To
 		if to == "" {
 			to = "-"
 		}
-		fmt.Fprintf(c.stdout, "%s  %-5s  %-8s  %s -> %s%s\n", ts, m.ID, m.Kind, m.From, to, reply)
-		for _, line := range strings.Split(strings.TrimRight(m.Body, "\n"), "\n") {
-			fmt.Fprintf(c.stdout, "  %s\n", line)
+		fmt.Fprintf(c.stdout, "%s  %-5s  %-10s  %s -> %s%s\n", ts, m.ID, m.Kind, m.From, to, meta)
+		if strings.TrimSpace(m.Body) != "" {
+			for _, line := range strings.Split(strings.TrimRight(m.Body, "\n"), "\n") {
+				fmt.Fprintf(c.stdout, "  %s\n", line)
+			}
 		}
 	}
 	return exitOK

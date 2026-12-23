@@ -351,6 +351,14 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 		delete(e.interrupts, b.Attempt)
 		e.abortLiveDiffsLocked(b.Attempt, "attempt lost before live diff completed")
 		rs.closePhase(b.Attempt, ev.Time)
+	case *model.MessagePosted:
+		if !e.loading && b.To == model.AddrBoard {
+			e.obs.applyRunBoardStats(rs)
+		}
+	case *model.TaskCancelled, *model.TaskAccepted:
+		if !e.loading {
+			e.obs.applyRunBoardStats(rs)
+		}
 	}
 }
 

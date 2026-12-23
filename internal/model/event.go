@@ -243,10 +243,20 @@ type AttemptPlaced struct {
 	Model   string    `json:"model,omitempty"` // concrete node-local model selector when resolved from an alias
 }
 
+// BoardExposure records the exact immutable /inputs/_board.md snapshot that
+// materialized for an attempt.
+type BoardExposure struct {
+	Through uint64   `json:"through"`
+	IDs     []string `json:"ids,omitempty"`
+	Bytes   int      `json:"bytes"`
+	Omitted int      `json:"omitted,omitempty"`
+}
+
 type AttemptStarted struct {
-	Attempt   AttemptID `json:"attempt"`
-	StartTree GitHash   `json:"start_tree"`
-	Demoted   []TaskID  `json:"demoted,omitempty"` // from inputs skipped due to from_conflict=ref
+	Attempt   AttemptID      `json:"attempt"`
+	StartTree GitHash        `json:"start_tree"`
+	Demoted   []TaskID       `json:"demoted,omitempty"` // from inputs skipped due to from_conflict=ref
+	Board     *BoardExposure `json:"board,omitempty"`   // materialized run board snapshot, when instrumented
 }
 
 type AttemptLost struct {
@@ -382,23 +392,40 @@ type AttemptFinished struct {
 type MessageKind string
 
 const (
-	MsgNote     MessageKind = "note"
-	MsgQuestion MessageKind = "question"
-	MsgAnswer   MessageKind = "answer"
+	MsgNote       MessageKind = "note"
+	MsgQuestion   MessageKind = "question"
+	MsgAnswer     MessageKind = "answer"
+	MsgFinding    MessageKind = "finding"
+	MsgWarning    MessageKind = "warning"
+	MsgDecision   MessageKind = "decision"
+	MsgRetraction MessageKind = "retraction"
 )
 
-// MessagePosted is one message between the Lead and tasks. To is the address
-// as written (AddrLead, AddrParent, AddrChildren or a task id); Recipients is
-// what the server resolved it to when the message was posted.
+// IsBoard reports whether k is a Run Blackboard publication kind.
+func (k MessageKind) IsBoard() bool {
+	switch k {
+	case MsgFinding, MsgWarning, MsgDecision, MsgRetraction:
+		return true
+	}
+	return false
+}
+
+// MessagePosted is one message between the Lead and tasks, or a Run Blackboard
+// publication (To == AddrBoard, empty Recipients). For addressed messages, To
+// is the address as written (AddrLead, AddrParent, AddrChildren, AddrPeers or
+// a task id) and Recipients is what the server resolved it to when posted.
 type MessagePosted struct {
 	ID         string      `json:"id"`
-	From       string      `json:"from"` // AddrLead or a task id
+	From       string      `json:"from"` // AddrLead, lead:<member>, or a task id
 	To         string      `json:"to"`
-	Recipients []string    `json:"recipients"` // each AddrLead or a task id
+	Recipients []string    `json:"recipients,omitempty"` // concrete deliverable addresses; empty for AddrBoard
 	Kind       MessageKind `json:"kind"`
 	ReplyTo    string      `json:"reply_to,omitempty"`
 	Body       string      `json:"body,omitempty"`
 	Artifacts  []File      `json:"artifacts,omitempty"`
+	Attempt    AttemptID   `json:"attempt,omitempty"`    // originating attempt for worker board posts
+	Track      string      `json:"track,omitempty"`      // exact coordination scope for board posts ("" = Lead run-wide)
+	Supersedes string      `json:"supersedes,omitempty"` // prior board message ID replaced or retracted
 }
 
 // IntegrationApplied records that a member applied a patch to a specific

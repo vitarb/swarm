@@ -8,14 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vitarb/swarm/internal/model"
+	"github.com/vitarb/swarm/internal/node/spool"
 )
 
 const (
 	inboxJSONL = "messages.jsonl"
 	inboxMD    = "messages.md"
+	inboxSeq   = "seq"
 )
 
 // deliver appends messages the inbox does not hold yet, in seq order, to
@@ -41,6 +44,11 @@ func (a *attempt) deliver(msgs []model.Message) error {
 		}
 		if err == nil {
 			err = appendFile(filepath.Join(a.dir.Inbox(), inboxMD), []byte(renderMessage(m)))
+		}
+		if err == nil {
+			// Publish monotonic seq marker ONLY after both JSONL and Markdown
+			// are durable so worker hooks never observe an incomplete write.
+			err = spool.WriteFile(filepath.Join(a.dir.Inbox(), inboxSeq), []byte(strconv.FormatUint(m.Seq, 10)+"\n"))
 		}
 		if err != nil {
 			err = fmt.Errorf("writing the inbox of %s: %w", a.id, err)

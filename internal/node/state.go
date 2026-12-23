@@ -19,13 +19,14 @@ import (
 // attemptState is the agent's notes on one attempt (state.json), enough for
 // a restarted agent to resume it where it was.
 type attemptState struct {
-	Stage     string         `json:"stage"`
-	Start     model.GitHash  `json:"start,omitempty"` // start commit, once materialized
-	StartTree model.GitHash  `json:"start_tree,omitempty"`
-	Demoted   []model.TaskID `json:"demoted,omitempty"`  // from inputs demoted by from_conflict=ref
-	Excludes  []string       `json:"excludes,omitempty"` // top-level names bound from the origin checkout
-	Launched  time.Time      `json:"launched,omitzero"`  // set once the unit exists
-	Pulled    []pulled       `json:"pulled,omitempty"`   // results merged in by `swarm pull`, in order
+	Stage     string               `json:"stage"`
+	Start     model.GitHash        `json:"start,omitempty"` // start commit, once materialized
+	StartTree model.GitHash        `json:"start_tree,omitempty"`
+	Demoted   []model.TaskID       `json:"demoted,omitempty"`  // from inputs demoted by from_conflict=ref
+	Board     *model.BoardExposure `json:"board,omitempty"`    // materialized /inputs/_board.md receipt
+	Excludes  []string             `json:"excludes,omitempty"` // top-level names bound from the origin checkout
+	Launched  time.Time            `json:"launched,omitzero"`  // set once the unit exists
+	Pulled    []pulled             `json:"pulled,omitempty"`   // results merged in by `swarm pull`, in order
 	// Records are every record made, Seq = index+1; Acked of them are
 	// applied by the server.
 	Records []api.Record `json:"records,omitempty"`

@@ -138,10 +138,118 @@ func assignment(run *model.Run, a *model.Attempt) api.Assignment {
 			}
 		}
 	}
+	if spec.Kind == model.KindAgent && !spec.Isolated {
+		board, omitted := selectAssignmentBoard(run, t, a)
+		if len(board) > 0 {
+			asg.Board = board
+			asg.BoardThrough = run.Seq
+			asg.BoardOmitted = omitted
+		}
+		asg.BoardWritable = hasBoardAudience(run, t, asg.EffectiveChildAllowance)
+	}
 	return asg
 }
 
-const maxAssignmentPeers = 16
+const (
+	maxAssignmentPeers      = 16
+	maxAssignmentBoardItems = 16
+	maxAssignmentBoardBytes = 4096
+)
+
+// selectAssignmentBoard picks eligible Run Blackboard entries within a
+// deterministic byte/entry ceiling, prioritizing Lead decisions and warnings
+// before newest findings, and returns the selected entries in chronological
+// Seq order plus the count of omitted eligible entries.
+func selectAssignmentBoard(run *model.Run, consumer *model.Task, a *model.Attempt) ([]api.BoardEntry, int) {
+	eligible := run.EligibleBoard(consumer, a.From, a.Ref)
+	if len(eligible) == 0 {
+		return nil, 0
+	}
+	// Reserve room for file header (~140B) and omission footer (~60B).
+	budget := maxAssignmentBoardBytes - 200
+	var high, normal []model.BoardEntry
+	for _, e := range eligible {
+		if e.Kind == model.MsgDecision || e.Kind == model.MsgWarning {
+			high = append(high, e)
+		} else {
+			normal = append(normal, e)
+		}
+	}
+	// Select newest-first within each priority tier.
+	var picked []model.BoardEntry
+	used := 0
+	addFrom := func(src []model.BoardEntry) {
+		for i := len(src) - 1; i >= 0; i-- {
+			if len(picked) >= maxAssignmentBoardItems {
+				return
+			}
+			// Approximate rendered line overhead (~96 bytes for metadata prefix).
+			cost := len(src[i].Body) + 96
+			if len(picked) > 0 && used+cost > budget {
+				continue
+			}
+			picked = append(picked, src[i])
+			used += cost
+		}
+	}
+	addFrom(high)
+	addFrom(normal)
+	slices.SortFunc(picked, func(x, y model.BoardEntry) int {
+		if x.Seq < y.Seq {
+			return -1
+		}
+		if x.Seq > y.Seq {
+			return 1
+		}
+		return 0
+	})
+	out := make([]api.BoardEntry, len(picked))
+	for i, e := range picked {
+		out[i] = api.BoardEntry{
+			Run:        run.ID,
+			Seq:        e.Seq,
+			ID:         e.ID,
+			Time:       e.Time,
+			From:       e.From,
+			Attempt:    e.Attempt,
+			Kind:       e.Kind,
+			Track:      e.Track,
+			Body:       e.Body,
+			Validity:   e.Validity,
+			Supersedes: e.Supersedes,
+		}
+	}
+	return out, len(eligible) - len(out)
+}
+
+// hasBoardAudience reports whether a non-isolated agent task has an actual
+// sibling or downstream board audience (avoiding producer prompt overhead on
+// solo or terminal independent review/accept tasks).
+func hasBoardAudience(run *model.Run, t *model.Task, childAllow *int) bool {
+	if t == nil || t.Spec.Isolated || t.Spec.Track == "" {
+		return false
+	}
+	if len(run.EligiblePeers(t.Spec.ID, false)) > 0 {
+		return true
+	}
+	if childAllow != nil && *childAllow > 0 {
+		return true
+	}
+	for _, id := range run.Order {
+		other := run.Tasks[id]
+		if other.Spec.ID == t.Spec.ID || other.Spec.Kind != model.KindAgent || other.Cancelled != nil || other.Spec.Isolated {
+			continue
+		}
+		if slices.Contains(other.Spec.From, t.Spec.ID) || slices.Contains(other.Spec.Ref, t.Spec.ID) || slices.Contains(other.Spec.OptionalRef, t.Spec.ID) {
+			return true
+		}
+	}
+	switch t.Spec.Stage {
+	case "scout", "plan", "build", "impl", "fix":
+		return true
+	}
+	return false
+}
 
 func clipRunes(s string, max int) string {
 	r := []rune(s)

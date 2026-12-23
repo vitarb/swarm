@@ -110,6 +110,7 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 			}
 		}
 		if s.attempt == nil {
+			res.Board = boardEntriesOf(focused.Run, true, 16)
 			for _, item := range focused.Run.LeadAttention() {
 				ai := AttentionItem{
 					Kind:  item.Kind,
@@ -187,6 +188,8 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 						Stages:     rs.Stages,
 						Agents:     states,
 						ReadyGates: rs.ReadyGates,
+						BoardCount: rs.BoardCount,
+						BoardSeq:   rs.BoardSeq,
 					})
 				} else if rs.Session != s.id {
 					res.Cluster = append(res.Cluster, ClusterRunSummary{
@@ -341,6 +344,7 @@ func openRunSummaryOf(v *api.RunView, active, joined bool) OpenRunSummary {
 	if len(counts) == 0 {
 		counts = nil
 	}
+	boardCount, boardSeq := run.ActiveBoardSummary()
 	return OpenRunSummary{
 		ID:         string(run.ID),
 		Goal:       run.Spec.Goal,
@@ -352,6 +356,8 @@ func openRunSummaryOf(v *api.RunView, active, joined bool) OpenRunSummary {
 		Stages:     runStages(run),
 		Agents:     counts,
 		ReadyGates: readyGates,
+		BoardCount: boardCount,
+		BoardSeq:   boardSeq,
 	}
 }
 
@@ -633,12 +639,30 @@ func (s *Session) budgetInfo(run *model.Run) *BudgetInfo {
 // "lead:<id>"), or with ReplyTo answers a worker question. An agent may also
 // address "parent", "lead", "lead:<id>", "peers", or "children".
 func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, error) {
-	if strings.TrimSpace(r.Text) == "" {
-		return nil, errors.New("the message is empty")
-	}
-	kind := model.MsgNote
-	if r.ReplyTo != "" {
-		kind = model.MsgAnswer
+	isBoard := r.To == model.AddrBoard || model.MessageKind(r.Kind).IsBoard()
+	kind := model.MessageKind(r.Kind)
+	if isBoard {
+		if r.To == "" {
+			r.To = model.AddrBoard
+		}
+		if kind == "" || kind == model.MsgNote {
+			if r.Supersedes != "" && strings.TrimSpace(r.Text) == "" {
+				kind = model.MsgRetraction
+			} else {
+				kind = model.MsgFinding
+			}
+		}
+		if kind != model.MsgRetraction && strings.TrimSpace(r.Text) == "" {
+			return nil, errors.New("the message is empty")
+		}
+	} else {
+		if strings.TrimSpace(r.Text) == "" {
+			return nil, errors.New("the message is empty")
+		}
+		kind = model.MsgNote
+		if r.ReplyTo != "" {
+			kind = model.MsgAnswer
+		}
 	}
 	var (
 		run model.RunID
@@ -649,7 +673,24 @@ func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, erro
 	case s.attempt != nil:
 		run = s.attempt.run
 	case r.To == "":
-		return nil, errors.New("say which agent or peer lead the message is for")
+		return nil, errors.New("say which agent, peer lead, or \"board\" the message is for")
+	case r.To == model.AddrBoard:
+		if r.ReplyTo != "" {
+			return nil, errors.New("board posts do not use reply_to; use supersedes")
+		}
+		views, err := s.refreshAllowEmpty(ctx)
+		if err != nil {
+			return nil, s.serverErr(err)
+		}
+		target, err := s.resolveLeadMessageRun(ctx, views, r.Run)
+		if err != nil {
+			return nil, err
+		}
+		op, err = s.memberOpContext(ctx, target, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		run = target.Run.ID
 	case r.To == model.AddrLeads || r.To == model.AddrLead || isMemberAddress(r.To):
 		if r.ReplyTo != "" {
 			return nil, errors.New("lead-to-lead messages are async notes; omit reply_to")
@@ -698,23 +739,53 @@ func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, erro
 			return nil, fmt.Errorf("%s was already answered; to tell %s more, send a note without %s", r.ReplyTo, r.To, s.hints.replyTo())
 		}
 	}
-	resp, err := op.api.PostMessage(ctx, run, api.MessageRequest{To: to, Kind: kind, ReplyTo: r.ReplyTo, Body: r.Text})
+	resp, err := op.api.PostMessage(ctx, run, api.MessageRequest{
+		To:          to,
+		Kind:        kind,
+		ReplyTo:     r.ReplyTo,
+		Body:        r.Text,
+		Track:       r.Track,
+		Supersedes:  r.Supersedes,
+		NotifyPeers: r.NotifyPeers,
+	})
 	if err != nil {
 		return nil, explain(err, r.To)
 	}
-	from := op.actor
-	if s.attempt != nil {
-		from = string(s.attempt.task)
+	from := resp.From
+	if from == "" {
+		from = op.actor
+		if s.attempt != nil {
+			from = string(s.attempt.task)
+		}
+	}
+	respTo := resp.To
+	if respTo == "" {
+		respTo = to
+	}
+	respKind := string(resp.Kind)
+	if respKind == "" {
+		respKind = string(kind)
+	}
+	respBody := resp.Body
+	if respBody == "" && respKind != string(model.MsgRetraction) {
+		respBody = r.Text
+	}
+	respTime := resp.Time
+	if respTime.IsZero() {
+		respTime = s.now()
 	}
 	return &Message{
-		ID:      resp.ID,
-		Run:     string(run),
-		From:    from,
-		To:      to,
-		Kind:    string(kind),
-		ReplyTo: r.ReplyTo,
-		Body:    r.Text,
-		Time:    s.now(),
+		ID:         resp.ID,
+		Run:        string(run),
+		From:       from,
+		To:         respTo,
+		Kind:       respKind,
+		ReplyTo:    resp.ReplyTo,
+		Attempt:    string(resp.Attempt),
+		Track:      resp.Track,
+		Supersedes: resp.Supersedes,
+		Body:       respBody,
+		Time:       respTime,
 	}, nil
 }
 
@@ -1330,12 +1401,23 @@ func (s *Session) Messages(ctx context.Context, r MessagesRequest) (*MessagesRes
 	if focused == nil {
 		return nil, errors.New("no run found; pass --run ID to inspect a specific run")
 	}
+	validityByID := map[string]model.BoardValidity{}
+	for _, be := range focused.Run.BoardEntries() {
+		validityByID[be.ID] = be.Validity
+	}
 	out := make([]Message, 0, len(focused.Run.Messages))
 	for _, m := range focused.Run.Messages {
+		if r.Board && m.To != model.AddrBoard {
+			continue
+		}
 		if r.Task != "" && m.From != r.Task && m.To != r.Task && !slices.Contains(m.Recipients, r.Task) {
 			continue
 		}
-		out = append(out, toMessage(focused.Run, m))
+		msg := toMessage(focused.Run, m)
+		if v, ok := validityByID[m.ID]; ok {
+			msg.Validity = string(v)
+		}
+		out = append(out, msg)
 	}
 	if r.Limit > 0 && len(out) > r.Limit {
 		out = out[len(out)-r.Limit:]

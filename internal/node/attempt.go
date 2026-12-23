@@ -427,10 +427,17 @@ func (a *attempt) markLaunched() {
 	a.st.Launched = time.Now()
 	a.st.Stage = api.StageRunning
 	if len(a.st.Records) == 0 {
+		var board *model.BoardExposure
+		if a.st.Board != nil {
+			cp := *a.st.Board
+			cp.IDs = slices.Clone(a.st.Board.IDs)
+			board = &cp
+		}
 		a.st.add(api.Record{Started: &model.AttemptStarted{
 			Attempt:   a.id,
 			StartTree: a.st.StartTree,
 			Demoted:   slices.Clone(a.st.Demoted),
+			Board:     board,
 		}})
 	}
 	a.save()
