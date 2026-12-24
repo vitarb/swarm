@@ -10,6 +10,14 @@
             "type": "string",
             "description": "Optional run id to inspect. Default: joined or active open run."
           },
+          "view": {
+            "type": "string",
+            "description": "Projection: \"full\" (default: discovery, roles, flows, fleet, alerts) or \"progress\" (compact run/agent/board monitoring without static fleet/role/economics payloads).",
+            "enum": [
+              "full",
+              "progress"
+            ]
+          },
           "dir": {
             "type": "string",
             "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
@@ -652,6 +660,14 @@
             "type": "integer",
             "description": "Wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables). Repeated waits on owned runs re-alert at most once per stall_seconds per attempt."
           },
+          "view": {
+            "type": "string",
+            "description": "Projection: \"full\" (default) or \"progress\" (skips answer artifact reads; sets result_ready so you can inspect reports via inspect_agent).",
+            "enum": [
+              "full",
+              "progress"
+            ]
+          },
           "dir": {
             "type": "string",
             "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."
@@ -699,6 +715,10 @@
           "supersedes": {
             "type": "string",
             "description": "Optional prior board message id replaced or retracted by this board post."
+          },
+          "notify_active": {
+            "type": "boolean",
+            "description": "With to: \"board\": also deliver an attempt-scoped inbox notification to currently running/placed eligible workers (default false)."
           },
           "reply_to": {
             "type": "string",

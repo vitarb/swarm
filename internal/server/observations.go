@@ -90,14 +90,19 @@ type attemptObs struct {
 	hasRequiredCheck    bool
 	requiredCheckPassed bool
 
-	hasBoardExposure    bool
-	boardExposedCount   int
-	boardExposedBytes   int
-	boardExposedOmitted int
-	boardPosted         int
-	boardWarnings       int
-	boardSuperseded     int
-	boardInvalidated    int
+	hasBoardExposure        bool
+	boardExposedIDs         []string
+	boardExposedCount       int
+	boardExposedBytes       int
+	boardExposedOmitted     int
+	boardRead               *bool
+	boardHasDecisionOrWarn  bool
+	boardStaleExposureCount int
+	boardStaleSources       []model.AttemptID
+	boardPosted             int
+	boardWarnings           int
+	boardSuperseded         int
+	boardInvalidated        int
 
 	explicitNodePin bool
 	policyRev       uint64
@@ -251,9 +256,14 @@ func buildAttemptObs(rs *runState, t *model.Task, a *model.Attempt, finishSeq ui
 	}
 	if a.Board != nil {
 		obs.hasBoardExposure = true
+		obs.boardExposedIDs = slices.Clone(a.Board.IDs)
 		obs.boardExposedCount = len(a.Board.IDs)
 		obs.boardExposedBytes = a.Board.Bytes
 		obs.boardExposedOmitted = a.Board.Omitted
+	}
+	if m.BoardRead != nil {
+		v := *m.BoardRead
+		obs.boardRead = &v
 	}
 	return obs
 }
@@ -264,7 +274,10 @@ func (s *obsStore) applyRunBoardStats(rs *runState) {
 	}
 	type counts struct{ posted, warnings, superseded, invalidated int }
 	byAttempt := map[model.AttemptID]counts{}
-	for _, e := range rs.run.BoardEntries() {
+	entries := rs.run.BoardEntries()
+	byID := make(map[string]model.BoardEntry, len(entries))
+	for _, e := range entries {
+		byID[e.ID] = e
 		if e.Attempt == "" {
 			continue
 		}
@@ -288,6 +301,29 @@ func (s *obsStore) applyRunBoardStats(rs *runState) {
 		obs.boardWarnings = c.warnings
 		obs.boardSuperseded = c.superseded
 		obs.boardInvalidated = c.invalidated
+		obs.boardHasDecisionOrWarn = false
+		obs.boardStaleExposureCount = 0
+		obs.boardStaleSources = nil
+		for _, id := range obs.boardExposedIDs {
+			be, ok := byID[id]
+			if !ok {
+				continue
+			}
+			if be.Kind == model.MsgDecision || be.Kind == model.MsgWarning {
+				obs.boardHasDecisionOrWarn = true
+			}
+			if (be.Validity == model.BoardInvalidated || be.Validity == model.BoardRetracted) &&
+				be.ChangeSeq > 0 && int(be.ChangeSeq) <= len(rs.events) {
+				changeTime := rs.events[be.ChangeSeq-1].Time
+				if !obs.startedAt.IsZero() && !changeTime.Before(obs.startedAt) &&
+					(obs.finishedAt.IsZero() || !changeTime.After(obs.finishedAt)) {
+					obs.boardStaleExposureCount++
+					if be.Attempt != "" && !slices.Contains(obs.boardStaleSources, be.Attempt) {
+						obs.boardStaleSources = append(obs.boardStaleSources, be.Attempt)
+					}
+				}
+			}
+		}
 	}
 }
 

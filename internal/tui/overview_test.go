@@ -423,3 +423,95 @@ func TestTimelineDistinguishesCrossingAtUnrelatedEndpoint(t *testing.T) {
 		t.Errorf("handoff hid startup time: %s", plot[2])
 	}
 }
+
+func TestOverviewSelectionIndependentGeometryAndBoardSwitching(t *testing.T) {
+	s := parallelRun(3)
+	// Make worker01 settled (done) and worker02/worker03 running (mixed state).
+	s.Page.Agents[0].State, s.Page.Agents[0].DisplayState, s.Page.Agents[0].Settled, s.Page.Agents[0].Executing = "done", "done", true, false
+	s.Page.Agents[1].Activity.EditCount = 3
+	s.Page.Agents[1].Activity.EditedFiles = []string{"pkg/server/run.go", "pkg/server/board.go"}
+	s.Page.Board = []api.BoardEntry{
+		{ID: "m1", Seq: 5, Time: s.Now, From: "lead", Kind: model.MsgDecision, Track: "t1", Body: "SECRET_BOARD_DECISION", Validity: model.BoardCurrent},
+		{ID: "m2", Seq: 6, Time: s.Now, From: "worker02", Kind: model.MsgWarning, Track: "t1", Body: "old warning", Validity: model.BoardRetracted},
+	}
+	s.Page.BoardActive = 1
+	s.Page.BoardHeadlines = []string{"m1"}
+
+	// 1. Selection-independent geometry: switching between running worker02 and
+	//    settled worker01 must keep the BOARD header and selection bar at identical rows!
+	lastRowOf := func(frame, needle string) int {
+		lines := strings.Split(sgr.ReplaceAllString(frame, ""), "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			if strings.Contains(lines[i], needle) {
+				return i
+			}
+		}
+		return -1
+	}
+	s.SelectedID = "worker02"
+	fRun := Render(s, Options{}, 120, 32)
+	s.SelectedID = "worker01"
+	fDone := Render(s, Options{}, 120, 32)
+	boardRowRun := lastRowOf(fRun, " BOARD ")
+	boardRowDone := lastRowOf(fDone, " BOARD ")
+	if boardRowRun != boardRowDone || boardRowRun < 0 {
+		t.Fatalf("BOARD row shifted across selection: run=%d done=%d", boardRowRun, boardRowDone)
+	}
+	selRowRun := lastRowOf(fRun, "● Running")
+	selRowDone := lastRowOf(fDone, "✓ Done")
+	if selRowRun != selRowDone || selRowRun <= boardRowRun {
+		t.Fatalf("selection header shifted across running/settled: run=%d done=%d (board=%d)", selRowRun, selRowDone, boardRowRun)
+	}
+	if !strings.Contains(sgr.ReplaceAllString(fRun, ""), "pkg/server/run.go") {
+		t.Fatalf("expected observed edited file in executing selection:\n%s", sgr.ReplaceAllString(fRun, ""))
+	}
+
+	// 2. Presentation mode scrubs Board prose while keeping repo-relative edited paths visible.
+	s.SelectedID = "worker02"
+	fScrub := sgr.ReplaceAllString(Render(s, Options{Scrub: true}, 120, 32), "")
+	if strings.Contains(fScrub, "SECRET_BOARD_DECISION") {
+		t.Fatalf("Board prose leaked under Scrub=true:\n%s", fScrub)
+	}
+	if !strings.Contains(fScrub, "pkg/server/run.go") {
+		t.Fatalf("repo-relative edited path should remain visible under Scrub=true:\n%s", fScrub)
+	}
+
+	// 3. Interactive switching: t toggles Overview BOARD/RUN PROGRESS; b opens SWARM BOARD;
+	//    a toggles Active/All; h switches to SWARM HISTORY; Esc restores prior agent.
+	r := newRunner(Config{RunID: s.Page.Run.ID})
+	r.page, r.nodes, r.streams = s.Page, s.Nodes, s.Streams
+	r.sel = selection{id: "worker02"}
+	r.handleKey('t', r.snapshot(s.Now), 120, 32)
+	if !r.progressLog {
+		t.Fatal("t should toggle Overview compact progress to Log")
+	}
+	r.handleKey('b', r.snapshot(s.Now), 120, 32)
+	if !r.history.open || !r.history.boardMode || len(r.history.items) != 1 {
+		t.Fatalf("b should open active Board (1 entry), got %+v", r.history)
+	}
+	if frame := sgr.ReplaceAllString(Render(r.snapshot(s.Now), Options{}, 120, 32), ""); !strings.Contains(frame, "SWARM BOARD") {
+		t.Fatalf("expected SWARM BOARD title:\n%s", frame)
+	}
+	r.handleKey('a', r.snapshot(s.Now), 120, 32)
+	if !r.history.boardAll || len(r.history.items) != 2 {
+		t.Fatalf("a should toggle All board entries (2), got %+v", r.history)
+	}
+	r.handleKey('h', r.snapshot(s.Now), 120, 32)
+	if !r.history.open || r.history.boardMode {
+		t.Fatalf("h inside Board should switch to Log tab, got %+v", r.history)
+	}
+	r.handleKey(27, r.snapshot(s.Now), 120, 32)
+	if r.history.open || r.sel.id != "worker02" {
+		t.Fatalf("Esc should close overlay and restore worker02, got open=%v sel=%q", r.history.open, r.sel.id)
+	}
+
+	// 4. Multi-viewport width/height safety sweep.
+	for _, dim := range [][2]int{{42, 9}, {80, 24}, {120, 32}, {160, 45}} {
+		frame := Render(s, Options{}, dim[0], dim[1])
+		for i, ln := range strings.Split(strings.TrimPrefix(frame, "\x1b[H"), "\n") {
+			if visibleLen(ln) != dim[0] {
+				t.Fatalf("viewport %dx%d line %d width=%d != %d", dim[0], dim[1], i, visibleLen(ln), dim[0])
+			}
+		}
+	}
+}

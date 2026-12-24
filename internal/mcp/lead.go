@@ -79,6 +79,7 @@ func leadTools(l client.Lead) []*tool {
 				"Call first before planning or editing repo code to coordinate with active local runs.",
 			params: []param{
 				{name: "run", kind: kString, desc: "Optional run id to inspect. Default: joined or active open run."},
+				{name: "view", kind: kString, desc: "Projection: \"full\" (default: discovery, roles, flows, fleet, alerts) or \"progress\" (compact run/agent/board monitoring without static fleet/role/economics payloads).", enum: []string{"full", "progress"}},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},
@@ -235,6 +236,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes and routine peer join/leave updates during explicit-ID or all: true waits)."},
 				{name: "timeout_seconds", kind: kInt, desc: "Longest to block. Default 600."},
 				{name: "stall_seconds", kind: kInt, desc: "Wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables). Repeated waits on owned runs re-alert at most once per stall_seconds per attempt."},
+				{name: "view", kind: kString, desc: "Projection: \"full\" (default) or \"progress\" (skips answer artifact reads; sets result_ready so you can inspect reports via inspect_agent).", enum: []string{"full", "progress"}},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},
@@ -252,6 +254,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "kind", kind: kString, desc: "Optional message kind: \"note\" (default) or board kinds \"finding\", \"warning\", \"decision\", \"retraction\".", enum: []string{"note", "finding", "warning", "decision", "retraction"}},
 				{name: "track", kind: kString, desc: "Optional track scope for Lead board posts (empty = run-wide)."},
 				{name: "supersedes", kind: kString, desc: "Optional prior board message id replaced or retracted by this board post."},
+				{name: "notify_active", kind: kBool, desc: "With to: \"board\": also deliver an attempt-scoped inbox notification to currently running/placed eligible workers (default false)."},
 				{name: "reply_to", kind: kString, desc: "Id of the worker question this answers."},
 				{name: "run", kind: kString, desc: "Optional run id (useful for peer-lead/board messages or disambiguating task ids)."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},

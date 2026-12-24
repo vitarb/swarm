@@ -28,12 +28,14 @@ type Event struct {
 	Kind       Kind
 	Summary    string // one line for live progress
 	ToolName   string
-	ToolCallID string // optional per-call identity pairing KindToolStart with KindToolEnd
-	File       string // target file path when a tool writes or edits a file
-	Code       string // bounded code snippet for live TUI preview
-	Output     string // bounded ANSI/control-stripped tail for shell/command tools only
-	DurationMS *int64 // per-call elapsed duration on KindToolEnd when known
-	Text       string // full message text, result text or error detail
+	ToolCallID string   // optional per-call identity pairing KindToolStart with KindToolEnd
+	File       string   // target file path when a tool writes or edits a file
+	Code       string   // bounded code snippet for live TUI preview
+	EditPaths  []string // ephemeral sanitized repo-relative paths edited by this tool call
+	ReadsBoard bool     // ephemeral: true when this tool call directly reads /inputs/_board.md
+	Output     string   // bounded ANSI/control-stripped tail for shell/command tools only
+	DurationMS *int64   // per-call elapsed duration on KindToolEnd when known
+	Text       string   // full message text, result text or error detail
 	IsError    bool
 	Usage      *Usage // nil when the line reported no token counts
 	// UsageDelta marks Usage as one turn's spend, added to the running total.
@@ -155,6 +157,7 @@ type Outcome struct {
 	FirstEventMS       *int64 // ms from start to the first stdout line; nil if none
 	ToolMS             *int64 // exact union of active tool execution spans; nil if unmeasured
 	ToolTimingComplete bool   // true when all tool spans paired cleanly without truncation/orphans
+	BoardRead          *bool  // tri-state observed read of /inputs/_board.md (nil when uninstrumented/partial)
 	LastToolName       string
 	Phase              string
 	LastAction         string

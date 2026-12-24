@@ -18,6 +18,7 @@ type BoardEntry struct {
 	Message
 	Validity     BoardValidity `json:"validity"`
 	SupersededBy string        `json:"superseded_by,omitempty"`
+	ChangeSeq    uint64        `json:"change_seq,omitempty"` // seq of publication or latest validity/supersession transition
 }
 
 // Active reports whether the entry is still live (not superseded, retracted,
@@ -54,9 +55,37 @@ func (r *Run) BoardEntries() []BoardEntry {
 		} else {
 			entry.Validity = r.boardAttemptValidity(m)
 		}
+		entry.ChangeSeq = max(entry.Seq, r.BoardChangeSeq[entry.ID])
 		out = append(out, entry)
 	}
 	return out
+}
+
+// trackBoardChanges records the exact event seq on which each board entry was
+// created or transitioned validity/supersession during event folding.
+func (r *Run) trackBoardChanges(seq uint64) {
+	if !r.hasBoard {
+		return
+	}
+	if r.BoardChangeSeq == nil {
+		r.BoardChangeSeq = map[string]uint64{}
+	}
+	if r.boardState == nil {
+		r.boardState = map[string]boardStanding{}
+	}
+	for _, e := range r.BoardEntries() {
+		cur := boardStanding{validity: e.Validity, supersededBy: e.SupersededBy}
+		prev, ok := r.boardState[e.ID]
+		if !ok {
+			r.BoardChangeSeq[e.ID] = e.Seq
+			r.boardState[e.ID] = cur
+			continue
+		}
+		if prev != cur {
+			r.BoardChangeSeq[e.ID] = seq
+			r.boardState[e.ID] = cur
+		}
+	}
 }
 
 // boardAttemptValidity derives the standing of an un-superseded board post
@@ -167,7 +196,8 @@ func (r *Run) EligibleBoard(consumer *Task, from, ref []Input) []BoardEntry {
 
 // ActiveBoardSummary returns the count of active (non-superseded, non-retracted,
 // non-invalidated) board entries and the highest sequence among all board events
-// (including retractions so fingerprints advance when an entry is retracted).
+// and board validity transitions (so fingerprints advance on retractions and
+// attempt-driven invalidations).
 func (r *Run) ActiveBoardSummary() (count int, lastSeq uint64) {
 	if r == nil {
 		return 0, 0
@@ -178,6 +208,9 @@ func (r *Run) ActiveBoardSummary() (count int, lastSeq uint64) {
 		}
 	}
 	for _, e := range r.BoardEntries() {
+		if e.ChangeSeq > lastSeq {
+			lastSeq = e.ChangeSeq
+		}
 		if e.Active() {
 			count++
 		}

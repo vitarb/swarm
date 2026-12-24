@@ -147,9 +147,18 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 				spec := t.SpecAt(a.SpecRev)
 				if !spec.Isolated && a.Board != nil {
 					resp.Summary.BoardEligibleAttempts++
+					resp.Summary.BoardExposedOmitted += a.Board.Omitted
 					if len(a.Board.IDs) > 0 {
 						resp.Summary.BoardExposedAttempts++
 						boardTotalBytes += a.Board.Bytes
+						if a.Result.Metrics.BoardRead == nil {
+							resp.Summary.BoardReadUnknown++
+						} else {
+							resp.Summary.BoardReadInstrumented++
+							if *a.Result.Metrics.BoardRead {
+								resp.Summary.BoardReadObserved++
+							}
+						}
 					}
 				}
 				modelName := a.ResolvedModel(spec)
@@ -205,6 +214,10 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 	}
 	if resp.Summary.BoardExposedAttempts > 0 {
 		resp.Summary.BoardMeanBytes = boardTotalBytes / resp.Summary.BoardExposedAttempts
+	}
+	if e.summaryFunnel.Requested > 0 {
+		cp := e.summaryFunnel
+		resp.Summary.SummaryFunnel = &cp
 	}
 
 	keys := make([]statsKey, 0, len(buckets))

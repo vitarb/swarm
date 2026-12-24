@@ -42,7 +42,11 @@ func codexItem(typ string, item object) []Event {
 	case "command_execution":
 		return []Event{codexCommand(started, item)}
 	case "file_change":
-		ev := Event{Kind: KindToolEnd, ToolName: "file_change", ToolCallID: str(item, "id"), Summary: "file_change: " + changedPaths(item), RawType: typ}
+		ev := Event{
+			Kind: KindToolEnd, ToolName: "file_change", ToolCallID: str(item, "id"),
+			Summary: "file_change: " + changedPaths(item), EditPaths: extractCodexFileChangePaths(item),
+			RawType: typ,
+		}
 		if started {
 			ev.Kind = KindToolStart
 		}
@@ -91,9 +95,17 @@ func codexCommand(started bool, item object) Event {
 	if started {
 		// A heredoc file write inside the command previews its code live.
 		ev.File, ev.Code = extractBashHeredocPreview(command)
+		if p := extractBashHeredocTarget(command); p != "" {
+			ev.EditPaths = []string{p}
+		}
+		ev.ReadsBoard = shellReadsBoard(command)
 		return ev
 	}
 	ev.Kind, ev.RawType = KindToolEnd, "item.completed"
+	if p := extractBashHeredocTarget(command); p != "" {
+		ev.EditPaths = []string{p}
+	}
+	ev.ReadsBoard = shellReadsBoard(command)
 	code, ok := integer(item, "exit_code")
 	switch {
 	case ok && code == 1 && isEmptySearchExit(command, item):

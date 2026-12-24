@@ -2,12 +2,15 @@ package stream
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
 type activeToolSpan struct {
-	name  string
-	start time.Time
+	name       string
+	start      time.Time
+	editPaths  []string
+	readsBoard bool
 }
 
 // Progress is the live state of a session as events flow. The consumer updates it before each Observe hook; it is
@@ -33,6 +36,13 @@ type Progress struct {
 	toolUnionStart time.Time
 	toolDuration   time.Duration
 	toolIncomplete bool
+
+	// Cumulative live edit telemetry & observed /inputs/_board.md read signal.
+	editedFiles       []string
+	editCount         int
+	doneEditCalls     map[string]bool
+	boardReadObserved bool
+	sawAnyEvent       bool
 }
 
 // NewProgress starts the progress of a harness launched at started.
@@ -78,9 +88,51 @@ func (p *Progress) ActiveTool() (name string, since time.Time, count int) {
 	return name, since, count
 }
 
-func (p *Progress) startToolSpan(id, name string, ts time.Time) {
+// EditedFiles returns a fresh copy of the up to 8 most recently edited
+// repo-relative paths and the total count of successful recognized edit calls.
+func (p *Progress) EditedFiles() ([]string, int) {
+	if len(p.editedFiles) == 0 && p.editCount == 0 {
+		return nil, 0
+	}
+	return slices.Clone(p.editedFiles), p.editCount
+}
+
+func (p *Progress) recordCompletedEdits(callID string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	if callID != "" {
+		if p.doneEditCalls[callID] {
+			return
+		}
+		if p.doneEditCalls == nil {
+			p.doneEditCalls = map[string]bool{}
+		}
+		if len(p.doneEditCalls) > 1024 {
+			clear(p.doneEditCalls)
+		}
+		p.doneEditCalls[callID] = true
+	}
+	p.editCount++
+	for _, path := range paths {
+		if idx := slices.Index(p.editedFiles, path); idx >= 0 {
+			p.editedFiles = slices.Delete(p.editedFiles, idx, idx+1)
+		}
+		p.editedFiles = append([]string{path}, p.editedFiles...)
+	}
+	if len(p.editedFiles) > maxEditedFiles {
+		p.editedFiles = p.editedFiles[:maxEditedFiles]
+	}
+}
+
+func (p *Progress) startToolSpan(id, name string, ts time.Time, editPaths []string, readsBoard bool) {
 	wasActive := p.hasActiveTools()
-	span := activeToolSpan{name: or(name, "tool"), start: ts}
+	span := activeToolSpan{
+		name:       or(name, "tool"),
+		start:      ts,
+		editPaths:  slices.Clone(editPaths),
+		readsBoard: readsBoard,
+	}
 	if id != "" {
 		if p.activeTools == nil {
 			p.activeTools = map[string]activeToolSpan{}
@@ -98,29 +150,29 @@ func (p *Progress) startToolSpan(id, name string, ts time.Time) {
 	}
 }
 
-func (p *Progress) endToolSpan(id string, ts time.Time) *int64 {
-	var start time.Time
+func (p *Progress) endToolSpan(id string, ts time.Time) (*int64, activeToolSpan, bool) {
+	var matched activeToolSpan
 	switch {
 	case id != "":
 		if span, ok := p.activeTools[id]; ok {
-			start = span.start
+			matched = span
 			delete(p.activeTools, id)
 		} else {
 			// Unmatched completion (e.g., completion-only file_change or repeated
 			// terminal): mark degraded without decrementing another active call.
 			p.toolIncomplete = true
-			return nil
+			return nil, activeToolSpan{}, false
 		}
 	case len(p.anonTools) > 0:
 		if len(p.activeTools) > 0 {
 			// Mixed anonymous and keyed overlap is ambiguous.
 			p.toolIncomplete = true
 		}
-		start = p.anonTools[0].start
+		matched = p.anonTools[0]
 		p.anonTools = p.anonTools[1:]
 	default:
 		p.toolIncomplete = true
-		return nil
+		return nil, activeToolSpan{}, false
 	}
 	if !p.hasActiveTools() && !p.toolUnionStart.IsZero() {
 		if ts.After(p.toolUnionStart) {
@@ -128,16 +180,17 @@ func (p *Progress) endToolSpan(id string, ts time.Time) *int64 {
 		}
 		p.toolUnionStart = time.Time{}
 	}
-	if !start.IsZero() && !ts.IsZero() {
-		ms := max(int64(0), ts.Sub(start).Milliseconds())
-		return &ms
+	if !matched.start.IsZero() && !ts.IsZero() {
+		ms := max(int64(0), ts.Sub(matched.start).Milliseconds())
+		return &ms, matched, true
 	}
-	return nil
+	return nil, matched, true
 }
 
 // applyAt folds one event observed at ts into progress and returns the
 // per-call tool duration in milliseconds when ev closes a tracked span.
 func (p *Progress) applyAt(ev Event, ts time.Time) *int64 {
+	p.sawAnyEvent = true
 	var durMS *int64
 	switch ev.Kind {
 	case KindInit:
@@ -152,11 +205,30 @@ func (p *Progress) applyAt(ev Event, ts time.Time) *int64 {
 		p.ToolCalls++
 		p.LastToolName = or(ev.ToolName, p.LastToolName)
 		p.LastAction = or(ev.Summary, ev.ToolName, "Running tool")
-		p.startToolSpan(ev.ToolCallID, ev.ToolName, ts)
+		p.startToolSpan(ev.ToolCallID, ev.ToolName, ts, ev.EditPaths, ev.ReadsBoard)
 	case KindToolEnd:
 		p.Phase = "running"
 		p.LastAction = or(ev.Summary, p.LastAction)
-		durMS = p.endToolSpan(ev.ToolCallID, ts)
+		var matched activeToolSpan
+		var ok bool
+		durMS, matched, ok = p.endToolSpan(ev.ToolCallID, ts)
+		if !ev.IsError {
+			var paths []string
+			if ok && len(matched.editPaths) > 0 {
+				paths = append(paths, matched.editPaths...)
+			}
+			for _, ep := range ev.EditPaths {
+				if !slices.Contains(paths, ep) {
+					paths = append(paths, ep)
+				}
+			}
+			if len(paths) > 0 {
+				p.recordCompletedEdits(ev.ToolCallID, paths)
+			}
+			if (ok && matched.readsBoard) || ev.ReadsBoard {
+				p.boardReadObserved = true
+			}
+		}
 	case KindMessage:
 		p.Phase = "writing"
 		p.LastAction = or(ev.Summary, p.LastAction)
@@ -208,6 +280,14 @@ func (p *Progress) outcomeAt(t *Tracker, endTS time.Time, streamErr bool) Outcom
 		}
 	}
 	toolMS := max(int64(0), dur.Milliseconds())
+	var boardRead *bool
+	if p.boardReadObserved {
+		v := true
+		boardRead = &v
+	} else if p.sawAnyEvent && !streamErr {
+		v := false
+		boardRead = &v
+	}
 	return Outcome{
 		FinalText:          t.FinalText(),
 		ResultIsError:      t.ResultIsError,
@@ -219,6 +299,7 @@ func (p *Progress) outcomeAt(t *Tracker, endTS time.Time, streamErr bool) Outcom
 		FirstEventMS:       p.FirstEventMS,
 		ToolMS:             &toolMS,
 		ToolTimingComplete: complete,
+		BoardRead:          boardRead,
 		LastToolName:       p.LastToolName,
 		Phase:              p.Phase,
 		LastAction:         p.LastAction,

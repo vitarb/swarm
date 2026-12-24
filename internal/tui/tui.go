@@ -331,6 +331,7 @@ type runner struct {
 	logsWake       chan struct{}
 	sel            selection
 	history        historySelection
+	progressLog    bool
 	hideSidebar    bool
 	help           bool
 	fleet          bool
@@ -392,6 +393,7 @@ func (r *runner) switchRunLocked(id string) {
 	r.page = nil
 	r.hosts = nil
 	r.hideSidebar = false
+	r.progressLog = false
 	r.history = historySelection{}
 	r.errText = ""
 	r.sel = selection{}
@@ -601,7 +603,12 @@ func (r *runner) snapshot(now time.Time) Snapshot {
 		streams[id] = &cp
 	}
 	if r.history.open && len(r.history.items) == 0 {
-		r.history.items = historyRows(r.page, r.cfg.Options.Scrub)
+		if r.history.boardMode {
+			r.history.items = boardHistoryRows(r.page, r.cfg.Options.Scrub, r.history.boardAll)
+			r.history.boardKeys = boardStateSnapshot(r.page)
+		} else {
+			r.history.items = historyRows(r.page, r.cfg.Options.Scrub)
+		}
 	}
 	repoChoices, repoLabels := pickerRepoChoices(r.runs)
 	repoLabel := ""
@@ -612,7 +619,7 @@ func (r *runner) snapshot(now time.Time) Snapshot {
 		}
 	}
 	snap := Snapshot{
-		history: r.history, Page: r.page, Streams: streams, Now: now, hosts: r.hosts, knownNodes: r.knownNodes,
+		history: r.history, ProgressLog: r.progressLog, Page: r.page, Streams: streams, Now: now, hosts: r.hosts, knownNodes: r.knownNodes,
 		Fleet: r.fleet, FleetID: r.fleetID, LocalNode: r.cfg.LocalNode,
 		SelectedID: r.sel.id, Session: r.cfg.Session, Manual: r.pinned(),
 		HideSidebar: r.hideSidebar, Picking: r.choice == browseRuns, PickerID: r.pickerID, PickerSort: r.pickerSort,

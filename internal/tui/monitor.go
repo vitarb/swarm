@@ -154,11 +154,12 @@ var shortcuts = [][2]string{
 	{"✦", "Generated purpose or insight"},
 	{"1–9", "Open a numbered agent"},
 	{"g", "Hide or show the sidebar while agents work"},
-	{"h", "Open run history and waits"},
+	{"b   h   t", "Open Board, open Log, or toggle Overview Board/Log"},
 	{"a", "Next question, failure or patch for review"},
 	{"r   0", "In Runs: cycle repo filter · in a run: Runs or Follow"},
-	{"HISTORY", ""},
-	{"Home", "Refresh waits and show the newest milestone"},
+	{"BOARD / HISTORY", ""},
+	{"b   h   a", "Switch Board/Log tabs · toggle Active/All in Board"},
+	{"Home", "Refresh waits, board and latest milestones"},
 	{"Enter", "Open evidence · ← → or Tab switches sources"},
 	{"AGENT", ""},
 	{"Tab   Shift+Tab", "Cycle views"},
@@ -226,6 +227,11 @@ func footer(s Snapshot, l layout, w int) string {
 			keys = append(keys, "←→ Source")
 		}
 		if !s.history.evidence {
+			if s.history.boardMode {
+				keys = append(keys, "a Active/All", "h Log")
+			} else if s.Page != nil && len(s.Page.Board) > 0 {
+				keys = append(keys, "b Board")
+			}
 			keys = append(keys, "Home Latest")
 		}
 		keys = append(keys, "PgUp/PgDn Page")
@@ -243,7 +249,11 @@ func footer(s Snapshot, l layout, w int) string {
 			keys = append(keys, "↑↓ Select", "Enter Agent")
 		}
 		if s.Page != nil {
-			keys = append(keys, "h History")
+			if len(s.Page.Board) > 0 {
+				keys = append(keys, "b Board", "h Log")
+			} else {
+				keys = append(keys, "h History")
+			}
 		}
 		if len(l.page.tiles) > l.page.size {
 			keys = append(keys, "←→ Page")

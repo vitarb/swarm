@@ -58,6 +58,7 @@ type StatusRequest struct {
 	Dir     string `json:"dir,omitempty"`
 	Session string `json:"session,omitempty"`
 	Run     string `json:"run,omitempty"`
+	View    string `json:"view,omitempty"` // "" or "full" (default), or "progress" for compact run monitoring
 }
 
 // RunInfo describes one run in compact form.
@@ -310,6 +311,9 @@ type StatusResult struct {
 	OverlapsTruncated bool                 `json:"overlaps_truncated,omitempty"`
 	UnreadMessages    []Message            `json:"unread_messages,omitempty"`
 	Board             []api.BoardEntry     `json:"board,omitempty"`
+	BoardCount        int                  `json:"board_count,omitempty"`
+	BoardSeq          uint64               `json:"board_seq,omitempty"`
+	BoardOmitted      int                  `json:"board_omitted,omitempty"`
 	Attention         []AttentionItem      `json:"attention,omitempty"`
 	Agents            []Agent              `json:"agents"`
 	Peers             []api.PeerRef        `json:"peers,omitempty"`
@@ -655,8 +659,9 @@ type Agent struct {
 	Why          string `json:"why,omitempty"`
 	RetryBlocked string `json:"retry_blocked,omitempty"` // reason a failed agent cannot be retried
 
-	Activity    *Activity          `json:"activity,omitempty"` // while it runs
-	Summary     string             `json:"summary,omitempty"`  // the start of its final answer; view "result" has all of it
+	Activity    *Activity          `json:"activity,omitempty"`     // while it runs
+	Summary     string             `json:"summary,omitempty"`      // the start of its final answer; view "result" has all of it
+	ResultReady bool               `json:"result_ready,omitempty"` // true when a final answer is stored and omitted from compact view; use inspect_agent(view:"result")
 	Patch       *Patch             `json:"patch,omitempty"`
 	Published   []string           `json:"published,omitempty"` // paths written to /publish/; view "files" reads them
 	Checks      []Check            `json:"checks,omitempty"`    // the checks run on its result
@@ -680,14 +685,16 @@ type Agent struct {
 
 // Activity is what a running agent is doing right now.
 type Activity struct {
-	Node              string `json:"node,omitempty"`
-	Phase             string `json:"phase,omitempty"` // preparing, thinking, tool, writing, waiting, ...
-	Doing             string `json:"doing,omitempty"` // its last action, one line
-	Quiet             int    `json:"quiet_seconds,omitempty"`
-	Waiting           bool   `json:"waiting,omitempty"` // blocked on its own agents or on an answer
-	ActiveTool        string `json:"active_tool,omitempty"`
-	ActiveToolSeconds int    `json:"active_tool_seconds,omitempty"`
-	ActiveToolCount   int    `json:"active_tool_count,omitempty"`
+	Node              string   `json:"node,omitempty"`
+	Phase             string   `json:"phase,omitempty"` // preparing, thinking, tool, writing, waiting, ...
+	Doing             string   `json:"doing,omitempty"` // its last action, one line
+	Quiet             int      `json:"quiet_seconds,omitempty"`
+	Waiting           bool     `json:"waiting,omitempty"` // blocked on its own agents or on an answer
+	ActiveTool        string   `json:"active_tool,omitempty"`
+	ActiveToolSeconds int      `json:"active_tool_seconds,omitempty"`
+	ActiveToolCount   int      `json:"active_tool_count,omitempty"`
+	EditedFiles       []string `json:"edited_files,omitempty"` // observed repo-relative paths recently edited (bounded sample)
+	EditCount         int      `json:"edit_count,omitempty"`   // observed successful edit operations in this attempt
 }
 
 // Patch is an agent's deliverable in brief. SHA is what apply expects.
@@ -722,6 +729,7 @@ type Message struct {
 	Track      string    `json:"track,omitempty"`
 	Supersedes string    `json:"supersedes,omitempty"`
 	Validity   string    `json:"validity,omitempty"`
+	Notified   int       `json:"notified,omitempty"`
 	Body       string    `json:"body"`
 	Time       time.Time `json:"time"`
 }
@@ -734,8 +742,9 @@ type WaitRequest struct {
 	// Run waits on one run explicitly (read-only for a Lead: any run the
 	// operator token can read, without joining it). Attempts stay pinned to
 	// their own run.
-	Run string   `json:"run,omitempty"`
-	IDs []string `json:"ids,omitempty"`
+	Run  string   `json:"run,omitempty"`
+	IDs  []string `json:"ids,omitempty"`
+	View string   `json:"view,omitempty"` // "" or "full" (default), or "progress" (skips answer artifact reads)
 	// All waits until every one of them has settled. The default returns as
 	// soon as one settles. Either way a new message, peer update, stall, or
 	// ready gate wakes the wait immediately.
@@ -764,8 +773,8 @@ type WaitResult struct {
 	Gates        []Agent          `json:"gates,omitempty"`         // held agents whose upstream inputs are ready for release
 	Stalled      []Agent          `json:"stalled,omitempty"`       // running agents quiet >= StallSeconds
 	Messages     []Message        `json:"messages,omitempty"`      // new for the Lead; answer a question with its id as reply_to
-	Board        []api.BoardEntry `json:"board,omitempty"`         // unseen active Run Blackboard entries delivered on an independent cursor
-	BoardOmitted int              `json:"board_omitted,omitempty"` // additional unseen board entries deferred beyond cap
+	Board        []api.BoardEntry `json:"board,omitempty"`         // unseen Run Blackboard updates (new entries and validity/retraction changes) on an independent cursor
+	BoardOmitted int              `json:"board_omitted,omitempty"` // older routine board entries skipped by the 16-entry bounded digest (use `swarm messages --board` to inspect all)
 	PeerUpdates  []PeerUpdateInfo `json:"peer_updates,omitempty"`  // peer member joins, focus/scope updates, promotions, or departures
 	TimedOut     bool             `json:"timed_out,omitempty"`
 	// Note says, when there was nothing to wait for, so an empty result
@@ -777,16 +786,16 @@ type WaitResult struct {
 // ("board"). ReplyTo makes it the answer to a question, which is what unblocks
 // an agent that asked one.
 type MessageRequest struct {
-	Dir         string `json:"dir,omitempty"`
-	Session     string `json:"session,omitempty"`
-	Run         string `json:"run,omitempty"`
-	To          string `json:"to"`
-	Kind        string `json:"kind,omitempty"` // note (default) or board kind: finding, warning, decision, retraction
-	Text        string `json:"text"`
-	ReplyTo     string `json:"reply_to,omitempty"`
-	Track       string `json:"track,omitempty"`        // board track scope ("" = Lead run-wide)
-	Supersedes  string `json:"supersedes,omitempty"`   // prior board message ID replaced or retracted
-	NotifyPeers bool   `json:"notify_peers,omitempty"` // with board post: also notify active eligible peers
+	Dir          string `json:"dir,omitempty"`
+	Session      string `json:"session,omitempty"`
+	Run          string `json:"run,omitempty"`
+	To           string `json:"to"`
+	Kind         string `json:"kind,omitempty"` // note (default) or board kind: finding, warning, decision, retraction
+	Text         string `json:"text"`
+	ReplyTo      string `json:"reply_to,omitempty"`
+	Track        string `json:"track,omitempty"`         // board track scope ("" = Lead run-wide)
+	Supersedes   string `json:"supersedes,omitempty"`    // prior board message ID replaced or retracted
+	NotifyActive bool   `json:"notify_active,omitempty"` // with board post: also notify active eligible attempts
 }
 
 // MessagesRequest lists recorded messages for a run (open or closed).

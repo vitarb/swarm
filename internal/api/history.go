@@ -63,7 +63,24 @@ type SummaryInput struct {
 
 type SummaryResult struct {
 	Abstained bool   `json:"abstained,omitempty"` // worker completed inference without a publishable finding
+	Malformed bool   `json:"malformed,omitempty"` // true when completion was unusable/malformed rather than an explicit [] abstention
 	ID        string `json:"id"`
 	Text      string `json:"text,omitempty"`
 	Sources   []int  `json:"sources,omitempty"` // one-based input indices
+}
+
+// SummaryFunnel tracks process-local opportunistic summary admission and
+// completion diagnostics without persisting prompts or completions.
+type SummaryFunnel struct {
+	Requested           int64 `json:"requested"`
+	SkippedNoEvidence   int64 `json:"skipped_no_evidence,omitempty"`
+	SkippedCooldown     int64 `json:"skipped_cooldown,omitempty"`
+	SkippedNoModel      int64 `json:"skipped_no_eligible_model,omitempty"`
+	SkippedEmptyExcerpt int64 `json:"skipped_empty_excerpt,omitempty"`
+	Offered             int64 `json:"offered,omitempty"`
+	Dispatched          int64 `json:"dispatched,omitempty"`
+	Abstained           int64 `json:"abstained,omitempty"`
+	Rejected            int64 `json:"rejected,omitempty"`
+	ExpiredOrPreempted  int64 `json:"expired_or_preempted,omitempty"`
+	Accepted            int64 `json:"accepted,omitempty"`
 }

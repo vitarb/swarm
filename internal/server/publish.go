@@ -112,10 +112,12 @@ func (e *Engine) publish(rs *runState, now time.Time) {
 	next.view = view
 	next.attemptView = view
 	if next.summary.BoardSeq > 0 {
+		boardIDs := boardMessageIDSet(rs.run.Messages)
 		redactedRun := *rs.run
+		redactedRun.BoardChangeSeq = nil
 		redactedMsgs := make([]model.Message, 0, len(rs.run.Messages))
 		for _, m := range rs.run.Messages {
-			if m.To == model.AddrBoard {
+			if m.To == model.AddrBoard || isLegacyBoardPeerCopy(&m.MessagePosted, boardIDs) {
 				continue
 			}
 			redactedMsgs = append(redactedMsgs, m)
@@ -169,6 +171,9 @@ func (e *Engine) live(rs *runState, now time.Time) map[model.AttemptID]api.Live 
 				seen = n.LastSeen
 			}
 			cum := rs.lastProgress[a.ID]
+			if len(cum.EditedFiles) > 0 {
+				cum.EditedFiles = slices.Clone(cum.EditedFiles)
+			}
 			if a.Lost != nil {
 				if hasCumulative(cum) {
 					put(a.ID, api.Live{Node: a.Node, Stale: true, Progress: cum, Seen: seen})
@@ -206,6 +211,8 @@ func cumulativeProgress(p api.Progress) api.Progress {
 		Usage:         p.Usage,
 		PeakMemoryMiB: p.PeakMemoryMiB,
 		CPUSeconds:    p.CPUSeconds,
+		EditedFiles:   slices.Clone(p.EditedFiles),
+		EditCount:     p.EditCount,
 	}
 }
 
@@ -214,7 +221,7 @@ func hasUsage(u model.Usage) bool {
 }
 
 func hasCumulative(p api.Progress) bool {
-	return p.Turns > 0 || p.ToolCalls > 0 || p.ToolErrors > 0 || p.PeakMemoryMiB > 0 || p.CPUSeconds > 0 || hasUsage(p.Usage)
+	return p.Turns > 0 || p.ToolCalls > 0 || p.ToolErrors > 0 || p.PeakMemoryMiB > 0 || p.CPUSeconds > 0 || p.EditCount > 0 || len(p.EditedFiles) > 0 || hasUsage(p.Usage)
 }
 
 func (next *snapshot) summarize(rs *runState, live map[model.AttemptID]api.Live, old *snapshot, now time.Time) {
@@ -405,9 +412,10 @@ func (e *Engine) EventsFor(ctx context.Context, run model.RunID, caller Caller, 
 		if caller.Attempt == "" {
 			resp.Events = s.events[after:]
 		} else {
+			boardIDs := boardEventIDSet(s.events)
 			filtered := make([]model.Event, 0, len(s.events)-int(after))
 			for _, ev := range s.events[after:] {
-				if mp, ok := ev.Body.(*model.MessagePosted); ok && mp.To == model.AddrBoard {
+				if mp, ok := ev.Body.(*model.MessagePosted); ok && (mp.To == model.AddrBoard || isLegacyBoardPeerCopy(mp, boardIDs)) {
 					continue
 				}
 				filtered = append(filtered, ev)
@@ -416,6 +424,50 @@ func (e *Engine) EventsFor(ctx context.Context, run model.RunID, caller Caller, 
 		}
 	}
 	return resp, nil
+}
+
+func boardMessageIDSet(msgs []model.Message) map[string]bool {
+	var ids map[string]bool
+	for i := range msgs {
+		if msgs[i].To == model.AddrBoard {
+			if ids == nil {
+				ids = map[string]bool{}
+			}
+			ids[msgs[i].ID] = true
+		}
+	}
+	return ids
+}
+
+func boardEventIDSet(events []model.Event) map[string]bool {
+	var ids map[string]bool
+	for i := range events {
+		if mp, ok := events[i].Body.(*model.MessagePosted); ok && mp.To == model.AddrBoard {
+			if ids == nil {
+				ids = map[string]bool{}
+			}
+			ids[mp.ID] = true
+		}
+	}
+	return ids
+}
+
+// isLegacyBoardPeerCopy identifies duplicate AddrPeers notes written by v6
+// NotifyPeers before attempt-scoped NotifyAttempts replaced them, ensuring
+// replayed historical v6 logs never leak board prose across isolated attempts.
+func isLegacyBoardPeerCopy(mp *model.MessagePosted, boardIDs map[string]bool) bool {
+	if mp == nil || len(boardIDs) == 0 || mp.To != model.AddrPeers || mp.Kind != model.MsgNote {
+		return false
+	}
+	if !strings.HasPrefix(mp.Body, "[") {
+		return false
+	}
+	closeIdx := strings.IndexByte(mp.Body, ']')
+	if closeIdx <= 1 {
+		return false
+	}
+	parts := strings.Fields(mp.Body[1:closeIdx])
+	return len(parts) == 2 && model.MessageKind(parts[0]).IsBoard() && boardIDs[parts[1]]
 }
 
 // await waits until ready holds for the feed's snapshot, wait elapses, ctx

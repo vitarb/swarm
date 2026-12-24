@@ -12,10 +12,10 @@ import (
 // height on per-agent status, never at the cost of a visible agent.
 func overviewRows(s Snapshot, sc Scrubber, w, h int) (count, stride int, hardware []string) {
 	rows := s.Page.Agents
-	hardware = hardwareLines(s, sc, w, min(h-4, max(3, h*2/5)))
+	hardware = hardwareLines(s, sc, w, min(5, min(h-4, max(3, h*2/5))))
 	available := h - len(hardware) - 2 // section heading and time axis
 	count, stride = min(len(rows), available), 1
-	if 2*len(rows)+6 <= available {
+	if 2*len(rows)+10 <= available {
 		stride = 2
 	} else if count < len(rows) && available >= 7 {
 		// When paging is unavoidable, reserve a short progress summary.
@@ -40,20 +40,18 @@ func renderOverview(s Snapshot, sc Scrubber, l layout) []string {
 			start++
 			free--
 		}
-		// Allocate by terminal geometry, not the selected row, the number of
-		// events, or whether an optional observation has arrived.
-		details := min(8, free/3)
-		if details < 3 {
-			details = 0
-		}
-		if len(s.Page.History)+len(s.Page.Waits) == 0 {
-			details = min(12, free)
+		// Allocate strictly by terminal geometry, never by the selected row,
+		// event count, or optional observations, so arrowing between running
+		// and settled workers never shifts RUN PROGRESS or the selection header.
+		details := 0
+		if free >= 8 {
+			details = min(4, free/3)
 		}
 		if details < free {
 			copy(left[start:], progressLines(s, sc, w, free-details))
 		}
 		if details > 0 {
-			copy(left[available-details:], selectionLines(s, sc, l.index, w, details))
+			copy(left[available-details:], selectionLinesFor(s, sc, l.index, w, details, len(l.page.tiles) > 0))
 		}
 	}
 	copy(left[available:], hardware)
@@ -162,6 +160,10 @@ func (sc Scrubber) agentContext(r ui.Row, add func(color, text string)) {
 }
 
 func selectionLines(s Snapshot, sc Scrubber, index, w, h int) []string {
+	return selectionLinesFor(s, sc, index, w, h, false)
+}
+
+func selectionLinesFor(s Snapshot, sc Scrubber, index, w, h int, hasLiveTiles bool) []string {
 	r := s.Page.Agents[index]
 	status := statusOf(r)
 	if n := len(r.Attempts); n > 1 {
@@ -175,10 +177,37 @@ func selectionLines(s Snapshot, sc Scrubber, index, w, h int) []string {
 			lines = append(lines, paint(col, " "+truncPlain(sc.Text(text), w-2)))
 		}
 	}
+	st := s.stream(r)
+	// When live tiles are visible beside an executing agent, omit static
+	// metadata (model@node, Parent, base) already visible on the tile/tree
+	// and prioritize current activity, observed edits, and live metrics.
+	if hasLiveTiles && r.IsExecuting() {
+		if action := rowActivity(s.Page, r, st); action != "" && action != r.Title {
+			add(status.color, action)
+		} else if r.Title != r.ID {
+			add(ansiText, r.Title)
+		}
+		if r.Activity != nil && r.Activity.EditCount > 0 {
+			editLine := quantity(r.Activity.EditCount, "edit")
+			if len(r.Activity.EditedFiles) > 0 {
+				editLine += " · " + r.Activity.EditedFiles[0]
+				if len(r.Activity.EditedFiles) > 1 {
+					editLine += fmt.Sprintf(" +%d", len(r.Activity.EditedFiles)-1)
+				}
+			}
+			add(ansiCyan, editLine)
+		}
+		for parts := focusMetrics(r, st, s.Now); len(parts) > 0; parts = parts[:len(parts)-1] {
+			if metrics := strings.Join(parts, " · "); visibleLen(metrics) <= w-2 {
+				add(ansiMuted, metrics)
+				break
+			}
+		}
+		return lines
+	}
 	if r.Title != r.ID {
 		add(ansiText, r.Title)
 	}
-	st := s.stream(r)
 	// On a done agent, Why describes the checks listed just below.
 	checkReason := r.State == string(model.StateDone) && len(r.Checks) > 0 && (r.Why != "" || r.Attention == ui.AttnCheck)
 	if !checkReason {

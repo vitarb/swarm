@@ -90,19 +90,69 @@ func appendFile(path string, b []byte) error {
 
 // lastInboxSeq is the highest seq in an inbox's JSONL file; 0 when none.
 func lastInboxSeq(dir string) uint64 {
-	f, err := os.Open(filepath.Join(dir, inboxJSONL))
-	if err != nil {
+	msgs := readInboxJSONL(dir)
+	if len(msgs) == 0 {
 		return 0
 	}
-	defer f.Close()
-	var last uint64
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 64<<20)
-	for sc.Scan() {
-		var m model.Message
-		if json.Unmarshal(sc.Bytes(), &m) == nil {
-			last = max(last, m.Seq)
+	return msgs[len(msgs)-1].Seq
+}
+
+// recoverInbox replays completed JSONL records and repairs messages.md and the
+// monotonic seq marker if a previous node process crashed between appending
+// JSONL and publishing the Markdown/seq files. That guarantees recovery never
+// acknowledges a seq to the server without a readable inbox on disk.
+func recoverInbox(dir string) uint64 {
+	msgs := readInboxJSONL(dir)
+	if len(msgs) == 0 {
+		return 0
+	}
+	last := msgs[len(msgs)-1].Seq
+	seqBytes, seqErr := os.ReadFile(filepath.Join(dir, inboxSeq))
+	markerSeq, _ := strconv.ParseUint(strings.TrimSpace(string(seqBytes)), 10, 64)
+	_, mdErr := os.Stat(filepath.Join(dir, inboxMD))
+	if seqErr != nil || markerSeq < last || mdErr != nil {
+		var b strings.Builder
+		for _, m := range msgs {
+			b.WriteString(renderMessage(m))
+		}
+		_ = os.MkdirAll(dir, 0o755)
+		if err := spool.WriteFile(filepath.Join(dir, inboxMD), []byte(b.String())); err != nil {
+			return markerSeq
+		}
+		if err := spool.WriteFile(filepath.Join(dir, inboxSeq), []byte(strconv.FormatUint(last, 10)+"\n")); err != nil {
+			return markerSeq
 		}
 	}
 	return last
+}
+
+// readInboxJSONL parses newline-terminated records from messages.jsonl,
+// deduplicated and sorted by Seq (ignoring any incomplete trailing line).
+func readInboxJSONL(dir string) []model.Message {
+	data, err := os.ReadFile(filepath.Join(dir, inboxJSONL))
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	lastNL := strings.LastIndexByte(string(data), '\n')
+	if lastNL < 0 {
+		return nil
+	}
+	bySeq := map[uint64]model.Message{}
+	sc := bufio.NewScanner(strings.NewReader(string(data[:lastNL+1])))
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		var m model.Message
+		if json.Unmarshal(sc.Bytes(), &m) == nil && m.Seq > 0 {
+			bySeq[m.Seq] = m
+		}
+	}
+	if len(bySeq) == 0 {
+		return nil
+	}
+	out := make([]model.Message, 0, len(bySeq))
+	for _, m := range bySeq {
+		out = append(out, m)
+	}
+	slices.SortFunc(out, func(x, y model.Message) int { return cmp.Compare(x.Seq, y.Seq) })
+	return out
 }

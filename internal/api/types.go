@@ -10,10 +10,10 @@ import (
 )
 
 // ProtocolVersion must match exactly between a node and the server. A node
-// with another version is refused at registration. Version 6 adds the
-// provenance-aware Run Blackboard (Assignment.Board, BoardExposure receipts,
-// and exact-scope board publications).
-const ProtocolVersion = 6
+// with another version is refused at registration. Version 7 adds structured
+// live edit telemetry (EditedFiles/EditCount), observed BoardRead metrics, and
+// attempt-scoped board notifications with an ordered placement delivery barrier.
+const ProtocolVersion = 7
 
 const (
 	// HeaderAttempt scopes a request to one attempt. A node agent sets it when
@@ -173,6 +173,8 @@ type Progress struct {
 	ActiveTool        string      `json:"active_tool,omitempty"`
 	ActiveToolSeconds int         `json:"active_tool_seconds,omitempty"`
 	ActiveToolCount   int         `json:"active_tool_count,omitempty"`
+	EditedFiles       []string    `json:"edited_files,omitempty"` // up to 8 most recently edited repo-relative paths
+	EditCount         int         `json:"edit_count,omitempty"`   // successful recognized edit operations in this attempt
 }
 
 // Node-side stages of an attempt.
@@ -288,6 +290,12 @@ type BoardEntry struct {
 	Validity     model.BoardValidity `json:"validity,omitempty"`
 	Supersedes   string              `json:"supersedes,omitempty"`
 	SupersededBy string              `json:"superseded_by,omitempty"`
+	ChangeSeq    uint64              `json:"change_seq,omitempty"`
+}
+
+// Active reports whether this board entry is still live (current, provisional, or partial).
+func (e BoardEntry) Active() bool {
+	return e.Validity == model.BoardCurrent || e.Validity == model.BoardProvisional || e.Validity == model.BoardPartial
 }
 
 // Assignment is everything a node needs to run one attempt.
@@ -775,24 +783,29 @@ type StatsRow struct {
 
 // StatsSummary holds run-level topology, recovery, and Run Blackboard metrics.
 type StatsSummary struct {
-	Runs                  int     `json:"runs"`
-	Agents                int     `json:"agents"`
-	AvgAgents             float64 `json:"avg_agents"`
-	Attempts              int     `json:"attempts"`
-	Retries               int     `json:"retries"`
-	RetryWins             int     `json:"retry_wins"`
-	Gates                 int     `json:"gates"`
-	AcceptedPartial       int     `json:"accepted_partial"`
-	Demotions             int     `json:"demotions"`
-	BoardPosts            int     `json:"board_posts,omitempty"`
-	BoardWarnings         int     `json:"board_warnings,omitempty"`
-	BoardDecisions        int     `json:"board_decisions,omitempty"`
-	BoardSuperseded       int     `json:"board_superseded,omitempty"`
-	BoardRetracted        int     `json:"board_retracted,omitempty"`
-	BoardInvalidated      int     `json:"board_invalidated,omitempty"`
-	BoardEligibleAttempts int     `json:"board_eligible_attempts,omitempty"`
-	BoardExposedAttempts  int     `json:"board_exposed_attempts,omitempty"`
-	BoardMeanBytes        int     `json:"board_mean_bytes,omitempty"`
+	Runs                  int            `json:"runs"`
+	Agents                int            `json:"agents"`
+	AvgAgents             float64        `json:"avg_agents"`
+	Attempts              int            `json:"attempts"`
+	Retries               int            `json:"retries"`
+	RetryWins             int            `json:"retry_wins"`
+	Gates                 int            `json:"gates"`
+	AcceptedPartial       int            `json:"accepted_partial"`
+	Demotions             int            `json:"demotions"`
+	BoardPosts            int            `json:"board_posts,omitempty"`
+	BoardWarnings         int            `json:"board_warnings,omitempty"`
+	BoardDecisions        int            `json:"board_decisions,omitempty"`
+	BoardSuperseded       int            `json:"board_superseded,omitempty"`
+	BoardRetracted        int            `json:"board_retracted,omitempty"`
+	BoardInvalidated      int            `json:"board_invalidated,omitempty"`
+	BoardEligibleAttempts int            `json:"board_eligible_attempts,omitempty"`
+	BoardExposedAttempts  int            `json:"board_exposed_attempts,omitempty"`
+	BoardExposedOmitted   int            `json:"board_exposed_omitted,omitempty"`
+	BoardReadInstrumented int            `json:"board_read_instrumented,omitempty"`
+	BoardReadObserved     int            `json:"board_read_observed,omitempty"`
+	BoardReadUnknown      int            `json:"board_read_unknown,omitempty"`
+	BoardMeanBytes        int            `json:"board_mean_bytes,omitempty"`
+	SummaryFunnel         *SummaryFunnel `json:"summary_funnel,omitempty"`
 }
 
 // StatsResponse is returned by GET /v1/stats.
@@ -822,15 +835,15 @@ type CancelRequest struct {
 // ---- Messages and integration --------------------------------------------
 
 type MessageRequest struct {
-	To          string            `json:"to"` // lead, parent, children, peers, board, or a task id
-	Kind        model.MessageKind `json:"kind"`
-	ReplyTo     string            `json:"reply_to,omitempty"`
-	Body        string            `json:"body,omitempty"`
-	Artifacts   []model.File      `json:"artifacts,omitempty"`
-	Track       string            `json:"track,omitempty"`        // board scope ("" = Lead run-wide; derived for workers)
-	Supersedes  string            `json:"supersedes,omitempty"`   // prior board message ID replaced or retracted
-	NotifyPeers bool              `json:"notify_peers,omitempty"` // with board post: also notify active eligible peers
-	Key         string            `json:"key,omitempty"`
+	To           string            `json:"to"` // lead, parent, children, peers, board, or a task id
+	Kind         model.MessageKind `json:"kind"`
+	ReplyTo      string            `json:"reply_to,omitempty"`
+	Body         string            `json:"body,omitempty"`
+	Artifacts    []model.File      `json:"artifacts,omitempty"`
+	Track        string            `json:"track,omitempty"`         // board scope ("" = Lead run-wide; derived for workers)
+	Supersedes   string            `json:"supersedes,omitempty"`    // prior board message ID replaced or retracted
+	NotifyActive bool              `json:"notify_active,omitempty"` // with board post: also notify active eligible attempts
+	Key          string            `json:"key,omitempty"`
 }
 
 type MessageResponse struct {
@@ -846,6 +859,7 @@ type MessageResponse struct {
 	Attempt    model.AttemptID   `json:"attempt,omitempty"`
 	Track      string            `json:"track,omitempty"`
 	Supersedes string            `json:"supersedes,omitempty"`
+	Notified   int               `json:"notified,omitempty"`
 }
 
 type AppliedRequest struct {

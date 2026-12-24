@@ -272,24 +272,32 @@ type Applied struct {
 	IntegrationApplied
 }
 
+type boardStanding struct {
+	validity     BoardValidity
+	supersededBy string
+}
+
 // Run is the folded state of one run.
 type Run struct {
-	ID          RunID              `json:"id"`
-	Spec        RunSpec            `json:"spec"`
-	Base        Base               `json:"base"`
-	Status      RunStatus          `json:"status"`
-	Created     time.Time          `json:"created"`
-	Closed      *Mark              `json:"closed,omitempty"`
-	Seq         uint64             `json:"seq"` // seq of the last applied event
-	Primary     string             `json:"primary,omitempty"`
-	Members     map[string]*Member `json:"members,omitempty"`
-	MemberOrder []string           `json:"member_order,omitempty"`
-	PeerUpdates []PeerUpdate       `json:"peer_updates,omitempty"`
-	Tasks       map[TaskID]*Task   `json:"tasks"`
-	Order       []TaskID           `json:"order"` // declaration order
-	Messages    []Message          `json:"messages,omitempty"`
-	Applied     []Applied          `json:"applied,omitempty"`
+	ID             RunID              `json:"id"`
+	Spec           RunSpec            `json:"spec"`
+	Base           Base               `json:"base"`
+	Status         RunStatus          `json:"status"`
+	Created        time.Time          `json:"created"`
+	Closed         *Mark              `json:"closed,omitempty"`
+	Seq            uint64             `json:"seq"` // seq of the last applied event
+	Primary        string             `json:"primary,omitempty"`
+	Members        map[string]*Member `json:"members,omitempty"`
+	MemberOrder    []string           `json:"member_order,omitempty"`
+	PeerUpdates    []PeerUpdate       `json:"peer_updates,omitempty"`
+	Tasks          map[TaskID]*Task   `json:"tasks"`
+	Order          []TaskID           `json:"order"` // declaration order
+	Messages       []Message          `json:"messages,omitempty"`
+	Applied        []Applied          `json:"applied,omitempty"`
+	BoardChangeSeq map[string]uint64  `json:"board_change_seq,omitempty"` // replayable last validity-transition seq per board message ID
 
-	attempts map[AttemptID]*Attempt // index over Tasks[*].Attempts
-	messages map[string]int         // message id -> index in Messages
+	attempts   map[AttemptID]*Attempt   // index over Tasks[*].Attempts
+	messages   map[string]int           // message id -> index in Messages
+	hasBoard   bool                     // true once any AddrBoard message has been folded
+	boardState map[string]boardStanding // last folded (validity, supersededBy) per board message ID
 }

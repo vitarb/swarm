@@ -69,7 +69,7 @@ var commands = []command{
 	{"status", "show active run, repo runs, members, agents, roles, flows and fleet; status ID shows one [--run ID]", runStatus},
 	{"inspect", "inspect ID [" + strings.Join(client.Views, "|") + "] [PATH] [--attempt N] [--live]", runInspect},
 	{"message", "message ID|board|leads|lead|lead:NAME|peers TEXT [--reply-to MSG]: send a note or answer a question", runMessage},
-	{"note", "note TEXT [--warning|--decision] [--supersedes ID|--retract ID] [--notify-peers]: post to the run board", runNote},
+	{"note", "note TEXT [--warning|--decision] [--supersedes ID|--retract ID] [--notify]: post to the run board", runNote},
 	{"messages", "list messages recorded on a run [--run ID] [--task ID] [--board] [--limit N]", runMessages},
 	{"ask", "ask a question and wait for the answer (inside an agent) [--to parent|lead|ID]", runAsk},
 	{"update", "update ID [--run ID]: edit or release an unstarted (blocked/held/unplaced) agent [--release|--hold] ...", runUpdate},

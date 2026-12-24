@@ -164,6 +164,9 @@ func tileMeta(r ui.Row, st *AgentStream, sc Scrubber, multiNode bool, w int, now
 	if r.Activity != nil && r.Activity.Quiet >= 5 {
 		add(fmtShortDur(time.Duration(r.Activity.Quiet)*time.Second) + " quiet")
 	}
+	if r.Activity != nil && r.Activity.EditCount > 0 {
+		add(quantity(r.Activity.EditCount, "edit"))
+	}
 	tools := r.ToolCalls
 	if st != nil {
 		tools = max(tools, st.ToolCalls)

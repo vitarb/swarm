@@ -1013,6 +1013,7 @@ func messageResponseFromEvent(ev model.Event) api.MessageResponse {
 		Attempt:    b.Attempt,
 		Track:      b.Track,
 		Supersedes: b.Supersedes,
+		Notified:   len(b.NotifyAttempts),
 	}
 }
 
@@ -1039,6 +1040,9 @@ func (e *Engine) Post(run model.RunID, c Caller, req api.MessageRequest) (api.Me
 	sender := rc.sender()
 	if req.To == model.AddrBoard || req.Kind.IsBoard() {
 		return e.postBoard(rs, rc, key, req)
+	}
+	if req.NotifyActive {
+		return api.MessageResponse{}, invalidf("notify_active is only supported for board posts")
 	}
 	if req.Kind == model.MsgAnswer {
 		if req.ReplyTo == "" {
@@ -1150,12 +1154,15 @@ func (e *Engine) postBoard(rs *runState, rc resolvedCaller, key string, req api.
 	}
 
 	// Provenance-aware deduplication BEFORE consuming the per-attempt cap.
+	// A duplicate post never re-notifies active attempts.
 	norm := normalizeBoardBody(bodyText)
 	for _, m := range rs.run.Messages {
 		if m.To == model.AddrBoard && m.From == sender && m.Attempt == attempt &&
 			m.Kind == kind && m.Track == track && m.Supersedes == req.Supersedes &&
 			normalizeBoardBody(m.Body) == norm {
-			return messageResponseFromEvent(rs.events[m.Seq-1]), nil
+			resp := messageResponseFromEvent(rs.events[m.Seq-1])
+			resp.Notified = 0
+			return resp, nil
 		}
 	}
 
@@ -1172,40 +1179,66 @@ func (e *Engine) postBoard(rs *runState, rc resolvedCaller, key string, req api.
 		}
 	}
 
+	var notifyAttempts []model.AttemptID
+	if req.NotifyActive {
+		notifyAttempts = boardNotifyTargets(rs.run, rc.task, track, isLead)
+	}
 	boardBody := &model.MessagePosted{
-		ID:         messageID(rs.run.Seq + 1),
-		From:       sender,
-		To:         model.AddrBoard,
-		Kind:       kind,
-		Body:       bodyText,
-		Attempt:    attempt,
-		Track:      track,
-		Supersedes: req.Supersedes,
+		ID:             messageID(rs.run.Seq + 1),
+		From:           sender,
+		To:             model.AddrBoard,
+		NotifyAttempts: notifyAttempts,
+		Kind:           kind,
+		Body:           bodyText,
+		Attempt:        attempt,
+		Track:          track,
+		Supersedes:     req.Supersedes,
 	}
-	evs := []model.Event{{Actor: rc.actor(), Key: key, Body: boardBody}}
-
-	// Optional single-op peer notification alongside a board post.
-	if req.NotifyPeers && !isLead && kind != model.MsgRetraction {
-		if activePeers, err := peers(rs.run, rc.task); err == nil && len(activePeers) > 0 {
-			evs = append(evs, model.Event{
-				Actor: rc.actor(),
-				Body: &model.MessagePosted{
-					ID:         messageID(rs.run.Seq + 2),
-					From:       sender,
-					To:         model.AddrPeers,
-					Recipients: activePeers,
-					Kind:       model.MsgNote,
-					Body:       fmt.Sprintf("[%s %s] %s", kind, boardBody.ID, bodyText),
-				},
-			})
-		}
-	}
-	if _, err := e.appendBatch(rs, evs); err != nil {
+	seq, err := e.write(rs, model.Event{Actor: rc.actor(), Key: key, Body: boardBody})
+	if err != nil {
 		return api.MessageResponse{}, err
 	}
-	e.commit()
-	boardSeq := rs.run.Seq - uint64(len(evs)-1)
-	return messageResponseFromEvent(rs.events[boardSeq-1]), nil
+	return messageResponseFromEvent(rs.events[seq-1]), nil
+}
+
+// boardNotifyTargets resolves the governing running or placed attempts that
+// should receive an attempt-scoped inbox delivery for a board post.
+// Worker posts stay strictly within EligiblePeers (matching Parent, By, Track,
+// Stage); Lead posts follow Board scope (matching track or run-wide across all
+// non-isolated, non-check agent tasks).
+func boardNotifyTargets(run *model.Run, senderTask model.TaskID, track string, isLead bool) []model.AttemptID {
+	eligibleAttempt := func(t *model.Task) (model.AttemptID, bool) {
+		if t == nil || t.Spec.Kind != model.KindAgent || t.Spec.Isolated || t.Cancelled != nil {
+			return "", false
+		}
+		ga := t.GoverningAttempt()
+		if ga == nil || ga.Lost != nil || MustStop(run, ga) {
+			return "", false
+		}
+		if ga.Phase != model.PhaseRunning && ga.Phase != model.PhasePlaced {
+			return "", false
+		}
+		return ga.ID, true
+	}
+	var out []model.AttemptID
+	if !isLead {
+		for _, pt := range run.EligiblePeers(senderTask, true) {
+			if aid, ok := eligibleAttempt(pt); ok {
+				out = append(out, aid)
+			}
+		}
+		return out
+	}
+	for _, tid := range run.Order {
+		t := run.Tasks[tid]
+		if track != "" && t.Spec.Track != track {
+			continue
+		}
+		if aid, ok := eligibleAttempt(t); ok {
+			out = append(out, aid)
+		}
+	}
+	return out
 }
 
 // Applied records that a member applied a patch to a specific checkout.

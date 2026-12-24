@@ -39,6 +39,7 @@ type Snapshot struct {
 	Runs            []api.RunSummary
 	Help            bool
 	history         historySelection
+	ProgressLog     bool // when true, Overview progress shows RUN LOG even if Board has active entries
 	ShowFault       bool
 	MessageID       string
 	ItemID          string
@@ -316,6 +317,8 @@ func renderTopBar(s Snapshot, opts Options, sc Scrubber, w int, stats runStats, 
 		title = "SWARM RUNS"
 	case s.history.evidence:
 		title = "SWARM EVIDENCE"
+	case s.history.open && s.history.boardMode:
+		title = "SWARM BOARD"
 	case s.history.open:
 		title = "SWARM HISTORY"
 	case s.PinnedID != "":

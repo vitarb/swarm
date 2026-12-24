@@ -20,67 +20,79 @@ import (
 // unacknowledged peer updates, scope overlaps, unread messages, agents, roles,
 // flows, and fleet capacity (or peers & delegation budget in attempt mode).
 func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, error) {
-	views, err := s.refreshAllowEmpty(ctx)
+	progressOnly, err := parseProjectionView(r.View)
 	if err != nil {
-		return nil, s.serverErr(err)
+		return nil, err
 	}
 	cfg, err := s.effectiveConfig()
 	if err != nil {
 		return nil, err
 	}
-
 	cur := s.loadSessionCursors()
 
-	// Determine active run id and focused run. An explicitly joined run takes
-	// precedence over any local ActiveRun.
-	var activeID model.RunID
-	if s.attempt == nil {
-		if cur.JoinedRun != "" {
-			for _, v := range views {
-				if v.Run.ID == cur.JoinedRun {
-					activeID = cur.JoinedRun
-					break
-				}
-			}
-		}
-		if activeID == "" && cur.ActiveRun != "" {
-			for _, v := range views {
-				if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
-					activeID = cur.ActiveRun
-					break
-				}
-			}
-		}
-		if activeID == "" {
-			for _, v := range slices.Backward(views) {
-				if v.Run.Status == model.StatusOpen {
-					activeID = v.Run.ID
-					break
-				}
-			}
-		}
-	}
-
+	var views []*api.RunView
 	var focused *api.RunView
-	switch {
-	case r.Run != "":
-		// An explicitly named run is read-only: it resolves across sessions
-		// (like top --run) without joining, cursors or membership untouched.
-		focused, err = s.findRunReadOnly(ctx, views, model.RunID(r.Run))
+	var activeID model.RunID
+
+	// Fast path for explicit named run in progress view: avoid fetching all
+	// session runs when only one run's compact progress is requested.
+	if progressOnly && r.Run != "" && s.attempt == nil {
+		focused, err = s.findRunReadOnly(ctx, nil, model.RunID(r.Run))
 		if err != nil {
 			return nil, err
 		}
-	case s.attempt != nil && len(views) > 0:
-		focused = views[0]
-	case activeID != "":
-		for _, v := range views {
-			if v.Run.ID == activeID {
-				focused = v
-				break
+	} else {
+		views, err = s.refreshAllowEmpty(ctx)
+		if err != nil {
+			return nil, s.serverErr(err)
+		}
+		// Determine active run id and focused run. An explicitly joined run takes
+		// precedence over any local ActiveRun.
+		if s.attempt == nil {
+			if cur.JoinedRun != "" {
+				for _, v := range views {
+					if v.Run.ID == cur.JoinedRun {
+						activeID = cur.JoinedRun
+						break
+					}
+				}
+			}
+			if activeID == "" && cur.ActiveRun != "" {
+				for _, v := range views {
+					if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
+						activeID = cur.ActiveRun
+						break
+					}
+				}
+			}
+			if activeID == "" {
+				for _, v := range slices.Backward(views) {
+					if v.Run.Status == model.StatusOpen {
+						activeID = v.Run.ID
+						break
+					}
+				}
 			}
 		}
-	case len(views) > 0:
-		focused = views[len(views)-1]
+
+		switch {
+		case r.Run != "":
+			focused, err = s.findRunReadOnly(ctx, views, model.RunID(r.Run))
+			if err != nil {
+				return nil, err
+			}
+		case s.attempt != nil && len(views) > 0:
+			focused = views[0]
+		case activeID != "":
+			for _, v := range views {
+				if v.Run.ID == activeID {
+					focused = v
+					break
+				}
+			}
+		case len(views) > 0:
+			focused = views[len(views)-1]
+		}
 	}
 
 	res := &StatusResult{
@@ -89,13 +101,15 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		Agents:  []Agent{},
 	}
 
-	// OpenRuns summarizes all open runs on this session (plus joined run).
-	for _, v := range views {
-		if v.Run.Status != model.StatusOpen {
-			continue
+	if !progressOnly {
+		// OpenRuns summarizes all open runs on this session (plus joined run).
+		for _, v := range views {
+			if v.Run.Status != model.StatusOpen {
+				continue
+			}
+			summary := openRunSummaryOf(v, v.Run.ID == activeID, v.Run.ID == cur.JoinedRun)
+			res.OpenRuns = append(res.OpenRuns, summary)
 		}
-		summary := openRunSummaryOf(v, v.Run.ID == activeID, v.Run.ID == cur.JoinedRun)
-		res.OpenRuns = append(res.OpenRuns, summary)
 	}
 
 	now := s.now()
@@ -103,14 +117,25 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		op := s.readOpContext(focused, cfg)
 		info := runInfoOf(focused)
 		res.Run = &info
-		res.Members = memberInfos(focused, op.memberID, now)
+		if !progressOnly || len(focused.Run.ActiveMembers()) > 1 {
+			res.Members = memberInfos(focused, op.memberID, now)
+		}
 		for _, ag := range project(focused, nil, op.actor, s.checkoutID, now, s.hints) {
 			if s.visible(focused, model.TaskID(ag.ID)) {
+				if progressOnly {
+					ag = compactAgent(focused.Run, ag, false)
+				}
 				res.Agents = append(res.Agents, ag)
 			}
 		}
 		if s.attempt == nil {
-			res.Board = boardEntriesOf(focused.Run, true, 16)
+			res.BoardCount, res.BoardSeq = focused.Run.ActiveBoardSummary()
+			allActive := boardEntriesOf(focused.Run, true, 0)
+			if len(allActive) > 16 {
+				res.BoardOmitted = len(allActive) - 16
+				allActive = allActive[len(allActive)-16:]
+			}
+			res.Board = allActive
 			for _, item := range focused.Run.LeadAttention() {
 				ai := AttentionItem{
 					Kind:  item.Kind,
@@ -135,6 +160,13 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 				}
 			}
 		}
+	}
+
+	if progressOnly {
+		if w := s.clientDriftWarning(); w != "" {
+			res.Warnings = append(res.Warnings, w)
+		}
+		return res, nil
 	}
 
 	// Roles, flows, peers, fleet, and cross-worktree/cluster discovery.
@@ -232,6 +264,64 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		}
 	}
 	return res, nil
+}
+
+func parseProjectionView(view string) (progressOnly bool, err error) {
+	switch strings.ToLower(strings.TrimSpace(view)) {
+	case "", "full":
+		return false, nil
+	case "progress":
+		return true, nil
+	default:
+		return false, fmt.Errorf("unknown view %q (want \"full\" or \"progress\")", view)
+	}
+}
+
+// compactAgent strips high-volume non-actionable fields for view:"progress"
+// while keeping state, timing, activity, patch SHA, checks, gates, and errors.
+// When omitEditPaths is true (used in Wait), raw EditedFiles paths are omitted
+// while EditCount remains visible.
+func compactAgent(run *model.Run, ag Agent, omitEditPaths bool) Agent {
+	ag.Title = ""
+	ag.Role = ""
+	ag.By = ""
+	ag.LastAuthor = ""
+	ag.EffectiveBase = ""
+	ag.Harness = ""
+	ag.Model = ""
+	ag.Models = nil
+	ag.ResolvedModel = ""
+	ag.Effort = ""
+	ag.From = nil
+	ag.Ref = nil
+	ag.OptionalRef = nil
+	ag.Published = nil
+	ag.AppliedIn = nil
+	if !ag.ReadyGate {
+		ag.ProposedBy = ""
+		ag.SpecRev = 0
+	}
+	if ag.State != string(model.StatePending) && ag.State != string(model.StateBlocked) {
+		ag.PlacementReason = ""
+	}
+	if ag.Patch != nil {
+		cp := *ag.Patch
+		cp.Paths = nil
+		ag.Patch = &cp
+	}
+	if ag.Activity != nil && omitEditPaths && len(ag.Activity.EditedFiles) > 0 {
+		cp := *ag.Activity
+		cp.EditedFiles = nil
+		ag.Activity = &cp
+	}
+	if ag.Settled && ag.Summary == "" && run != nil {
+		if t := run.Tasks[model.TaskID(ag.ID)]; t != nil {
+			if a := run.Deciding(t); a != nil && a.Result != nil && a.Result.Result != "" {
+				ag.ResultReady = true
+			}
+		}
+	}
+	return ag
 }
 
 // filterAlertsForRun scopes status alert banners to models active in the
@@ -740,13 +830,13 @@ func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, erro
 		}
 	}
 	resp, err := op.api.PostMessage(ctx, run, api.MessageRequest{
-		To:          to,
-		Kind:        kind,
-		ReplyTo:     r.ReplyTo,
-		Body:        r.Text,
-		Track:       r.Track,
-		Supersedes:  r.Supersedes,
-		NotifyPeers: r.NotifyPeers,
+		To:           to,
+		Kind:         kind,
+		ReplyTo:      r.ReplyTo,
+		Body:         r.Text,
+		Track:        r.Track,
+		Supersedes:   r.Supersedes,
+		NotifyActive: r.NotifyActive,
 	})
 	if err != nil {
 		return nil, explain(err, r.To)
@@ -784,6 +874,7 @@ func (s *Session) Message(ctx context.Context, r MessageRequest) (*Message, erro
 		Attempt:    string(resp.Attempt),
 		Track:      resp.Track,
 		Supersedes: resp.Supersedes,
+		Notified:   resp.Notified,
 		Body:       respBody,
 		Time:       respTime,
 	}, nil

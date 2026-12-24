@@ -14,10 +14,11 @@ import (
 // Hold the bounded list the reader opened. The watch and live streams keep
 // moving, even if the selected event has since fallen out of the window.
 type historySelection struct {
-	open, evidence, boardOnly bool
-	items                     []api.Milestone
-	index, source             int
-	previous                  selection
+	open, evidence, boardMode, boardAll, initialized bool
+	items                                            []api.Milestone
+	boardKeys                                        map[string]string // messageID -> "changeSeq:validity:supersededBy"
+	index, source                                    int
+	previous                                         selection
 }
 
 func isBoardKind(k string) bool {
@@ -48,17 +49,29 @@ func historyItems(p *ui.Page, scrub bool) []api.Milestone {
 	return out
 }
 
-func boardHistoryRows(p *ui.Page, scrub bool) []api.Milestone {
+func boardHistoryRows(p *ui.Page, scrub, includeAll bool) []api.Milestone {
 	if p == nil || len(p.Board) == 0 {
 		return nil
 	}
 	out := make([]api.Milestone, 0, len(p.Board))
 	for i := len(p.Board) - 1; i >= 0; i-- {
 		b := p.Board[i]
-		text := fmt.Sprintf("%s: %s", b.From, strings.Split(b.Body, "\n")[0])
-		if b.Validity != "" && b.Validity != model.BoardCurrent {
-			text = fmt.Sprintf("%s [%s]: %s", b.From, b.Validity, strings.Split(b.Body, "\n")[0])
+		if !includeAll && !b.Active() {
+			continue
 		}
+		who := b.From
+		if b.Track != "" {
+			who += "·" + b.Track
+		}
+		if b.Validity != "" && b.Validity != model.BoardCurrent {
+			who += " [" + string(b.Validity) + "]"
+		}
+		if b.SupersededBy != "" {
+			who += " → " + b.SupersededBy
+		} else if b.Supersedes != "" {
+			who += " ↺ " + b.Supersedes
+		}
+		text := fmt.Sprintf("%s: %s", who, strings.Split(b.Body, "\n")[0])
 		if scrub {
 			text = fmt.Sprintf("%s posted a %s (hidden in presentation mode)", b.From, b.Kind)
 		}
@@ -77,6 +90,17 @@ func boardHistoryRows(p *ui.Page, scrub bool) []api.Milestone {
 	return out
 }
 
+func boardStateSnapshot(p *ui.Page) map[string]string {
+	if p == nil || len(p.Board) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(p.Board))
+	for _, b := range p.Board {
+		m[b.ID] = fmt.Sprintf("%d:%s:%s", max(b.Seq, b.ChangeSeq), b.Validity, b.SupersededBy)
+	}
+	return m
+}
+
 // Waits are a snapshot of current blockers, not timestamped events.
 func historyRows(p *ui.Page, scrub bool) []api.Milestone {
 	items := historyItems(p, scrub)
@@ -88,6 +112,26 @@ func historyRows(p *ui.Page, scrub bool) []api.Milestone {
 
 // An insight may arrive after newer events and share a factual event's seq.
 func (h historySelection) updates(p *ui.Page, scrub bool) string {
+	if h.boardMode {
+		filterLabel := "Active"
+		if h.boardAll {
+			filterLabel = "All"
+		}
+		if p == nil {
+			return filterLabel
+		}
+		live := boardStateSnapshot(p)
+		changed := 0
+		for id, sig := range live {
+			if h.boardKeys[id] != sig {
+				changed++
+			}
+		}
+		if changed > 0 {
+			return fmt.Sprintf("%s · %d updated · Home refresh", filterLabel, changed)
+		}
+		return fmt.Sprintf("%s · %d/%d active · a filter · h Log", filterLabel, p.BoardActive, len(p.Board))
+	}
 	type key struct {
 		seq  uint64
 		kind string
@@ -167,7 +211,17 @@ func historyLabel(m api.Milestone) rowStatus {
 // Both the row preview and the opened evidence use the same source cursor.
 func (r *runner) moveHistory(k key, s Snapshot, l layout, w int) {
 	h := &r.history
-	if k == 27 || k == 'h' || k == 'H' {
+	reload := func() {
+		h.initialized = true
+		if h.boardMode {
+			h.items = boardHistoryRows(s.Page, r.cfg.Options.Scrub, h.boardAll)
+			h.boardKeys = boardStateSnapshot(s.Page)
+		} else {
+			h.items = historyRows(s.Page, r.cfg.Options.Scrub)
+		}
+		h.index, h.source = 0, 0
+	}
+	if k == 27 {
 		r.sel = h.previous
 		if h.evidence {
 			h.evidence = false
@@ -177,23 +231,41 @@ func (r *runner) moveHistory(k key, s Snapshot, l layout, w int) {
 		}
 		return
 	}
-	if k == 'd' && !h.evidence {
-		h.boardOnly = !h.boardOnly
-		if h.boardOnly {
-			h.items = boardHistoryRows(s.Page, r.cfg.Options.Scrub)
-		} else {
-			h.items = historyRows(s.Page, r.cfg.Options.Scrub)
+	if k == 'h' || k == 'H' {
+		if h.evidence {
+			r.sel = h.previous
+			h.evidence = false
+			notify(r.logsWake)
+			return
 		}
-		h.index, h.source = 0, 0
+		if !h.boardMode {
+			r.sel = h.previous
+			*h = historySelection{}
+			return
+		}
+		h.boardMode = false
+		reload()
+		return
+	}
+	if (k == 'b' || k == 'B') && !h.evidence {
+		if h.boardMode {
+			r.sel = h.previous
+			*h = historySelection{}
+			return
+		}
+		if s.Page != nil && len(s.Page.Board) > 0 {
+			h.boardMode = true
+			reload()
+		}
+		return
+	}
+	if (k == 'a' || k == 'A') && h.boardMode && !h.evidence {
+		h.boardAll = !h.boardAll
+		reload()
 		return
 	}
 	if k == keyHome && !h.evidence {
-		if h.boardOnly {
-			h.items = boardHistoryRows(s.Page, r.cfg.Options.Scrub)
-		} else {
-			h.items = historyRows(s.Page, r.cfg.Options.Scrub)
-		}
-		h.index, h.source = 0, 0
+		reload()
 	}
 	m, _ := h.current()
 	switch k {
@@ -326,6 +398,14 @@ func attemptLabel(r ui.Row, id string) string {
 func historyLines(s Snapshot, sc Scrubber, w, height int) []string {
 	h := s.history
 	if len(h.items) == 0 {
+		if h.boardMode {
+			hdr := section("BOARD  0/0", h.updates(s.Page, sc.Enabled), w)
+			msg := " No active board entries · press a for All or h for Log"
+			if h.boardAll {
+				msg = " No board entries recorded yet · press h for Log"
+			}
+			return []string{hdr, paint(ansiMuted, truncPlain(msg, w))}
+		}
 		return []string{paint(ansiMuted, " No milestones yet")}
 	}
 	capacity := historyCapacity(height)
@@ -334,7 +414,11 @@ func historyLines(s Snapshot, sc Scrubber, w, height int) []string {
 	var detail string
 	var titleShown bool
 	if height > 1 {
-		lines = append(lines, section(fmt.Sprintf("HISTORY  %d/%d", h.index+1, len(h.items)), h.updates(s.Page, sc.Enabled), w))
+		prefix := "HISTORY"
+		if h.boardMode {
+			prefix = "BOARD"
+		}
+		lines = append(lines, section(fmt.Sprintf("%s  %d/%d", prefix, h.index+1, len(h.items)), h.updates(s.Page, sc.Enabled), w))
 	}
 	for i := start; i < min(start+capacity, len(h.items)); i++ {
 		m := h.items[i]

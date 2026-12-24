@@ -93,12 +93,21 @@ func timeline(s Snapshot, sc Scrubber, idx, w, count, stride int) []string {
 		prefix := key + paint(ansiBlue, tree[i].branch) + paint(status.color, status.glyph+" ")
 		offset := visibleLen(prefix)
 		label := sc.Text(r.ID)
-		if stride == 1 && r.Unblocks > 0 {
-			hint := fmt.Sprintf("→%d", r.Unblocks)
-			if visibleLen(status.label+" "+hint) < stateW {
-				status.label += " " + hint
-			} else if visibleLen(label+hint) < nameW-offset {
-				label += hint
+		if stride == 1 {
+			// Prioritize anomaly badges (?1, !2, ↺2) ahead of unblock hints on stride=1.
+			if badge, _ := rowAnomalyBadge(r); badge != "" {
+				if visibleLen(status.label+" "+badge) < stateW {
+					status.label += " " + badge
+				} else if visibleLen(label+" "+badge) < nameW-offset {
+					label += " " + badge
+				}
+			} else if r.Unblocks > 0 {
+				hint := fmt.Sprintf("→%d", r.Unblocks)
+				if visibleLen(status.label+" "+hint) < stateW {
+					status.label += " " + hint
+				} else if visibleLen(label+hint) < nameW-offset {
+					label += hint
+				}
 			}
 		}
 		name := prefix + paint(col, fitPlain(label, nameW-offset-1)) + " "

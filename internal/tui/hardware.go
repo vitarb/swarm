@@ -110,7 +110,7 @@ func hardwareLines(s Snapshot, sc Scrubber, w, h int) []string {
 				marker, col = "› ", ansiBold+ansiBright
 			}
 		}
-		if !s.Fleet && len(nodes) == 1 && h >= 5 && n.Host != nil && n.State != api.NodeOffline {
+		if !s.Fleet && len(nodes) == 1 && h >= 6 && n.Host != nil && n.State != api.NodeOffline {
 			// A single host has room for CPU and RAM meters in place of
 			// the inline percentages needed when comparing hosts.
 			host := n.Host

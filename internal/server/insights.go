@@ -226,6 +226,8 @@ func (e *Engine) Insights(days int) api.InsightsResponse {
 	findings = append(findings, e.detectTimeouts(winObs, now)...)
 	findings = append(findings, e.detectThroughputDrift(winObs, windowStart, now)...)
 	findings = append(findings, e.detectRetryAndErrorHotspots(winObs, now)...)
+	findings = append(findings, e.detectBoardUnreadExposure(winObs)...)
+	findings = append(findings, e.detectBoardStaleExposure(winObs)...)
 	findings = append(findings, e.detectConfigAndRunHygiene(now)...)
 
 	slices.SortFunc(findings, compareFindings)
@@ -917,7 +919,7 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 					Attempt: o.key.attempt,
 					Node:    string(o.node),
 					Model:   o.model,
-					Detail:  fmt.Sprintf("timeout after %.0fs (stage=%s, class=%s)", o.wallS, o.stage, o.timeoutClass),
+					Detail:  formatTimeoutEvidence(o, fmt.Sprintf("stage=%s, class=%s", o.stage, o.timeoutClass)),
 				})
 			}
 		}
@@ -967,6 +969,15 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 		if stageLabel == "" {
 			stageLabel = "default"
 		}
+		causeSummary, causeRec := timeoutCausalAttribution(tos)
+		coverage := fmt.Sprintf("%d/%d attempts timed out across %d run(s); scratch/canary attempts excluded", len(tos), len(all), len(trigRuns))
+		if causeSummary != "" {
+			coverage += "; " + causeSummary
+		}
+		rec := fmt.Sprintf("Avoid stacking heavy %s slices on %s %s:%s, reduce per-node concurrency, or route to a faster candidate.", stageLabel, k.node, k.harness, k.model)
+		if causeRec != "" {
+			rec = causeRec + " " + rec
+		}
 		out = append(out, api.InsightFinding{
 			ID:               fmt.Sprintf("timeout_incident:%s:%s:%s:%s", k.node, k.harness, k.model, stageLabel),
 			Category:         "timeout_incident",
@@ -975,9 +986,9 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 			Evidence:         evs,
 			EvidenceRuns:     len(trigRuns),
 			EvidenceAttempts: len(tos),
-			SampleCoverage:   fmt.Sprintf("%d/%d attempts timed out across %d run(s); scratch/canary attempts excluded", len(tos), len(all), len(trigRuns)),
+			SampleCoverage:   coverage,
 			Caveat:           "Incident alert fires on >=2 timeouts even within one run; already-improved or low-rate (<15%) patterns stay warn/info so active incidents stay visible.",
-			Recommendation:   fmt.Sprintf("Avoid stacking heavy %s slices on %s %s:%s, reduce per-node concurrency, or route to a faster candidate.", stageLabel, k.node, k.harness, k.model),
+			Recommendation:   rec,
 			ConfigSource:     "node",
 			FollowUpStatus:   followUp,
 		})
@@ -1039,7 +1050,7 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 				Attempt: o.key.attempt,
 				Node:    string(o.node),
 				Model:   o.model,
-				Detail:  fmt.Sprintf("timeout after %.0fs (%s/%s)", o.wallS, k.workloadClass, k.timeoutClass),
+				Detail:  formatTimeoutEvidence(o, fmt.Sprintf("%s/%s", k.workloadClass, k.timeoutClass)),
 			})
 		}
 		runMap := map[model.RunID]*runOutcome{}
@@ -1060,6 +1071,15 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 		for _, ro := range runMap {
 			outcomes = append(outcomes, *ro)
 		}
+		causeSummary, causeRec := timeoutCausalAttribution(tos)
+		coverage := fmt.Sprintf("%d timeouts / %d comparable attempts across %d independent runs (scratch/canary excluded)", len(tos), len(all), len(trigRuns))
+		if causeSummary != "" {
+			coverage += "; " + causeSummary
+		}
+		rec := causeRec
+		if rec == "" {
+			rec = fmt.Sprintf("Inspect timeout evidence on %s %s:%s (%s) before raising timeouts or lowering [node.model.%q] max_concurrent.", k.node, k.harness, k.model, k.workloadClass, k.model)
+		}
 		out = append(out, api.InsightFinding{
 			ID:               fmt.Sprintf("timeout_regression:%s:%s:%s:%s:%s", k.node, k.harness, k.model, k.workloadClass, k.timeoutClass),
 			Category:         "timeout_regression",
@@ -1068,14 +1088,235 @@ func (e *Engine) detectTimeouts(winObs []*attemptObs, now time.Time) []api.Insig
 			Evidence:         evs,
 			EvidenceRuns:     len(trigRuns),
 			EvidenceAttempts: len(tos),
-			SampleCoverage:   fmt.Sprintf("%d timeouts / %d comparable attempts across %d independent runs (scratch/canary excluded)", len(tos), len(all), len(trigRuns)),
-			Caveat:           "Grouped strictly by (workload_class, timeout_class); scratch and canary probes are excluded.",
-			Recommendation:   fmt.Sprintf("Increase timeout budget, lower [node.model.%q] max_concurrent on %s, or prefer a faster model for %s tasks.", k.model, k.node, k.workloadClass),
+			SampleCoverage:   coverage,
+			Caveat:           "Grouped strictly by (workload_class, timeout_class); scratch and canary probes are excluded. Tool-time ratios are only calculated when tool_timing_complete=true.",
+			Recommendation:   rec,
 			ConfigSource:     "node",
 			FollowUpStatus:   computeFollowUp(outcomes, now),
 		})
 	}
 	return out
+}
+
+func formatTimeoutEvidence(o *attemptObs, tag string) string {
+	parts := []string{fmt.Sprintf("timeout after %.0fs (%s, attempt #%d)", o.wallS, tag, o.attemptN)}
+	if o.firstEventMS != nil && *o.firstEventMS > 0 {
+		parts = append(parts, fmt.Sprintf("first_event=%.1fs", float64(*o.firstEventMS)/1000.0))
+	}
+	if o.hasAgentTiming {
+		if o.toolTimingComplete && o.hasToolTiming {
+			parts = append(parts, fmt.Sprintf("agent=%.0fs tool=%.0fs (%.0f%%)", o.agentS, o.toolS, 100*o.toolS/max(1.0, o.agentS)))
+		} else {
+			parts = append(parts, fmt.Sprintf("agent=%.0fs tool_timing=incomplete", o.agentS))
+		}
+	}
+	if o.toolCalls > 0 || o.toolErrors > 0 {
+		parts = append(parts, fmt.Sprintf("tools=%d err=%d", o.toolCalls, o.toolErrors))
+	}
+	if o.partial {
+		parts = append(parts, "partial_telemetry")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func timeoutCausalAttribution(tos []*attemptObs) (summary, rec string) {
+	var startupSilent, toolBound, errorChurn, modelBound, incomplete int
+	for _, o := range tos {
+		if o.firstEventMS != nil && *o.firstEventMS >= 30_000 && o.toolCalls <= 1 {
+			startupSilent++
+			continue
+		}
+		if o.toolErrors >= 3 {
+			errorChurn++
+		}
+		if o.toolTimingComplete && o.hasAgentTiming && o.hasToolTiming && o.agentS > 0 {
+			ratio := o.toolS / o.agentS
+			switch {
+			case ratio >= 0.60:
+				toolBound++
+			case ratio <= 0.25:
+				modelBound++
+			}
+		} else {
+			incomplete++
+		}
+	}
+	var buckets []string
+	if startupSilent > 0 {
+		buckets = append(buckets, fmt.Sprintf("%d startup-silence", startupSilent))
+	}
+	if toolBound > 0 {
+		buckets = append(buckets, fmt.Sprintf("%d tool-bound", toolBound))
+	}
+	if errorChurn > 0 {
+		buckets = append(buckets, fmt.Sprintf("%d tool-error-churn", errorChurn))
+	}
+	if modelBound > 0 {
+		buckets = append(buckets, fmt.Sprintf("%d model-throughput-bound", modelBound))
+	}
+	if incomplete > 0 {
+		buckets = append(buckets, fmt.Sprintf("%d incomplete-timing", incomplete))
+	}
+	if len(buckets) > 0 {
+		summary = "causal breakdown: " + strings.Join(buckets, ", ")
+	}
+	switch {
+	case startupSilent >= len(tos)/2 && startupSilent > 0:
+		rec = "Investigate harness startup latency or local inference readiness before adjusting task timeouts."
+	case toolBound >= len(tos)/2 && toolBound > 0:
+		rec = "Most measured agent time was spent inside tools; inspect long build/test commands and narrow sandbox verification."
+	case errorChurn >= len(tos)/2 && errorChurn > 0:
+		rec = "Repeated tool errors preceded timeouts; inspect failing commands and clarify task instructions."
+	case modelBound >= len(tos)/2 && modelBound > 0:
+		rec = "Little time was spent in tools relative to agent duration; examine model throughput, concurrency, and task decomposition."
+	case incomplete == len(tos):
+		rec = "Timing telemetry was incomplete across timed-out attempts; inspect agent logs directly for attribution."
+	}
+	return summary, rec
+}
+
+// ---- Detector 6: board_unread_exposure & board_stale_exposure -------------
+
+func (e *Engine) detectBoardUnreadExposure(winObs []*attemptObs) []api.InsightFinding {
+	type key struct {
+		harness       string
+		model         string
+		workloadClass string
+	}
+	grouped := map[key][]*attemptObs{}
+	for _, o := range winObs {
+		if o.scratch || o.canary || o.infraError || !o.hasBoardExposure || o.boardExposedCount == 0 || o.boardRead == nil {
+			continue
+		}
+		k := key{harness: o.harness, model: o.model, workloadClass: o.workloadClass}
+		grouped[k] = append(grouped[k], o)
+	}
+	keys := slices.Collect(maps.Keys(grouped))
+	slices.SortFunc(keys, func(a, b key) int {
+		// Prioritize downstream acceptance tasks first.
+		aAcc, bAcc := a.workloadClass == "accept", b.workloadClass == "accept"
+		if aAcc != bAcc {
+			if aAcc {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.harness, b.harness), cmp.Compare(a.model, b.model), cmp.Compare(a.workloadClass, b.workloadClass))
+	})
+	var out []api.InsightFinding
+	for _, k := range keys {
+		all := grouped[k]
+		if len(all) < 8 {
+			continue
+		}
+		runs := map[model.RunID]bool{}
+		var unread []*attemptObs
+		unreadDecisions := 0
+		for _, o := range all {
+			runs[o.key.run] = true
+			if !*o.boardRead {
+				unread = append(unread, o)
+				if o.boardHasDecisionOrWarn {
+					unreadDecisions++
+				}
+			}
+		}
+		if len(runs) < 3 {
+			continue
+		}
+		readRate := float64(len(all)-len(unread)) / float64(len(all))
+		if readRate >= 0.25 {
+			continue
+		}
+		var evs []api.InsightEvidence
+		for _, o := range unread {
+			if len(evs) >= maxEvidenceCitations {
+				break
+			}
+			evs = append(evs, api.InsightEvidence{
+				Run:     o.key.run,
+				Attempt: o.key.attempt,
+				Node:    string(o.node),
+				Model:   o.model,
+				Detail:  fmt.Sprintf("%d board entries (%d B) materialized without observed read", o.boardExposedCount, o.boardExposedBytes),
+			})
+		}
+		decNote := ""
+		if unreadDecisions > 0 {
+			decNote = fmt.Sprintf(" (%d included Lead decisions or warnings)", unreadDecisions)
+		}
+		out = append(out, api.InsightFinding{
+			ID:               fmt.Sprintf("board_unread_exposure:%s:%s:%s", k.harness, k.model, k.workloadClass),
+			Category:         "board_unread_exposure",
+			Severity:         "info",
+			Summary:          fmt.Sprintf("%d of %d %s attempts on %s:%s received /inputs/_board.md without an observed read%s", len(unread), len(all), k.workloadClass, k.harness, k.model, decNote),
+			Evidence:         evs,
+			EvidenceRuns:     len(runs),
+			EvidenceAttempts: len(unread),
+			SampleCoverage:   fmt.Sprintf("%.0f%% observed read rate across %d instrumented exposures in %d runs (unknown/partial telemetry and infra errors excluded)", readRate*100, len(all), len(runs)),
+			Caveat:           "Measures recognized read-tool and direct shell reads of /inputs/_board.md; indirect scripts or unrecognized tools are unobserved.",
+			Recommendation:   fmt.Sprintf("Review %s prompt orientation and read-tool coverage on %s:%s before expanding Board exposure.", k.workloadClass, k.harness, k.model),
+			ConfigSource:     "flow",
+		})
+	}
+	return out
+}
+
+func (e *Engine) detectBoardStaleExposure(winObs []*attemptObs) []api.InsightFinding {
+	var stale []*attemptObs
+	runs := map[model.RunID]bool{}
+	acceptCount := 0
+	for _, o := range winObs {
+		if o.scratch || o.canary || o.boardStaleExposureCount == 0 {
+			continue
+		}
+		stale = append(stale, o)
+		runs[o.key.run] = true
+		if o.workloadClass == "accept" {
+			acceptCount++
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	sev := "info"
+	if len(runs) >= 2 || acceptCount >= 2 {
+		sev = "warn"
+	}
+	var evs []api.InsightEvidence
+	for _, o := range stale {
+		if len(evs) >= maxEvidenceCitations {
+			break
+		}
+		srcInfo := ""
+		if len(o.boardStaleSources) > 0 {
+			parts := make([]string, len(o.boardStaleSources))
+			for i, a := range o.boardStaleSources {
+				parts[i] = string(a)
+			}
+			srcInfo = " from " + strings.Join(parts, ",")
+		}
+		evs = append(evs, api.InsightEvidence{
+			Run:     o.key.run,
+			Attempt: o.key.attempt,
+			Node:    string(o.node),
+			Model:   o.model,
+			Detail:  fmt.Sprintf("%d exposed board entries invalidated/retracted while %s was running%s", o.boardStaleExposureCount, o.workloadClass, srcInfo),
+		})
+	}
+	return []api.InsightFinding{{
+		ID:               "board_stale_exposure",
+		Category:         "board_stale_exposure",
+		Severity:         sev,
+		Summary:          fmt.Sprintf("%d attempt(s) across %d run(s) executed with Board entries that were invalidated or retracted mid-flight (%d acceptance)", len(stale), len(runs), acceptCount),
+		Evidence:         evs,
+		EvidenceRuns:     len(runs),
+		EvidenceAttempts: len(stale),
+		SampleCoverage:   fmt.Sprintf("%d affected consumers across %d unique run(s) (scratch/canary excluded)", len(stale), len(runs)),
+		Caveat:           "Flags consumers whose startup BoardExposure.IDs included an entry later retracted or invalidated before the consumer finished.",
+		Recommendation:   "Use `message_agent(to: \"board\", kind: \"retraction\", supersedes: ID, notify_active: true)` or supersede entries promptly when corrections affect running consumers.",
+		ConfigSource:     "flow",
+	}}
 }
 
 // ---- Detector 4: throughput_drift -----------------------------------------

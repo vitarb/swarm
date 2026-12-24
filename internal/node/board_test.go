@@ -71,3 +71,27 @@ func TestSoloBriefZeroOverheadAndBoardMaterialization(t *testing.T) {
 		t.Fatalf("isolated task must not materialize _board.md, err=%v", err)
 	}
 }
+
+func TestInboxCrashRecoveryOrdering(t *testing.T) {
+	dir := t.TempDir()
+	// Simulate crash after writing seq 10 & 12 to JSONL + truncated partial trailing line,
+	// BEFORE messages.md and seq marker were written.
+	raw := `{"seq":10,"t":"2026-12-23T00:00:00Z","id":"m10","from":"lead","to":"w1","kind":"note","body":"first note"}` + "\n" +
+		`{"seq":12,"t":"2026-12-23T00:01:00Z","id":"m12","from":"lead","to":"w1","kind":"note","body":"second note"}` + "\n" +
+		`{"seq":15,"t":"2026-12-23T00:02:00Z","id":"m15","from":"lead","bo`
+	if err := os.WriteFile(filepath.Join(dir, inboxJSONL), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := recoverInbox(dir)
+	if got != 12 {
+		t.Fatalf("recoverInbox = %d, want 12 (ignoring truncated trailing line)", got)
+	}
+	seqBytes, err := os.ReadFile(filepath.Join(dir, inboxSeq))
+	if err != nil || strings.TrimSpace(string(seqBytes)) != "12" {
+		t.Fatalf("recovered seq marker = %q (err=%v), want 12", string(seqBytes), err)
+	}
+	mdBytes, err := os.ReadFile(filepath.Join(dir, inboxMD))
+	if err != nil || !strings.Contains(string(mdBytes), "first note") || !strings.Contains(string(mdBytes), "second note") {
+		t.Fatalf("recovered messages.md missing content (err=%v):\n%s", err, string(mdBytes))
+	}
+}

@@ -25,7 +25,12 @@ func (piDriver) Parse(line []byte) []Event {
 		tool := or(str(obj, "toolName"), str(obj, "name"), "tool")
 		file, code := extractCodePreview(tool, obj["args"])
 		callID := or(str(obj, "toolCallId"), str(obj, "tool_call_id"), str(obj, "id"))
-		return []Event{{Kind: KindToolStart, ToolName: tool, ToolCallID: callID, Summary: compactArgPreview(tool, obj["args"]), File: file, Code: code, RawType: typ}}
+		return []Event{{
+			Kind: KindToolStart, ToolName: tool, ToolCallID: callID,
+			Summary: compactArgPreview(tool, obj["args"]), File: file, Code: code,
+			EditPaths: extractEditPaths(tool, obj["args"]), ReadsBoard: extractBoardRead(tool, obj["args"]),
+			RawType: typ,
+		}}
 	case "tool_execution_end":
 		return []Event{piToolEnd(obj)}
 	case "message_end":

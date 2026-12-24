@@ -229,9 +229,15 @@
       ? activeTool + (activeToolCount > 1 ? " ×" + activeToolCount : "") + (activeToolSec >= 1 ? " " + dur(activeToolSec) : "")
       : "";
     const tools = Math.max(a.tool_calls || 0, f.tools);
+    const editCount = a.activity?.edit_count || 0;
+    const editFiles = a.activity?.edited_files || [];
+    const editLabel = editCount > 0
+      ? (editFiles.length ? `${editCount} ${editCount === 1 ? "edit" : "edits"} (${editFiles[0].split("/").pop()})` : `${editCount} ${editCount === 1 ? "edit" : "edits"}`)
+      : "";
     const sec = agentElapsed(a);
     const metrics = [
       activeToolLabel || (quiet >= 5 && dur(quiet) + " quiet"),
+      editLabel,
       tools && tools + (tools === 1 ? " tool" : " tools"),
       (a.token_reported || a.tokens) && tokenText(a) + " tok", sec >= 1 && dur(sec),
     ];

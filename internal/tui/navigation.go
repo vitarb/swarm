@@ -126,7 +126,19 @@ func (r *runner) handleKey(k key, s Snapshot, w, h int) bool {
 		return false
 	}
 	if (k == 'h' || k == 'H') && !r.sel.fault {
-		r.history = historySelection{open: true, previous: r.sel, items: historyRows(s.Page, opts.Scrub)}
+		r.history = historySelection{open: true, initialized: true, previous: r.sel, items: historyRows(s.Page, opts.Scrub)}
+		return false
+	}
+	if (k == 'b' || k == 'B') && !r.sel.fault && len(s.Page.Board) > 0 {
+		r.history = historySelection{
+			open: true, boardMode: true, initialized: true, previous: r.sel,
+			items:     boardHistoryRows(s.Page, opts.Scrub, false),
+			boardKeys: boardStateSnapshot(s.Page),
+		}
+		return false
+	}
+	if (k == 't' || k == 'T') && !r.sel.fault && !r.sel.focus && len(s.Page.Board) > 0 {
+		r.progressLog = !r.progressLog
 		return false
 	}
 	defer func() {

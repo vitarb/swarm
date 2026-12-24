@@ -49,11 +49,17 @@ func Summary(ctx context.Context, getenv func(string) string, summaryModel strin
 	}
 	reply := complete(ctx, getenv, summaryModel, summaryInstruction, data, 80)
 	if ctx.Err() == nil && reply != "" {
+		if strings.TrimSpace(reply) == "[]" {
+			out.Abstained = true
+			return out
+		}
 		out.Text, out.Sources = observation(reply, job)
-		// Decline the batch for [] or an unusable completion. Repeating
-		// the same deterministic request would spend model time on it
-		// until another agent produced evidence.
-		out.Abstained = out.Text == ""
+		if out.Text == "" {
+			// Decline the batch on an unusable/malformed completion too, while
+			// distinguishing it from an explicit [] abstention.
+			out.Abstained = true
+			out.Malformed = true
+		}
 	}
 	return out
 }

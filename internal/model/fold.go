@@ -46,6 +46,7 @@ func (r *Run) Apply(e Event) error {
 	r.mutate(e)
 	r.Seq = e.Seq
 	r.derive()
+	r.trackBoardChanges(e.Seq)
 	return nil
 }
 
@@ -139,6 +140,9 @@ func (r *Run) mutate(e Event) {
 	case *MessagePosted:
 		r.messages[b.ID] = len(r.Messages)
 		r.Messages = append(r.Messages, Message{Seq: e.Seq, Time: e.Time, MessagePosted: *b})
+		if b.To == AddrBoard {
+			r.hasBoard = true
+		}
 	case *IntegrationApplied:
 		rec := ApplyReceipt{
 			Seq:      e.Seq,

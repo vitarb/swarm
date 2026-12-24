@@ -22,7 +22,9 @@ type Page struct {
 	Agents         []Row            `json:"agents"`                  // org-tree order: each agent followed by its children
 	DefaultAgent   string           `json:"default_agent,omitempty"` // selected until the operator picks an agent
 	Messages       []Message        `json:"messages,omitempty"`
-	Board          []api.BoardEntry `json:"board,omitempty"` // full Run Blackboard projection with derived validity
+	Board          []api.BoardEntry `json:"board,omitempty"`           // full Run Blackboard projection with derived validity
+	BoardActive    int              `json:"board_active,omitempty"`    // count of active (current/provisional/partial) board entries
+	BoardHeadlines []string         `json:"board_headlines,omitempty"` // active board IDs ranked: decisions/warnings newest-first, then findings newest-first
 	Attention      []Attention      `json:"attention,omitempty"`
 	Version        uint64           `json:"version"` // pass as `after` to wait for the next change
 	Now            time.Time        `json:"now"`     // the server's clock, so live bars line up with its times
@@ -219,8 +221,10 @@ func Project(v *api.RunView, now time.Time) Page {
 			Validity:     be.Validity,
 			Supersedes:   be.Supersedes,
 			SupersededBy: be.SupersededBy,
+			ChangeSeq:    be.ChangeSeq,
 		})
 	}
+	p.BoardActive, p.BoardHeadlines = rankBoardHeadlines(p.Board)
 	for _, m := range run.Messages {
 		p.Messages = append(p.Messages, Message{
 			ID: m.ID, Time: m.Time, From: m.From, To: m.To,
@@ -235,6 +239,56 @@ func Project(v *api.RunView, now time.Time) Page {
 		p.DefaultAgent = p.Agents[i].ID
 	}
 	return p
+}
+
+// rankBoardHeadlines computes the shared Board headline ordering consumed by
+// both Web UI and TUI: active decisions and warnings newest-first, followed by
+// active findings newest-first.
+func rankBoardHeadlines(entries []api.BoardEntry) (active int, ids []string) {
+	if len(entries) == 0 {
+		return 0, nil
+	}
+	var high, findings []string
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if !e.Active() {
+			continue
+		}
+		active++
+		if e.Kind == model.MsgDecision || e.Kind == model.MsgWarning {
+			high = append(high, e.ID)
+		} else {
+			findings = append(findings, e.ID)
+		}
+	}
+	ids = append(high, findings...)
+	return active, ids
+}
+
+// BoardHeadlineEntries returns up to limit ranked active BoardEntry items in
+// the shared headline order (decisions & warnings newest-first, then findings).
+func (p *Page) BoardHeadlineEntries(limit int) []api.BoardEntry {
+	if p == nil || len(p.Board) == 0 {
+		return nil
+	}
+	byID := make(map[string]api.BoardEntry, len(p.Board))
+	for _, e := range p.Board {
+		byID[e.ID] = e
+	}
+	ids := p.BoardHeadlines
+	if len(ids) == 0 {
+		_, ids = rankBoardHeadlines(p.Board)
+	}
+	if limit > 0 && len(ids) > limit {
+		ids = ids[:limit]
+	}
+	out := make([]api.BoardEntry, 0, len(ids))
+	for _, id := range ids {
+		if e, ok := byID[id]; ok {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func row(v *api.RunView, ag client.Agent) Row {

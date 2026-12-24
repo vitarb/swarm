@@ -258,7 +258,6 @@ func writeCodexWorkerHooks(home string) error {
 		"hooks": map[string]any{
 			"PostToolUse": []map[string]any{
 				{
-					"matcher": "Bash",
 					"hooks": []map[string]any{
 						{
 							"type":    "command",

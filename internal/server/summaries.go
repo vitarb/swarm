@@ -40,6 +40,7 @@ func (e *Engine) RequestSummary(id model.RunID, caller Caller, read func(model.D
 		return forbidden("an agent cannot request a run summary")
 	}
 	e.mu.Lock()
+	e.summaryFunnel.Requested++
 	rs := e.runs[id]
 	if rs == nil {
 		e.mu.Unlock()
@@ -47,32 +48,49 @@ func (e *Engine) RequestSummary(id model.RunID, caller Caller, read func(model.D
 	}
 	now := e.now()
 	seq := rs.pendingSummary()
-	if now.Before(rs.summaryAfter) || seq == 0 {
+	if seq == 0 {
+		e.summaryFunnel.SkippedNoEvidence++
+		e.mu.Unlock()
+		return nil
+	}
+	if now.Before(rs.summaryAfter) {
+		e.summaryFunnel.SkippedCooldown++
 		e.mu.Unlock()
 		return nil
 	}
 	if c, _ := e.idleModel(now, true); c == nil {
+		e.summaryFunnel.SkippedNoModel++
 		e.mu.Unlock()
 		return nil
 	}
 	batch := rs.summaryBatch()
 	e.mu.Unlock()
 	if !batch.excerpts(read) {
+		e.mu.Lock()
+		e.summaryFunnel.SkippedEmptyExcerpt++
+		e.mu.Unlock()
 		return nil
 	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now = e.now()
-	if e.runs[id] != rs || now.Before(rs.summaryAfter) || rs.pendingSummary() != seq {
+	if e.runs[id] != rs || rs.pendingSummary() != seq {
+		e.summaryFunnel.SkippedNoEvidence++
+		return nil
+	}
+	if now.Before(rs.summaryAfter) {
+		e.summaryFunnel.SkippedCooldown++
 		return nil
 	}
 	chosen, best := e.idleModel(now, true)
 	if chosen == nil {
+		e.summaryFunnel.SkippedNoModel++
 		return nil
 	}
 	batch.request.ID, batch.request.Model = rand.Text(), best.Model
 	chosen.display = &displayOffer{run: id, until: now.Add(api.SummaryBudget), summary: batch}
+	e.summaryFunnel.Offered++
 	rs.summaryAfter = now.Add(api.SummaryInterval)
 	chosen.notify()
 	return nil
@@ -200,6 +218,7 @@ func (e *Engine) acceptSummary(n *NodeState, c *conn, result *api.SummaryResult)
 		return
 	}
 	if n.Draining || !e.now().Before(job.until) {
+		e.summaryFunnel.ExpiredOrPreempted++
 		c.display = nil
 		return
 	}
@@ -211,13 +230,20 @@ func (e *Engine) acceptSummary(n *NodeState, c *conn, result *api.SummaryResult)
 	rs := e.runs[job.run]
 	seq := b.sources[0].seq
 	if rs == nil || rs.pendingSummary() != seq {
+		e.summaryFunnel.ExpiredOrPreempted++
 		return
 	}
 	if result.Abstained && result.Text == "" && len(result.Sources) == 0 {
+		if result.Malformed {
+			e.summaryFunnel.Rejected++
+		} else {
+			e.summaryFunnel.Abstained++
+		}
 		rs.summarySeq, rs.dirty = seq, true
 		return
 	}
 	if result.Abstained || !b.request.SupportsObservation(result.Text, result.Sources) {
+		e.summaryFunnel.Rejected++
 		return
 	}
 	m := api.Milestone{Kind: "insight", Text: result.Text, Node: n.ID, Model: b.request.Model}
@@ -227,9 +253,11 @@ func (e *Engine) acceptSummary(n *NodeState, c *conn, result *api.SummaryResult)
 		m.Sources = append(m.Sources, src.ref)
 	}
 	if m.Seq <= rs.summarySeq {
+		e.summaryFunnel.Rejected++
 		return
 	} // every annotation needs new evidence
 	m.Time = rs.events[m.Seq-1].Time
 	rs.insights = append([]api.Milestone{m}, rs.insights[:min(15, len(rs.insights))]...)
 	rs.summarySeq, rs.dirty = seq, true
+	e.summaryFunnel.Accepted++
 }

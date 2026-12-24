@@ -796,6 +796,21 @@ func agentAction(page *ui.Page, r ui.Row) string {
 	} else if a.Quiet >= 5 {
 		doing += "  ·  quiet " + fmtShortDur(time.Duration(a.Quiet)*time.Second)
 	}
+	if a.EditCount > 0 {
+		editLabel := quantity(a.EditCount, "edit")
+		if len(a.EditedFiles) > 0 {
+			editLabel += " (" + a.EditedFiles[0]
+			if len(a.EditedFiles) > 1 {
+				editLabel += fmt.Sprintf(" +%d", len(a.EditedFiles)-1)
+			}
+			editLabel += ")"
+		}
+		if doing == "" {
+			doing = editLabel
+		} else {
+			doing += "  ·  " + editLabel
+		}
+	}
 	return doing
 }
 

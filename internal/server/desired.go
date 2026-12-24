@@ -19,8 +19,8 @@ func MustStop(run *model.Run, a *model.Attempt) bool {
 		a.SpecRev != t.SpecRev || (t.Winner != "" && t.Winner != a.ID)
 }
 
-// Owed returns the messages addressed to task that are newer than the inbox
-// seq its node confirmed.
+// Owed returns the ordinary messages addressed to task that are newer than the
+// inbox seq its node confirmed.
 func Owed(run *model.Run, task model.TaskID, confirmed uint64) []model.Message {
 	var out []model.Message
 	for _, m := range run.Messages {
@@ -29,6 +29,118 @@ func Owed(run *model.Run, task model.TaskID, confirmed uint64) []model.Message {
 		}
 	}
 	return out
+}
+
+// OwedForAttempt returns the messages an active governing attempt should
+// receive in its inbox after confirmed seq, combining ordinary task-addressed
+// messages with attempt-scoped Board notifications.
+//
+// Ordered delivery barrier: while an attempt is still PhasePlaced (before
+// AttemptStarted records the exact Board.IDs materialized into /inputs/_board.md),
+// ordinary messages continue to deliver in sequence order until the first
+// unresolved Board notification targeting this attempt, at which point delivery
+// pauses so later messages never advance the inbox watermark past it.
+func OwedForAttempt(run *model.Run, a *model.Attempt, confirmed uint64) []model.Message {
+	if run == nil || a == nil || !a.Active() || a.Lost != nil || MustStop(run, a) {
+		return nil
+	}
+	t := run.Tasks[a.Task]
+	if t == nil {
+		return nil
+	}
+	if g := t.GoverningAttempt(); g == nil || g.ID != a.ID {
+		return nil
+	}
+	var boardByID map[string]model.BoardEntry
+	var pinned map[model.AttemptID]bool
+	loadBoard := func() {
+		if boardByID != nil {
+			return
+		}
+		entries := run.BoardEntries()
+		boardByID = make(map[string]model.BoardEntry, len(entries))
+		for _, e := range entries {
+			boardByID[e.ID] = e
+		}
+		pinned = make(map[model.AttemptID]bool, len(a.From)+len(a.Ref))
+		for _, in := range a.From {
+			if in.Attempt != "" {
+				pinned[in.Attempt] = true
+			}
+		}
+		for _, in := range a.Ref {
+			if in.Attempt != "" {
+				pinned[in.Attempt] = true
+			}
+		}
+	}
+
+	var out []model.Message
+	for _, m := range run.Messages {
+		if m.Seq <= confirmed {
+			continue
+		}
+		if m.To != model.AddrBoard {
+			if slices.Contains(m.Recipients, string(a.Task)) {
+				out = append(out, m)
+			}
+			continue
+		}
+		if !slices.Contains(m.NotifyAttempts, a.ID) {
+			continue
+		}
+		// Barrier: wait until AttemptStarted confirms exact materialized Board.IDs.
+		if a.Started.IsZero() {
+			break
+		}
+		// Suppress if startup /inputs/_board.md already materialized this exact entry.
+		if a.Board != nil && slices.Contains(a.Board.IDs, m.ID) {
+			continue
+		}
+		if m.Kind == model.MsgRetraction {
+			body := strings.TrimSpace(m.Body)
+			if body != "" {
+				body = "[board retraction " + m.ID + " retracts " + m.Supersedes + "] " + body
+			} else {
+				body = "[board retraction " + m.ID + "] Prior board entry " + m.Supersedes + " was retracted."
+			}
+			out = append(out, projectBoardInboxNote(m, a.Task, body))
+			continue
+		}
+		loadBoard()
+		entry, ok := boardByID[m.ID]
+		if !ok || !entry.Active() {
+			// Suppress superseded, retracted, or invalidated undelivered notifications.
+			continue
+		}
+		if entry.Validity == model.BoardPartial && (entry.Attempt == "" || !pinned[entry.Attempt]) {
+			continue
+		}
+		header := "[" + string(m.Kind) + " " + m.ID
+		if m.Supersedes != "" {
+			header += " supersedes " + m.Supersedes
+		}
+		header += "] "
+		out = append(out, projectBoardInboxNote(m, a.Task, header+m.Body))
+	}
+	return out
+}
+
+func projectBoardInboxNote(m model.Message, task model.TaskID, body string) model.Message {
+	return model.Message{
+		Seq:  m.Seq,
+		Time: m.Time,
+		MessagePosted: model.MessagePosted{
+			ID:         m.ID,
+			From:       m.From,
+			To:         string(task),
+			Recipients: []string{string(task)},
+			Kind:       model.MsgNote,
+			Body:       body,
+			Track:      m.Track,
+			Supersedes: m.Supersedes,
+		},
+	}
 }
 
 // assignment is everything a node needs to run attempt a.

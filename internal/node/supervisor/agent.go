@@ -30,6 +30,9 @@ func (r *run) readStream(rd io.Reader, driver stream.Driver, events io.Writer) {
 				ev.Summary, ev.Text = r.sc.Scrub(ev.Summary), r.sc.Scrub(ev.Text)
 				ev.File, ev.Code = r.sc.Scrub(ev.File), r.sc.Scrub(ev.Code)
 				ev.Output = r.sc.Scrub(ev.Output)
+				for i, p := range ev.EditPaths {
+					ev.EditPaths[i] = r.sc.Scrub(p)
+				}
 				return ev
 			},
 			Observe: func(ev stream.Event, p *stream.Progress) { r.observe(ev, p, events) },
@@ -88,6 +91,7 @@ func (r *run) observe(ev stream.Event, sp *stream.Progress, events io.Writer) {
 		})
 	}
 	activeName, activeSince, activeCount := sp.ActiveTool()
+	editedFiles, editCount := sp.EditedFiles()
 	force := false
 	switch ev.Kind {
 	case stream.KindInit, stream.KindToolStart, stream.KindResult, stream.KindError:
@@ -102,6 +106,8 @@ func (r *run) observe(ev stream.Event, sp *stream.Progress, events io.Writer) {
 		p.ActiveTool = activeName
 		p.ActiveToolSince = activeSince
 		p.ActiveToolCount = activeCount
+		p.EditedFiles = editedFiles
+		p.EditCount = editCount
 	})
 }
 
@@ -116,6 +122,9 @@ func (r *run) judgeAgent(exit int, terminated bool) {
 	r.res.Metrics.ToolMS = out.ToolMS
 	r.res.Metrics.ToolTimingComplete = out.ToolTimingComplete
 	r.res.Metrics.FirstEventMS = out.FirstEventMS
+	if !terminated || (out.BoardRead != nil && *out.BoardRead) {
+		r.res.Metrics.BoardRead = out.BoardRead
+	}
 	if out.FinalText != "" {
 		r.res.Answer = r.writeAnswer(out.FinalText)
 	}

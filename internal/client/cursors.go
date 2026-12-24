@@ -86,18 +86,20 @@ func memberCursorKey(run model.RunID, member string) string {
 
 func (c cursors) clone() cursors {
 	return cursors{
-		ClientID:       c.ClientID,
-		ActiveRun:      c.ActiveRun,
-		JoinedRun:      c.JoinedRun,
-		RunMembers:     maps.Clone(c.RunMembers),
-		Reported:       maps.Clone(c.Reported),
-		ReportedState:  maps.Clone(c.ReportedState),
-		ReportedGates:  maps.Clone(c.ReportedGates),
-		ReportedStalls: maps.Clone(c.ReportedStalls),
-		Seen:           maps.Clone(c.Seen),
-		SeenByMember:   maps.Clone(c.SeenByMember),
-		SeenMemberSeq:  maps.Clone(c.SeenMemberSeq),
-		Spawned:        maps.Clone(c.Spawned),
+		ClientID:          c.ClientID,
+		ActiveRun:         c.ActiveRun,
+		JoinedRun:         c.JoinedRun,
+		RunMembers:        maps.Clone(c.RunMembers),
+		Reported:          maps.Clone(c.Reported),
+		ReportedState:     maps.Clone(c.ReportedState),
+		ReportedGates:     maps.Clone(c.ReportedGates),
+		ReportedStalls:    maps.Clone(c.ReportedStalls),
+		Seen:              maps.Clone(c.Seen),
+		SeenByMember:      maps.Clone(c.SeenByMember),
+		SeenBoard:         maps.Clone(c.SeenBoard),
+		SeenBoardByMember: maps.Clone(c.SeenBoardByMember),
+		SeenMemberSeq:     maps.Clone(c.SeenMemberSeq),
+		Spawned:           maps.Clone(c.Spawned),
 	}
 }
 

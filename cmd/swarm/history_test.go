@@ -51,3 +51,20 @@ func TestInspectHistory(t *testing.T) {
 		t.Fatalf("inspect history --json exited %d: %s", code, raw)
 	}
 }
+
+func TestPrintWaitRendersBoardAndOmitted(t *testing.T) {
+	var buf strings.Builder
+	printWait(&buf, "", &client.WaitResult{
+		Board: []api.BoardEntry{
+			{ID: "m12", Kind: model.MsgDecision, Track: "impl-1", From: "lead", Validity: model.BoardCurrent, Body: "Preserve baseline contract\nSecond line"},
+			{ID: "m14", Kind: model.MsgWarning, Track: "impl-1", From: "w1", Validity: model.BoardRetracted, Body: "Stale warning"},
+		},
+		BoardOmitted: 3,
+	})
+	out := buf.String()
+	for _, want := range []string{"board updates:", "decision impl-1 m12", "Preserve baseline contract", "[retracted]", "+3 older routine board entries skipped", "swarm messages --board"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("printWait missing %q in:\n%s", want, out)
+		}
+	}
+}

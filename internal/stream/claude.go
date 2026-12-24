@@ -94,7 +94,11 @@ func (d *claudeDriver) toolUse(block object) Event {
 		d.toolNames[id] = name
 	}
 	file, code := extractCodePreview(name, block["input"])
-	return Event{Kind: KindToolStart, ToolName: name, ToolCallID: id, Summary: compactArgPreview(name, block["input"]), File: file, Code: code}
+	return Event{
+		Kind: KindToolStart, ToolName: name, ToolCallID: id,
+		Summary: compactArgPreview(name, block["input"]), File: file, Code: code,
+		EditPaths: extractEditPaths(name, block["input"]), ReadsBoard: extractBoardRead(name, block["input"]),
+	}
 }
 
 // user turns tool_result blocks into tool_end events.

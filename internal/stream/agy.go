@@ -125,7 +125,12 @@ func (d *agyDriver) stepUpdate(name string, su object) []Event {
 		if hasKey {
 			callID = "step:" + stepKey
 		}
-		return []Event{{Kind: KindToolStart, ToolName: tool, ToolCallID: callID, Summary: compactArgPreview(tool, args), File: file, Code: code, RawType: name + ":tool:active"}}
+		return []Event{{
+			Kind: KindToolStart, ToolName: tool, ToolCallID: callID,
+			Summary: compactArgPreview(tool, args), File: file, Code: code,
+			EditPaths: extractEditPaths(tool, args), ReadsBoard: extractBoardRead(tool, args),
+			RawType: name + ":tool:active",
+		}}
 	case "DONE", "ERROR", "FAILED", "CANCELLED":
 		delete(d.seenActive, stepKey)
 		callTarget := d.targets.take("step", step)
@@ -170,7 +175,12 @@ func (d *agyDriver) toolCall(name string, obj object) Event {
 		callID = "call:" + k
 	}
 	file, code := extractCodePreview(tool, args)
-	return Event{Kind: KindToolStart, ToolName: tool, ToolCallID: callID, Summary: compactArgPreview(tool, args), File: file, Code: code, RawType: name}
+	return Event{
+		Kind: KindToolStart, ToolName: tool, ToolCallID: callID,
+		Summary: compactArgPreview(tool, args), File: file, Code: code,
+		EditPaths: extractEditPaths(tool, args), ReadsBoard: extractBoardRead(tool, args),
+		RawType: name,
+	}
 }
 
 func (d *agyDriver) toolResult(name string, obj object) Event {

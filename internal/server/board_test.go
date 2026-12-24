@@ -64,9 +64,9 @@ func TestRunBoardIsolationCapsDedupAndStats(t *testing.T) {
 	if err != nil || dup.ID != m1.ID {
 		t.Fatalf("dedup failed: dup=%+v want=%+v err=%v", dup, m1, err)
 	}
-	// S10: NotifyPeers atomically posts board warning + delivers directed note to sibling b.
+	// S10: NotifyActive atomically posts board warning + delivers attempt-scoped inbox note to sibling b.
 	m2, err := h.e.Post(run, Caller{Attempt: byTask["a"]}, api.MessageRequest{
-		To: model.AddrBoard, Kind: model.MsgWarning, Body: "tests need SWARM_TEST=1", NotifyPeers: true,
+		To: model.AddrBoard, Kind: model.MsgWarning, Body: "tests need SWARM_TEST=1", NotifyActive: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -89,21 +89,32 @@ func TestRunBoardIsolationCapsDedupAndStats(t *testing.T) {
 		t.Fatalf("retraction should succeed at cap: %v", err)
 	}
 
-	// Verify Owed() never pushes board posts to active inboxes (only the NotifyPeers directed note goes to b).
+	// Verify OwedForAttempt() delivers the NotifyActive board warning as a targeted
+	// inbox note ONLY to sibling b, never to isolated task iso, and never leaves raw
+	// AddrBoard messages in deliveries.
 	pollResp := n.poll()
 	for _, d := range pollResp.Deliveries {
 		for _, m := range d.Messages {
 			if m.To == model.AddrBoard {
-				t.Fatalf("board post leaked into active inbox delivery: %+v", m)
+				t.Fatalf("raw board post leaked into active inbox delivery: %+v", m)
+			}
+			if d.Attempt == byTask["iso"] && strings.Contains(m.Body, "SWARM_TEST=1") {
+				t.Fatalf("board notification leaked to isolated task: %+v", m)
 			}
 		}
 	}
 
 	// S8: Server read-boundary isolation!
-	// Attempt caller calling ViewFor / EventsFor must NEVER see board messages or board milestones.
+	// Attempt caller calling ViewFor / EventsFor must NEVER see board messages,
+	// board milestones, or ANY board prose sentinel anywhere in serialized output.
 	rawAtt, _, err := h.e.ViewFor(context.Background(), run, Caller{Attempt: byTask["iso"]}, 0, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, sentinel := range []string{"uses ms not s", "SWARM_TEST=1", "third distinct finding"} {
+		if strings.Contains(string(rawAtt), sentinel) {
+			t.Fatalf("board prose sentinel %q leaked in attempt ViewFor!", sentinel)
+		}
 	}
 	var attView api.RunView
 	if err := json.Unmarshal(rawAtt, &attView); err != nil {
@@ -119,13 +130,16 @@ func TestRunBoardIsolationCapsDedupAndStats(t *testing.T) {
 			t.Fatalf("board milestone leaked in attempt ViewFor: %+v", h)
 		}
 	}
-	attEvs, err := h.e.EventsFor(context.Background(), run, Caller{Attempt: byTask["iso"]}, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ev := range attEvs.Events {
-		if mp, ok := ev.Body.(*model.MessagePosted); ok && mp.To == model.AddrBoard {
-			t.Fatalf("board event leaked in attempt EventsFor: %+v", mp)
+	for _, after := range []uint64{0, 1, 5} {
+		attEvs, err := h.e.EventsFor(context.Background(), run, Caller{Attempt: byTask["iso"]}, after, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawEvs, _ := json.Marshal(attEvs)
+		for _, sentinel := range []string{"uses ms not s", "SWARM_TEST=1", "third distinct finding"} {
+			if strings.Contains(string(rawEvs), sentinel) {
+				t.Fatalf("board prose sentinel %q leaked in attempt EventsFor(after=%d)!", sentinel, after)
+			}
 		}
 	}
 
@@ -206,5 +220,269 @@ func TestRunBoardHighVolumePublishBound(t *testing.T) {
 	sums := h.e.Runs("")
 	if len(sums) != 1 || sums[0].BoardCount != 26 { // 26 unique bodies via dedup
 		t.Fatalf("unexpected RunSummary board count after dedup: %+v", sums)
+	}
+}
+
+func TestRunBoardUniqueHighVolumePublishBound(t *testing.T) {
+	h := newHarness(t)
+	run := h.run(testSpec())
+	start := time.Now()
+	for i := range 200 {
+		if _, err := h.e.Post(run, Caller{}, api.MessageRequest{
+			To: model.AddrBoard, Kind: model.MsgFinding, Body: strings.Repeat("u", 80) + " #" + string(rune('A'+(i/26))) + string(rune('a'+(i%26))),
+		}); err != nil {
+			t.Fatalf("unique post %d: %v", i, err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("200 unique board posts took %s, expected <5s", elapsed)
+	}
+	sums := h.e.Runs("")
+	if len(sums) != 1 || sums[0].BoardCount != 200 {
+		t.Fatalf("unexpected RunSummary board count for 200 unique posts: %+v", sums)
+	}
+}
+
+func TestRunBoardLeadNotifyActiveAndOrderedBarrier(t *testing.T) {
+	h := newHarness(t)
+	n := h.node("n1", nodeInfo(1, 16, 32768, 16))
+	run := h.run(testSpec())
+
+	// Topology:
+	//   t1-run    (track t1, running)
+	//   t1-placed (track t1, placed — not yet started, tests ordered barrier)
+	//   t2-run    (track t2, running)
+	//   iso-run   (track t1, isolated, running)
+	//   held-t1   (track t1, held — must NOT be in NotifyAttempts)
+	r1, r2, r3, r4, r5 := agentReq("t1-run"), agentReq("t1-placed"), agentReq("t2-run"), agentReq("iso-run"), agentReq("held-t1")
+	r1.Track, r2.Track, r3.Track, r4.Track, r5.Track = "t1", "t1", "t2", "t1", "t1"
+	r4.Isolated = true
+	r5.Hold = true
+	h.declare(run, Caller{}, r1, r2, r3, r4, r5)
+
+	asgs := n.poll().Assignments
+	byTask := map[model.TaskID]model.AttemptID{}
+	for _, asg := range asgs {
+		byTask[asg.Task.ID] = asg.Attempt
+		if asg.Task.ID != "t1-placed" {
+			n.start(asg.Attempt)
+		}
+	}
+	if byTask["t1-placed"] == "" || byTask["t1-run"] == "" {
+		t.Fatalf("expected placed and running assignments, got %+v", byTask)
+	}
+
+	// NotifyActive rejected on ordinary non-board messages.
+	if _, err := h.e.Post(run, Caller{}, api.MessageRequest{
+		To: "t1-run", Kind: model.MsgNote, Body: "ordinary", NotifyActive: true,
+	}); err == nil {
+		t.Fatal("expected NotifyActive on non-board note to fail")
+	}
+
+	// Send an ordinary message to t1-placed BEFORE the board post (must deliver even while placed!).
+	earlyMsg, err := h.e.Post(run, Caller{}, api.MessageRequest{
+		To: "t1-placed", Kind: model.MsgNote, Body: "early-direct-msg",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Lead posts a track-scoped decision with NotifyActive=true.
+	dec, err := h.e.Post(run, Caller{}, api.MessageRequest{
+		To: model.AddrBoard, Kind: model.MsgDecision, Track: "t1",
+		Body: "LEAD_DECISION_SENTINEL: preserve baseline contract", NotifyActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Notified != 2 { // t1-run and t1-placed only (excludes t2-run, iso-run, held-t1)
+		t.Fatalf("dec.Notified = %d, want 2", dec.Notified)
+	}
+
+	// Duplicate repost must NOT re-notify.
+	dup, err := h.e.Post(run, Caller{}, api.MessageRequest{
+		To: model.AddrBoard, Kind: model.MsgDecision, Track: "t1",
+		Body: "LEAD_DECISION_SENTINEL:   preserve baseline contract", NotifyActive: true,
+	})
+	if err != nil || dup.ID != dec.ID || dup.Notified != 0 {
+		t.Fatalf("dedup repost = %+v (err=%v), want id=%s notified=0", dup, err, dec.ID)
+	}
+
+	// Send a second ordinary message to t1-placed AFTER the board post.
+	// Ordered barrier MUST hold this behind the unresolved board notification while placed!
+	lateMsg, err := h.e.Post(run, Caller{}, api.MessageRequest{
+		To: "t1-placed", Kind: model.MsgNote, Body: "late-direct-msg",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Poll while t1-placed is still PhasePlaced:
+	//   - t1-run gets the decision inbox delivery
+	//   - t2-run and iso-run get nothing
+	//   - t1-placed gets ONLY earlyMsg (barrier holds dec and lateMsg!)
+	poll1 := n.poll()
+	byAttempt := map[model.AttemptID][]model.Message{}
+	for _, d := range poll1.Deliveries {
+		byAttempt[d.Attempt] = d.Messages
+	}
+	if len(byAttempt[byTask["t1-run"]]) != 1 || !strings.Contains(byAttempt[byTask["t1-run"]][0].Body, "LEAD_DECISION_SENTINEL") {
+		t.Fatalf("expected t1-run to receive lead decision, got %+v", byAttempt[byTask["t1-run"]])
+	}
+	if len(byAttempt[byTask["t2-run"]]) != 0 || len(byAttempt[byTask["iso-run"]]) != 0 {
+		t.Fatalf("unexpected out-of-scope delivery: t2=%+v iso=%+v", byAttempt[byTask["t2-run"]], byAttempt[byTask["iso-run"]])
+	}
+	if got := byAttempt[byTask["t1-placed"]]; len(got) != 1 || got[0].ID != earlyMsg.ID {
+		t.Fatalf("ordered barrier failed while placed: got %+v, want only %s", got, earlyMsg.ID)
+	}
+
+	// Acknowledge earlyMsg on t1-placed, then record AttemptStarted WITHOUT dec.ID in Board.IDs
+	// (simulating startup omission/race): both dec and lateMsg must now deliver in order!
+	n.obey(poll1)
+	n.record(byTask["t1-placed"], api.Record{
+		Started: &model.AttemptStarted{
+			Attempt:   byTask["t1-placed"],
+			StartTree: gh("base"),
+			Board:     &model.BoardExposure{Through: dec.Seq, IDs: nil, Bytes: 0},
+		},
+	})
+	poll2 := n.poll()
+	var placedMsgs []model.Message
+	for _, d := range poll2.Deliveries {
+		if d.Attempt == byTask["t1-placed"] {
+			placedMsgs = d.Messages
+		}
+	}
+	if len(placedMsgs) != 2 || placedMsgs[0].ID != dec.ID || placedMsgs[1].ID != lateMsg.ID {
+		t.Fatalf("post-start delivery = %+v, want [%s, %s]", placedMsgs, dec.ID, lateMsg.ID)
+	}
+
+	// Sentinel prose must never appear in isolated attempt's ViewFor or EventsFor.
+	rawIso, _, err := h.e.ViewFor(context.Background(), run, Caller{Attempt: byTask["iso-run"]}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawIso), "LEAD_DECISION_SENTINEL") {
+		t.Fatal("lead decision sentinel leaked into isolated attempt ViewFor")
+	}
+
+	// Retraction inherits track "t1" from dec, so with NotifyActive it reaches t1-run and t1-placed.
+	n.obey(poll2)
+	ret, err := h.e.Post(run, Caller{}, api.MessageRequest{
+		To: model.AddrBoard, Kind: model.MsgRetraction, Supersedes: dec.ID,
+		Body: "baseline contract reverted", NotifyActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ret.Notified != 2 {
+		t.Fatalf("ret.Notified = %d, want 2", ret.Notified)
+	}
+	poll3 := n.poll()
+	gotRet := 0
+	for _, d := range poll3.Deliveries {
+		for _, m := range d.Messages {
+			if m.ID == ret.ID && strings.Contains(m.Body, "retracts "+dec.ID) {
+				gotRet++
+			}
+		}
+	}
+	if gotRet != 2 {
+		t.Fatalf("expected retraction inbox delivery to 2 active t1 attempts, got %d", gotRet)
+	}
+}
+
+func TestBoardInsightsReadTelemetryAndSummaryFunnel(t *testing.T) {
+	h := newHarness(t)
+	n := h.node("n1", nodeInfo(1, 16, 32768, 16))
+
+	// Create 3 independent runs with 8 total instrumented exposed acceptance attempts,
+	// none of which read /inputs/_board.md -> triggers board_unread_exposure!
+	unreadVal := false
+	for rIdx := range 3 {
+		run := h.run(testSpec())
+		dec, err := h.e.Post(run, Caller{}, api.MessageRequest{
+			To: model.AddrBoard, Kind: model.MsgDecision, Body: "use RFC3339 timestamps",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 3
+		if rIdx == 2 {
+			count = 2
+		}
+		var reqs []api.TaskRequest
+		for i := range count {
+			req := agentReq(model.TaskID("acc" + string(rune('0'+i))))
+			req.Stage = "accept"
+			reqs = append(reqs, req)
+		}
+		h.declare(run, Caller{}, reqs...)
+		asgs := n.poll().Assignments
+		for i, asg := range asgs {
+			n.record(asg.Attempt, api.Record{
+				Started: &model.AttemptStarted{
+					Attempt:   asg.Attempt,
+					StartTree: gh("base"),
+					Board:     &model.BoardExposure{Through: dec.Seq, IDs: []string{dec.ID}, Bytes: 120},
+				},
+			})
+			// In run 0, retract dec while acc0 is still executing -> triggers board_stale_exposure!
+			if rIdx == 0 && i == 0 {
+				if _, err := h.e.Post(run, Caller{}, api.MessageRequest{
+					To: model.AddrBoard, Kind: model.MsgRetraction, Supersedes: dec.ID, Body: "superseded",
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n.finish(asg.Attempt, model.AttemptFinished{
+				Outcome: model.OutcomeDone,
+				Result:  dg("res"),
+				Metrics: model.Metrics{DurationMS: 1000, BoardRead: &unreadVal},
+			})
+		}
+		// Exercise RequestSummary funnel counters (no eligible summary model online).
+		_ = h.e.RequestSummary(run, Caller{}, func(model.Digest) string { return "summary text" })
+	}
+
+	stats := h.e.Stats("", time.Time{})
+	if stats.Summary.BoardExposedAttempts != 8 || stats.Summary.BoardReadInstrumented != 8 || stats.Summary.BoardReadObserved != 0 {
+		t.Fatalf("unexpected board read stats: %+v", stats.Summary)
+	}
+	if stats.Summary.SummaryFunnel == nil || stats.Summary.SummaryFunnel.Requested != 3 {
+		t.Fatalf("expected SummaryFunnel.Requested=3, got %+v", stats.Summary.SummaryFunnel)
+	}
+
+	ins := h.e.Insights(7)
+	foundUnread, foundStale := false, false
+	for _, f := range ins.Findings {
+		if f.Category == "board_unread_exposure" {
+			foundUnread = true
+		}
+		if f.Category == "board_stale_exposure" {
+			foundStale = true
+		}
+	}
+	if !foundUnread {
+		t.Fatalf("expected board_unread_exposure finding, got %+v", ins.Findings)
+	}
+	if !foundStale {
+		t.Fatalf("expected board_stale_exposure finding, got %+v", ins.Findings)
+	}
+
+	// Verify replay determinism of both findings after restart!
+	h.restart()
+	ins2 := h.e.Insights(7)
+	foundUnread2, foundStale2 := false, false
+	for _, f := range ins2.Findings {
+		if f.Category == "board_unread_exposure" {
+			foundUnread2 = true
+		}
+		if f.Category == "board_stale_exposure" {
+			foundStale2 = true
+		}
+	}
+	if !foundUnread2 || !foundStale2 {
+		t.Fatalf("board insights did not survive restart replay: unread=%v stale=%v", foundUnread2, foundStale2)
 	}
 }

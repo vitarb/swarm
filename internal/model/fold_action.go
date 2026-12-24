@@ -21,8 +21,8 @@ func (r *Run) checkPost(b *MessagePosted) error {
 	if len(b.Recipients) == 0 {
 		return invalid("message %s has no recipients", b.ID)
 	}
-	if b.Attempt != "" || b.Track != "" || b.Supersedes != "" {
-		return invalid("message %s: attempt, track, and supersedes are board-only fields", b.ID)
+	if b.Attempt != "" || b.Track != "" || b.Supersedes != "" || len(b.NotifyAttempts) > 0 {
+		return invalid("message %s: attempt, track, supersedes, and notify_attempts are board-only fields", b.ID)
 	}
 	switch b.Kind {
 	case MsgNote, MsgQuestion, MsgAnswer:
@@ -71,6 +71,11 @@ func (r *Run) checkBoardPost(b *MessagePosted) error {
 	}
 	if len(b.Recipients) != 0 {
 		return invalid("message %s: board post must not carry deliverable recipients", b.ID)
+	}
+	for _, aid := range b.NotifyAttempts {
+		if r.Attempt(aid) == nil {
+			return errf(ErrUnknown, "message %s: notify attempt %q", b.ID, aid)
+		}
 	}
 	if b.ReplyTo != "" {
 		return invalid("message %s: board post cannot set reply_to (use supersedes)", b.ID)

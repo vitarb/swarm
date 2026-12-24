@@ -106,6 +106,9 @@ func (e *Engine) offerDisplay(n *NodeState, resp *api.PollResponse) {
 	}
 	now := e.now()
 	if !empty(*resp) || job.until.Sub(now) < time.Millisecond {
+		if job.summary != nil {
+			e.summaryFunnel.ExpiredOrPreempted++
+		}
 		c.display = nil
 		return
 	}
@@ -117,18 +120,27 @@ func (e *Engine) offerDisplay(n *NodeState, resp *api.PollResponse) {
 	}
 	cl := e.cluster(now)
 	if piReserved(n.Info, cl.Holdings, cl.Leases, n.ID, selector) {
+		if job.summary != nil {
+			e.summaryFunnel.ExpiredOrPreempted++
+		}
 		c.display = nil
 		return
 	}
 	if job.deliveries == 0 && !slices.ContainsFunc(n.Inference, func(m api.InferenceModel) bool {
 		return m.Model == selector && m.CanSummarize() && (job.summary == nil || m.SupportsHistory)
 	}) {
+		if job.summary != nil {
+			e.summaryFunnel.ExpiredOrPreempted++
+		}
 		c.display = nil
 		return
 	}
 	if job.title != nil {
 		resp.Title = job.title
 	} else {
+		if job.deliveries == 0 {
+			e.summaryFunnel.Dispatched++
+		}
 		resp.Summary = &job.summary.request
 	}
 }

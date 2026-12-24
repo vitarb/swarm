@@ -448,6 +448,8 @@ func activity(v *api.RunView, t *model.Task, a *model.Attempt) *Activity {
 			Quiet: l.Progress.IdleSeconds, Waiting: l.Waiting,
 			ActiveTool: l.Progress.ActiveTool, ActiveToolSeconds: l.Progress.ActiveToolSeconds,
 			ActiveToolCount: l.Progress.ActiveToolCount,
+			EditedFiles:     slices.Clone(l.Progress.EditedFiles),
+			EditCount:       l.Progress.EditCount,
 		}
 		if l.Stage != api.StageRunning && l.Stage != "" {
 			act.Phase = l.Stage // materializing, capturing: the node's step says more than the harness's
@@ -558,6 +560,7 @@ func boardEntriesOf(run *model.Run, activeOnly bool, limit int) []api.BoardEntry
 			Validity:     e.Validity,
 			Supersedes:   e.Supersedes,
 			SupersededBy: e.SupersededBy,
+			ChangeSeq:    e.ChangeSeq,
 		})
 	}
 	if limit > 0 && len(out) > limit {

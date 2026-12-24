@@ -1019,7 +1019,15 @@
     const stuck = state === "waiting" || state === "blocked" || state === "question";
     let cls = tone(a), sub = stateLabel(a);
     if (a.executing) {
-      sub = act?.doing || act?.phase || sub;
+      const toolLabel = act?.active_tool && ((act.active_tool_seconds || 0) >= 2 || (act.active_tool_count || 0) > 1)
+        ? act.active_tool + ((act.active_tool_count || 0) > 1 ? " ×" + act.active_tool_count : "") + ((act.active_tool_seconds || 0) >= 1 ? " " + dur(act.active_tool_seconds) : "")
+        : "";
+      const editFiles = act?.edited_files || [];
+      const editCount = act?.edit_count || 0;
+      const editLabel = editCount > 0
+        ? (editFiles.length ? `${editCount} ${editCount === 1 ? "edit" : "edits"} · ${editFiles[0]}${editFiles.length > 1 ? " +" + (editFiles.length - 1) : ""}` : `${editCount} ${editCount === 1 ? "edit" : "edits"}`)
+        : "";
+      sub = [toolLabel, editLabel].filter(Boolean).join(" · ") || act?.doing || act?.phase || sub;
       if (act?.quiet_seconds > 120) {
         cls = "warn";
         sub = `quiet ${dur(act.quiet_seconds)} · ${sub}`;
@@ -2265,7 +2273,7 @@
         else if (S.drawer) closeDrawer();
         else if (S.memberFilter) { S.memberFilter = ""; S.memberHover = ""; renderMembers(); applyMemberFocus(); }
         else if (S.view === "nodes" && S.runId) returnToRun();
-        else if (progress.open) { progress.open = false; focusAgent(); }
+        else if (progress.open) closeProgressSheet(true);
         else if (rail.contains(t)) t.blur();
         else focusRuns();
         break;

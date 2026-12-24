@@ -231,6 +231,7 @@ func runWait(c *cli, args []string) int {
 	fs.BoolVar(&r.WaitMessages, "wait-messages", false, "wait for incoming messages, peer updates, or proposed gates even with zero active tasks (and wake immediately on worker notes and routine peer join/leave updates during --all or explicit ID waits)")
 	fs.IntVar(&r.TimeoutSeconds, "timeout", 0, "give up after this many seconds (default 600)")
 	fs.IntVar(&r.StallSeconds, "stall", 0, "wake early if any running agent produces no output for this many seconds (0 uses defaults.wait_stall_seconds, -1 disables)")
+	fs.StringVar(&r.View, "view", "", "projection: full (default) or progress (skips answer summaries)")
 	ids, code, ok := c.parseMixed(fs, args, 0, -1)
 	if !ok {
 		return code
@@ -268,6 +269,25 @@ func printWait(w io.Writer, scope string, res *client.WaitResult) {
 	}
 	for _, m := range res.Messages {
 		fmt.Fprintln(w, messageLine(m, scope))
+	}
+	if len(res.Board) > 0 || res.BoardOmitted > 0 {
+		fmt.Fprintln(w, "board updates:")
+		for _, b := range res.Board {
+			meta := string(b.Kind)
+			if b.Track != "" {
+				meta += " " + b.Track
+			}
+			if b.Validity != "" && b.Validity != model.BoardCurrent {
+				meta += " [" + string(b.Validity) + "]"
+			}
+			if b.Supersedes != "" {
+				meta += " supersedes " + b.Supersedes
+			}
+			fmt.Fprintf(w, "  [%s %s] %s: %s\n", meta, b.ID, b.From, firstLineText(b.Body))
+		}
+		if res.BoardOmitted > 0 {
+			fmt.Fprintf(w, "  (+%d older routine board entries skipped; run `swarm messages %s--board` to view all)\n", res.BoardOmitted, scope)
+		}
 	}
 	if len(res.PeerUpdates) > 0 {
 		fmt.Fprintln(w, "peer updates:")
@@ -323,11 +343,20 @@ func printWait(w io.Writer, scope string, res *client.WaitResult) {
 	nextSteps(w, scope, res.Settled)
 }
 
+func firstLineText(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	return s
+}
+
 const noAgents = "no agents yet; start one with `swarm spawn \"task...\"`"
 
 func runStatus(c *cli, args []string) int {
 	fs, lf := c.leadFlags("status")
 	runID := fs.String("run", "", "show a specific run id (default: active open run)")
+	view := fs.String("view", "", "projection: full (default) or progress (compact monitoring without fleet/roles/economics)")
 	watch := fs.Bool("watch", false, "refresh the list until every agent settles")
 	interval := fs.Duration("interval", 2*time.Second, "time between updates (with --watch)")
 	pos, code, ok := c.parseMixed(fs, args, 0, 1)
@@ -375,7 +404,7 @@ func runStatus(c *cli, args []string) int {
 		}
 		return exitOK
 	}
-	st, err := s.Status(ctx, client.StatusRequest{Run: *runID})
+	st, err := s.Status(ctx, client.StatusRequest{Run: *runID, View: *view})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -662,7 +691,7 @@ func runMessage(c *cli, args []string) int {
 	fs.StringVar(&r.Kind, "kind", "", "message kind: note, finding, warning, decision, or retraction")
 	fs.StringVar(&r.Track, "track", "", "board track scope (lead-only; empty = run-wide)")
 	fs.StringVar(&r.Supersedes, "supersedes", "", "prior board message id replaced or retracted")
-	fs.BoolVar(&r.NotifyPeers, "notify-peers", false, "with board posts: also notify active eligible peers")
+	fs.BoolVar(&r.NotifyActive, "notify", false, "with board posts: also notify active eligible attempts")
 	pos, code, ok := c.parseMixed(fs, args, 1, -1)
 	if !ok {
 		return code
@@ -690,8 +719,15 @@ func runMessage(c *cli, args []string) int {
 	if lf.json {
 		return c.emit(m)
 	}
-	if m.To == "board" && m.Track != "" {
-		fmt.Fprintf(c.stdout, "posted %s %s to board (track %s)\n", m.Kind, m.ID, m.Track)
+	if m.To == "board" {
+		scopeNote := ""
+		if m.Track != "" {
+			scopeNote = fmt.Sprintf(" (track %s)", m.Track)
+		}
+		if m.Notified > 0 {
+			scopeNote += fmt.Sprintf(" [notified %d active]", m.Notified)
+		}
+		fmt.Fprintf(c.stdout, "posted %s %s to board%s\n", m.Kind, m.ID, scopeNote)
 		return exitOK
 	}
 	fmt.Fprintf(c.stdout, "sent %s %s to %s\n", m.Kind, m.ID, m.To)
@@ -709,7 +745,7 @@ func runNote(c *cli, args []string) int {
 	fs.StringVar(&r.Run, "run", "", "target run id")
 	fs.StringVar(&r.Track, "track", "", "board track scope (lead-only; empty = run-wide)")
 	fs.StringVar(&r.Supersedes, "supersedes", "", "replace prior board message ID")
-	fs.BoolVar(&r.NotifyPeers, "notify-peers", false, "also notify active eligible peers")
+	fs.BoolVar(&r.NotifyActive, "notify", false, "also notify active eligible attempts")
 	pos, code, ok := c.parseMixed(fs, args, 0, -1)
 	if !ok {
 		return code
@@ -771,11 +807,14 @@ func runNote(c *cli, args []string) int {
 	if lf.json {
 		return c.emit(m)
 	}
+	scopeNote := ""
 	if m.Track != "" {
-		fmt.Fprintf(c.stdout, "posted %s %s to board (track %s)\n", m.Kind, m.ID, m.Track)
-	} else {
-		fmt.Fprintf(c.stdout, "posted %s %s to board\n", m.Kind, m.ID)
+		scopeNote = fmt.Sprintf(" (track %s)", m.Track)
 	}
+	if m.Notified > 0 {
+		scopeNote += fmt.Sprintf(" [notified %d active]", m.Notified)
+	}
+	fmt.Fprintf(c.stdout, "posted %s %s to board%s\n", m.Kind, m.ID, scopeNote)
 	return exitOK
 }
 

@@ -45,23 +45,24 @@ type Engine struct {
 	log     *slog.Logger
 	decider func(*model.Run, *Cluster, time.Time) Decision // Decide; tests replace it to inject reconciler bugs
 
-	runs       map[model.RunID]*runState
-	skipped    map[model.RunID]bool // known to the store but unavailable after replay
-	order      []*runState          // by creation
-	attempts   map[model.AttemptID]model.RunID
-	runKeys    map[string]model.RunID // CreateRun keys of open runs
-	nodes      map[model.NodeID]*NodeState
-	leases     map[string]api.Lease
-	placements map[model.AttemptID]*api.PlacementRecord
-	alertAcks  map[string]alertAck
-	conns      map[model.NodeID]*conn
-	interrupts map[model.AttemptID]uint64
-	liveDiffs  map[string]*liveDiffWaiter
-	obs        *obsStore
-	policy     PolicySnapshot
-	loading    bool
-	appended   bool      // an event was applied since the last commit
-	swept      time.Time // last retention sweep
+	runs          map[model.RunID]*runState
+	skipped       map[model.RunID]bool // known to the store but unavailable after replay
+	order         []*runState          // by creation
+	attempts      map[model.AttemptID]model.RunID
+	runKeys       map[string]model.RunID // CreateRun keys of open runs
+	nodes         map[model.NodeID]*NodeState
+	leases        map[string]api.Lease
+	placements    map[model.AttemptID]*api.PlacementRecord
+	alertAcks     map[string]alertAck
+	conns         map[model.NodeID]*conn
+	interrupts    map[model.AttemptID]uint64
+	liveDiffs     map[string]*liveDiffWaiter
+	obs           *obsStore
+	policy        PolicySnapshot
+	summaryFunnel api.SummaryFunnel
+	loading       bool
+	appended      bool      // an event was applied since the last commit
+	swept         time.Time // last retention sweep
 
 	feeds feeds
 	quit  chan struct{}
@@ -212,6 +213,10 @@ func (rs *runState) recordProgress(id model.AttemptID, p api.Progress) {
 	prev.ToolErrors = max(prev.ToolErrors, cum.ToolErrors)
 	prev.PeakMemoryMiB = max(prev.PeakMemoryMiB, cum.PeakMemoryMiB)
 	prev.CPUSeconds = max(prev.CPUSeconds, cum.CPUSeconds)
+	prev.EditCount = max(prev.EditCount, cum.EditCount)
+	if len(cum.EditedFiles) > 0 {
+		prev.EditedFiles = slices.Clone(cum.EditedFiles)
+	}
 	// A sparse poll can omit previously known buckets. Keep the latest
 	// explicit values, including corrections to a harness's earlier report.
 	if hasUsage(cum.Usage) {

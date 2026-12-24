@@ -44,7 +44,7 @@ func (n *Node) recover(ctx context.Context) error {
 			a.log.Warn("unreadable state; starting the attempt over", "err", err)
 			a.st = attemptState{Stage: api.StageAccepted}
 		}
-		a.inbox = lastInboxSeq(dir.Inbox())
+		a.inbox = recoverInbox(dir.Inbox())
 		a.ship.resume = true
 		running := slices.Contains(active, a.unit)
 		if a.st.Launched.IsZero() && a.st.finished() == nil {

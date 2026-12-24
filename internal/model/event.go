@@ -336,6 +336,7 @@ type Metrics struct {
 	Turns              int     `json:"turns,omitempty"`
 	ToolCalls          int     `json:"tool_calls,omitempty"`
 	ToolErrors         int     `json:"tool_errors,omitempty"`
+	BoardRead          *bool   `json:"board_read,omitempty"` // tri-state: true=observed read of /inputs/_board.md, false=instrumented without read, nil=unknown/partial
 	Partial            bool    `json:"partial,omitempty"`
 }
 
@@ -415,17 +416,18 @@ func (k MessageKind) IsBoard() bool {
 // is the address as written (AddrLead, AddrParent, AddrChildren, AddrPeers or
 // a task id) and Recipients is what the server resolved it to when posted.
 type MessagePosted struct {
-	ID         string      `json:"id"`
-	From       string      `json:"from"` // AddrLead, lead:<member>, or a task id
-	To         string      `json:"to"`
-	Recipients []string    `json:"recipients,omitempty"` // concrete deliverable addresses; empty for AddrBoard
-	Kind       MessageKind `json:"kind"`
-	ReplyTo    string      `json:"reply_to,omitempty"`
-	Body       string      `json:"body,omitempty"`
-	Artifacts  []File      `json:"artifacts,omitempty"`
-	Attempt    AttemptID   `json:"attempt,omitempty"`    // originating attempt for worker board posts
-	Track      string      `json:"track,omitempty"`      // exact coordination scope for board posts ("" = Lead run-wide)
-	Supersedes string      `json:"supersedes,omitempty"` // prior board message ID replaced or retracted
+	ID             string      `json:"id"`
+	From           string      `json:"from"` // AddrLead, lead:<member>, or a task id
+	To             string      `json:"to"`
+	Recipients     []string    `json:"recipients,omitempty"`      // concrete deliverable addresses; empty for AddrBoard
+	NotifyAttempts []AttemptID `json:"notify_attempts,omitempty"` // board-only: attempt-scoped active notification targets
+	Kind           MessageKind `json:"kind"`
+	ReplyTo        string      `json:"reply_to,omitempty"`
+	Body           string      `json:"body,omitempty"`
+	Artifacts      []File      `json:"artifacts,omitempty"`
+	Attempt        AttemptID   `json:"attempt,omitempty"`    // originating attempt for worker board posts
+	Track          string      `json:"track,omitempty"`      // exact coordination scope for board posts ("" = Lead run-wide)
+	Supersedes     string      `json:"supersedes,omitempty"` // prior board message ID replaced or retracted
 }
 
 // IntegrationApplied records that a member applied a patch to a specific

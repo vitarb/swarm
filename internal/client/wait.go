@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,10 @@ type target struct {
 // membership/scope, or a message needs the Lead. Every run involved is watched
 // with its own long-poll, so any change wakes the wait at once.
 func (s *Session) Wait(ctx context.Context, r WaitRequest) (*WaitResult, error) {
+	progressOnly, err := parseProjectionView(r.View)
+	if err != nil {
+		return nil, err
+	}
 	timeout := time.Duration(r.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = defaultWait
@@ -44,7 +49,7 @@ func (s *Session) Wait(ctx context.Context, r WaitRequest) (*WaitResult, error) 
 		refresh = s.refreshAllowEmpty
 	}
 	reach, stop := context.WithTimeout(ctx, lostGrace)
-	err := api.Retry(reach, func(ctx context.Context) (err error) {
+	err = api.Retry(reach, func(ctx context.Context) (err error) {
 		views, err = refresh(ctx)
 		return s.revived(ctx, err)
 	})
@@ -171,7 +176,7 @@ func (s *Session) Wait(ctx context.Context, r WaitRequest) (*WaitResult, error) 
 	}
 	var lastProgress string
 	for {
-		res, deliv, done := s.evaluate(ctx, byRun, scopeRuns, watchRuns, targets, explicit, r.All, r.WaitMessages, stallSeconds, &cur, runOps)
+		res, deliv, done := s.evaluateView(ctx, byRun, scopeRuns, watchRuns, targets, explicit, r.All, r.WaitMessages, progressOnly, stallSeconds, &cur, runOps)
 		timedOut := ctx.Err() != nil && parent.Err() == nil
 		if done || timedOut {
 			res.TimedOut = !done
@@ -346,6 +351,10 @@ type waitDeliveries struct {
 // gates and planning peers’ proposed gates for active members), collects new
 // peer updates and messages, and reports whether Wait should wake now.
 func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunView, scopeRuns map[model.RunID]bool, watchRuns []model.RunID, targets []target, explicit, all, waitMessages bool, stallSeconds int, cur *cursors, runOps map[model.RunID]opContext) (*WaitResult, waitDeliveries, bool) {
+	return s.evaluateView(ctx, byRun, scopeRuns, watchRuns, targets, explicit, all, waitMessages, false, stallSeconds, cur, runOps)
+}
+
+func (s *Session) evaluateView(ctx context.Context, byRun map[model.RunID]*api.RunView, scopeRuns map[model.RunID]bool, watchRuns []model.RunID, targets []target, explicit, all, waitMessages, progressOnly bool, stallSeconds int, cur *cursors, runOps map[model.RunID]opContext) (*WaitResult, waitDeliveries, bool) {
 	res := &WaitResult{}
 	deliv := waitDeliveries{
 		msgSeq:   map[model.RunID]uint64{},
@@ -354,12 +363,15 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		stalls:   map[target]stallCursor{},
 	}
 	var settled []target
-	views := make([]*api.RunView, 0, len(byRun))
-	for _, v := range byRun {
-		views = append(views, v)
+	var answers map[model.Digest]answerSummary
+	if !progressOnly {
+		views := make([]*api.RunView, 0, len(byRun))
+		for _, v := range byRun {
+			views = append(views, v)
+		}
+		s.fetchAnswers(ctx, views)
+		answers = s.answerTexts()
 	}
-	s.fetchAnswers(ctx, views)
-	answers := s.answerTexts()
 	now := s.now()
 
 	seenGates := map[target]bool{}
@@ -376,6 +388,9 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		t := v.Run.Tasks[tg.id]
 		op := runOps[tg.run]
 		ag := projectAgent(v, t, answers, op.actor, s.checkoutID, now, s.hints)
+		if progressOnly {
+			ag = compactAgent(v.Run, ag, true)
+		}
 		if ag.Settled {
 			res.Settled = append(res.Settled, ag)
 			settled = append(settled, tg)
@@ -520,20 +535,11 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		}
 		if s.attempt == nil {
 			seenBoard := cur.seenBoard(rid, op.memberID)
-			var unseen []api.BoardEntry
-			for _, e := range boardEntriesOf(v.Run, true, 0) {
-				if e.Seq > seenBoard {
-					unseen = append(unseen, e)
-				}
-			}
-			const maxWaitBoard = 16
-			if len(unseen) > maxWaitBoard {
-				res.BoardOmitted += len(unseen) - maxWaitBoard
-				unseen = unseen[len(unseen)-maxWaitBoard:]
-			}
-			for _, e := range unseen {
-				res.Board = append(res.Board, e)
-				deliv.boardSeq[rid] = max(deliv.boardSeq[rid], e.Seq)
+			unseen, skipped, processedSeq := unseenBoardDigest(v.Run, seenBoard, 16)
+			if len(unseen) > 0 || skipped > 0 {
+				res.Board = append(res.Board, unseen...)
+				res.BoardOmitted += skipped
+				deliv.boardSeq[rid] = max(deliv.boardSeq[rid], processedSeq)
 				if waitMessages {
 					wakeOnMessage = true
 				}
@@ -541,7 +547,12 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 		}
 	}
 	slices.SortStableFunc(res.Messages, func(a, b Message) int { return a.Time.Compare(b.Time) })
-	slices.SortStableFunc(res.Board, func(a, b api.BoardEntry) int { return a.Time.Compare(b.Time) })
+	slices.SortStableFunc(res.Board, func(a, b api.BoardEntry) int {
+		if a.ChangeSeq != b.ChangeSeq {
+			return cmp.Compare(a.ChangeSeq, b.ChangeSeq)
+		}
+		return a.Time.Compare(b.Time)
+	})
 	slices.SortStableFunc(res.PeerUpdates, func(a, b PeerUpdateInfo) int { return a.Time.Compare(b.Time) })
 
 	hasEvents := wakeOnMessage || wakeOnPeerUpdate || wakeOnStall || wakeOnGate
@@ -549,6 +560,120 @@ func (s *Session) evaluate(ctx context.Context, byRun map[model.RunID]*api.RunVi
 	nothingToWait := len(targets) == 0 && (!waitMessages || len(watchRuns) == 0)
 	done := nothingToWait || hasEvents || settledDone
 	return res, deliv, done
+}
+
+// unseenBoardDigest selects Run Blackboard updates with ChangeSeq > seenBoard
+// into a bounded digest of at most limit entries (unless a single event
+// invalidated more than limit entries, which stays grouped so pagination never
+// stalls). Critical corrections (retractions, invalidations, supersessions,
+// decisions, warnings) are prioritized ahead of routine findings:
+//   - If critical entries alone exceed limit, they are paginated oldest-first
+//     at a safe ChangeSeq boundary without advancing past deferred corrections.
+//   - Otherwise all critical entries plus the newest routine findings up to
+//     limit are returned, skipped reports the omitted older routine findings,
+//     and processedSeq commits through the highest processed ChangeSeq.
+func unseenBoardDigest(run *model.Run, seenBoard uint64, limit int) (entries []api.BoardEntry, skipped int, processedSeq uint64) {
+	if run == nil {
+		return nil, 0, 0
+	}
+	all := boardEntriesOf(run, false, 0)
+	if len(all) == 0 {
+		return nil, 0, 0
+	}
+	unseenIDs := make(map[string]bool)
+	for _, e := range all {
+		if e.ChangeSeq > seenBoard {
+			unseenIDs[e.ID] = true
+		}
+	}
+	if len(unseenIDs) == 0 {
+		return nil, 0, 0
+	}
+	var critical, routine []api.BoardEntry
+	for _, e := range all {
+		if e.ChangeSeq <= seenBoard {
+			continue
+		}
+		// When a replacement entry is in the same unseen batch, skip the
+		// redundant superseded predecessor (the replacement carries Supersedes).
+		if e.Validity == model.BoardSuperseded && e.SupersededBy != "" && unseenIDs[e.SupersededBy] {
+			processedSeq = max(processedSeq, e.ChangeSeq)
+			continue
+		}
+		if !e.Active() && e.Validity != model.BoardRetracted && e.Validity != model.BoardInvalidated && e.Validity != model.BoardSuperseded {
+			continue
+		}
+		if isCriticalBoardChange(e) {
+			critical = append(critical, e)
+		} else {
+			routine = append(routine, e)
+		}
+	}
+	if len(critical) == 0 && len(routine) == 0 {
+		return nil, 0, processedSeq
+	}
+	byChangeSeq := func(a, b api.BoardEntry) int {
+		if a.ChangeSeq != b.ChangeSeq {
+			return cmp.Compare(a.ChangeSeq, b.ChangeSeq)
+		}
+		return cmp.Compare(a.Seq, b.Seq)
+	}
+	slices.SortStableFunc(critical, byChangeSeq)
+	slices.SortStableFunc(routine, byChangeSeq)
+
+	if len(critical) > limit {
+		// Paginate critical corrections oldest-first at a safe ChangeSeq boundary.
+		// Group all entries sharing the same ChangeSeq so we never split a single
+		// event or stall if one event invalidated >limit entries.
+		var page []api.BoardEntry
+		for i := 0; i < len(critical); {
+			j := i + 1
+			for j < len(critical) && critical[j].ChangeSeq == critical[i].ChangeSeq {
+				j++
+			}
+			group := critical[i:j]
+			if len(page) > 0 && len(page)+len(group) > limit {
+				break
+			}
+			page = append(page, group...)
+			i = j
+			if len(page) >= limit {
+				break
+			}
+		}
+		cutoff := page[len(page)-1].ChangeSeq
+		// Count routine entries at or below cutoff that are skipped as cursor advances to cutoff.
+		for _, r := range routine {
+			if r.ChangeSeq <= cutoff {
+				skipped++
+			}
+		}
+		return page, skipped, max(processedSeq, cutoff)
+	}
+
+	for _, e := range critical {
+		processedSeq = max(processedSeq, e.ChangeSeq)
+	}
+	for _, e := range routine {
+		processedSeq = max(processedSeq, e.ChangeSeq)
+	}
+	room := limit - len(critical)
+	if len(routine) > room {
+		skipped = len(routine) - room
+		routine = routine[len(routine)-room:]
+	}
+	out := make([]api.BoardEntry, 0, len(critical)+len(routine))
+	out = append(out, critical...)
+	out = append(out, routine...)
+	slices.SortStableFunc(out, byChangeSeq)
+	return out, skipped, processedSeq
+}
+
+func isCriticalBoardChange(e api.BoardEntry) bool {
+	if e.Validity == model.BoardRetracted || e.Validity == model.BoardInvalidated || e.Validity == model.BoardSuperseded {
+		return true
+	}
+	return e.Kind == model.MsgDecision || e.Kind == model.MsgWarning || e.Supersedes != ""
 }
 
 // hasActiveChild reports whether parent has any descendant agent task that can
