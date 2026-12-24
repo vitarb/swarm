@@ -289,3 +289,12 @@ func (c *Client) Applied(ctx context.Context, run model.RunID, req AppliedReques
 	err := c.call(ctx, RouteApplied, RouteApplied.Expand(string(run)), nil, 0, req, &out)
 	return out.Seq, err
 }
+
+// Monitor decodes the operator dashboard into a ui.Page. The destination
+// belongs to the interface layer, which already imports api.
+func (c *Client) Monitor(ctx context.Context, run model.RunID, after uint64, wait time.Duration, page any) error {
+	route := Route{Method: "GET", Path: "/ui/runs/{run}"}
+	q := url.Values{ParamAfter: {strconv.FormatUint(after, 10)}}
+	waitParam(q, wait)
+	return c.call(ctx, route, route.Expand(string(run)), q, wait, nil, page)
+}

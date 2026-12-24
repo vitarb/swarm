@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/client"
 	"github.com/vitarb/swarm/internal/model"
 )
 
@@ -469,12 +470,10 @@ func TestNoAttemptsIsAList(t *testing.T) {
 }
 
 func TestTreeOrder(t *testing.T) {
-	row := func(id, parent string) Row {
-		r := Row{}
-		r.ID, r.Parent = id, parent
-		return r
+	row := func(id, parent string) client.Agent {
+		return client.Agent{ID: id, Parent: parent}
 	}
-	got := treeOrder([]Row{row("a", ""), row("b", ""), row("a1", "a"), row("b1", "b"), row("a2", "a"), row("a11", "a1"), row("x", "gone")})
+	got := treeOrder([]client.Agent{row("a", ""), row("b", ""), row("a1", "a"), row("b1", "b"), row("a2", "a"), row("a11", "a1"), row("x", "gone")})
 	var ids []string
 	for _, r := range got {
 		ids = append(ids, r.ID)

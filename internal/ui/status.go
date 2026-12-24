@@ -151,6 +151,12 @@ func projectStatus(run *model.Run, rows []Row) {
 	for i := range rows {
 		r := &rows[i]
 		r.DisplayState, r.Executing = r.Status(), r.IsExecuting()
+		switch r.DisplayState {
+		case "failed", "oom", "timed_out", "input_conflict", "check_failed", "lost":
+			r.Failed = true
+		default:
+			r.Failed = false
+		}
 		if !r.Settled {
 			r.Unblocks = unblocks[model.TaskID(r.ID)]
 		}

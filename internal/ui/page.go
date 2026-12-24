@@ -15,6 +15,8 @@ import (
 // browser and the Lead read the same words; this adds only what drawing a
 // timeline and opening an agent's views need.
 type Page struct {
+	PlacementNodes []model.NodeID   `json:"placement_nodes,omitempty"`
+	Groups         []Group          `json:"groups,omitempty"`
 	SummaryPending uint64           `json:"summary_pending,omitempty"`
 	History        []api.Milestone  `json:"history,omitempty"`
 	Waits          []api.Milestone  `json:"waits,omitempty"`
@@ -94,6 +96,7 @@ type Row struct {
 	Checks        []CheckRow   `json:"checks,omitempty"`
 	Attention     string       `json:"attention,omitempty"` // the most pressing Attention kind, if any
 	DisplayState  string       `json:"display_state"`
+	Failed        bool         `json:"failed,omitempty"`
 	Executing     bool         `json:"executing"`
 	Unblocks      int          `json:"unblocks"` // direct agents waiting on only this input
 }
@@ -182,12 +185,12 @@ func Project(v *api.RunView, now time.Time) Page {
 	run := v.Run
 	agents := client.Project(v, now)
 	rows := make([]Row, 0, len(agents))
-	for _, ag := range agents {
-		r := row(v, ag)
+	for _, ag := range treeOrder(agents) {
+		r := row(v, *ag)
 		r.Seconds = int(r.Elapsed(now) / time.Second)
 		rows = append(rows, r)
 	}
-	p := Page{SummaryPending: v.SummaryPending, History: v.History, Waits: v.Waits, Agents: treeOrder(rows), Version: v.Version, Now: now}
+	p := Page{SummaryPending: v.SummaryPending, History: v.History, Waits: v.Waits, Agents: rows, Version: v.Version, Now: now}
 	assignDisplayTracks(run, p.Agents)
 	p.Run = Head{
 		ID: string(run.ID), Repo: run.Spec.Repo, RepoKey: run.Spec.RepoKey, RepoLabel: api.RepoDisplayLabel(run.Spec.Repo, run.Spec.RepoKey),
@@ -235,6 +238,7 @@ func Project(v *api.RunView, now time.Time) Page {
 	}
 	p.Attention = attention(v, p.Agents)
 	projectStatus(run, p.Agents)
+	p.Groups = groupRows(p.Agents)
 	if i := p.DefaultIndex(); i >= 0 {
 		p.DefaultAgent = p.Agents[i].ID
 	}
@@ -429,30 +433,33 @@ func clipPhaseSpans(raw []api.PhaseSpan, a *model.Attempt) []api.PhaseSpan {
 // treeOrder puts each agent right after its parent (and the parent's earlier
 // children), keeping declaration order among siblings. An agent whose parent
 // is not an agent row starts a tree of its own.
-func treeOrder(rows []Row) []Row {
-	byParent := map[string][]int{}
-	known := map[string]bool{}
-	for _, r := range rows {
-		known[r.ID] = true
+// Order pointers before materializing the rows so even a large run needs
+// just one array of rows.
+func treeOrder(agents []client.Agent) []*client.Agent {
+	known := make(map[string]bool, len(agents))
+	for i := range agents {
+		known[agents[i].ID] = true
 	}
-	var roots []int
-	for i, r := range rows {
-		if r.Parent == "" || !known[r.Parent] {
-			roots = append(roots, i)
-		} else {
-			byParent[r.Parent] = append(byParent[r.Parent], i)
+	byParent := map[string][]*client.Agent{}
+	for i := range agents {
+		a := &agents[i]
+		if a.Parent != "" && known[a.Parent] {
+			byParent[a.Parent] = append(byParent[a.Parent], a)
 		}
 	}
-	out := make([]Row, 0, len(rows))
-	var walk func(i int)
-	walk = func(i int) {
-		out = append(out, rows[i])
-		for _, c := range byParent[rows[i].ID] {
+	out := make([]*client.Agent, 0, len(agents))
+	var walk func(*client.Agent)
+	walk = func(a *client.Agent) {
+		out = append(out, a)
+		for _, c := range byParent[a.ID] {
 			walk(c)
 		}
 	}
-	for _, i := range roots {
-		walk(i)
+	for i := range agents {
+		a := &agents[i]
+		if a.Parent == "" || !known[a.Parent] {
+			walk(a)
+		}
 	}
 	return out
 }

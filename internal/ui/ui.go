@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
@@ -70,10 +71,12 @@ func CardOf(s api.RunSummary) Card {
 }
 
 type handler struct {
-	c    *api.Client
-	o    Options
-	page []byte
-	csp  string
+	mu      sync.Mutex
+	watches map[model.RunID]*watch
+	c       *api.Client
+	o       Options
+	page    []byte
+	csp     string
 }
 
 // Handler serves the dashboard. The server puts it behind its own access
@@ -83,7 +86,7 @@ func Handler(c *api.Client, o Options) http.Handler {
 		o.Now = time.Now
 	}
 	page, csp := assemble(o.Version)
-	h := &handler{c: c, o: o, page: page, csp: csp}
+	h := &handler{watches: make(map[model.RunID]*watch), c: c, o: o, page: page, csp: csp}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", h.index)
 	mux.HandleFunc("GET /ui/runs", h.runs)
@@ -144,7 +147,7 @@ func (h *handler) run(w http.ResponseWriter, r *http.Request) {
 		fail(w, &api.Error{Code: api.CodeInvalid, Message: err.Error()})
 		return
 	}
-	v, err := h.c.Run(r.Context(), model.RunID(id), after, min(time.Duration(wait)*time.Second, maxWait))
+	v, err := h.nextFrame(r.Context(), model.RunID(id), after, time.Duration(min(wait, uint64(maxWait/time.Second)))*time.Second)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return // the browser went away
@@ -152,7 +155,7 @@ func (h *handler) run(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	reply(w, Project(v, h.o.Now()))
+	v.write(w, r)
 }
 
 func uintQuery(s string) (uint64, error) {

@@ -258,6 +258,7 @@
         }
       ],
       "display_state": "check_failed",
+      "failed": true,
       "executing": false,
       "unblocks": 0
     },
@@ -373,6 +374,7 @@
       ],
       "attention": "failed",
       "display_state": "failed",
+      "failed": true,
       "executing": false,
       "unblocks": 0
     },
