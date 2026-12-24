@@ -20,6 +20,13 @@ import (
 )
 
 func TestWebBrowser(t *testing.T) {
+	srv := browserFixtureServer(t)
+	t.Cleanup(srv.Close)
+	runBrowser(t, "web_browser.py", srv.URL)
+}
+
+func runBrowser(t *testing.T, script, url string, params ...string) {
+	t.Helper()
 	chromium, err := exec.LookPath("chromium")
 	if err != nil {
 		chromium, err = exec.LookPath("google-chrome")
@@ -35,17 +42,17 @@ func TestWebBrowser(t *testing.T) {
 		t.Skip("python playwright is not installed")
 	}
 
-	srv := browserFixtureServer(t)
-	t.Cleanup(srv.Close)
-
-	script := filepath.Join("testdata", "web_browser.py")
-	args := []string{script, srv.URL, chromium}
+	args := append([]string{"-B", filepath.Join("testdata", script), url, chromium}, params...)
 	if shots := os.Getenv("UI_BROWSER_SHOTS_DIR"); shots != "" {
 		args = append(args, shots)
 	}
 	cmd := exec.Command(python, args...)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("browser regression failed: %v\n%s", err, out)
+	}
+	if len(out) > 0 {
+		t.Logf("%s", out)
 	}
 }
 

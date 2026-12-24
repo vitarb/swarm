@@ -208,7 +208,7 @@
   function returnToRun() { if (S.view === "nodes") setView(runView()); }
   let axis = null;
 
-  function agentById(id) { return S.page && S.page.agents.find((a) => a.id === id); }
+  function agentById(id) { return S.page && agentIndex(S.page).byId.get(id); }
   function setURL(push = false, tab = S.tabPick) {
     const q = new URLSearchParams();
     if (!S.follow && S.runId) q.set("run", S.runId);
@@ -231,6 +231,7 @@
     S.follow = false;
     switchRun(run);
     S.sel = q.get("agent") || "";
+    agentView.reveal = !!S.sel;
     S.manualAgent = !!S.sel;
     S.drawer = !!S.sel;
     for (const k of ["attempt", "message", "check"]) S[k] = q.get(k) || "";
@@ -337,6 +338,7 @@
     runCtl?.abort();
     setConn("run", true);
     S.runId = id;
+    agentView = newAgentView();
     S.lastFault = false;
     S.page = null;
     S.missing = false;
@@ -397,7 +399,7 @@
       after = p.version;
       // A focused tile follows the next worker when this one stops. Keep
       // deliberate selections of blocked rows and open drawers untouched.
-      if (S.view === "live" && !S.drawer && S.manualAgent && agentById(S.sel)?.executing &&
+      if (!p.groups && S.view === "live" && !S.drawer && S.manualAgent && agentById(S.sel)?.executing &&
           !p.agents.some(a => a.id === S.sel && a.executing)) S.manualAgent = false;
       S.page = p;
       if (changed) {
@@ -442,15 +444,16 @@
 
   const dirty = new Set();
   const painters = {};
+  let selectedText = null;
   function paint(name, el, fn) {
     painters[name] = fn;
-    const s = getSelection();
-    if (s && !s.isCollapsed && el.contains(s.anchorNode)) { dirty.add(name); return; }
+    if (selectedText && el.contains(selectedText)) { dirty.add(name); return; }
     fn();
   }
   document.addEventListener("selectionchange", () => {
     const s = getSelection();
-    if (!dirty.size || (s && !s.isCollapsed)) return;
+    selectedText = s && !s.isCollapsed ? s.anchorNode : null;
+    if (!dirty.size || selectedText) return;
     const names = [...dirty];
     dirty.clear();
     for (const n of names) painters[n]();
@@ -515,12 +518,13 @@
     const el = $("attn");
     if ($("fault").open && $("faultText").textContent !== displayText(S.page?.run.fault)) $("fault").close();
     const items = (S.page && S.page.attention) || [];
-    const sig = JSON.stringify([S.runId, S.view, items]);
+    const shown = S.page?.groups ? items.slice(0, window.innerWidth < 600 ? 1 : 3) : items;
+    const sig = JSON.stringify([S.runId, S.view, items.length, shown]);
     if (el.signature === sig) return;
     el.signature = sig;
     el.hidden = S.view === "nodes" || !items.length;
     if (el.hidden) { el.replaceChildren(); return; }
-    el.replaceChildren(h("span", { class: "eyebrow" }, "Needs you"), ...items.map((it) => {
+    el.replaceChildren(h("span", { class: "eyebrow" }, "Needs you"), ...shown.map((it) => {
       const a = it.agent && agentById(it.agent);
       let text = it.text;
       if (it.kind === "unapplied" && a?.patch) text = `Review  +${a.patch.insertions} −${a.patch.deletions}`;
@@ -530,6 +534,14 @@
         onclick: () => openAction(it),
       }, it.agent ? h("span", { class: "mono" }, it.agent) : h("span", { class: "mono" }, "run fault"), h("span", { class: "ell" }, text));
     }));
+    if (shown.length < items.length) el.append(h("button", {
+      type: "button", class: "btn", title: "Show all agents needing attention",
+      onclick: () => {
+        $("agentSearch").value = "";
+        $("agentState").value = "attention";
+        applyAgentFilters();
+      },
+    }, "+" + (items.length - shown.length)));
   }
 
   function formatRecipient(m) {
@@ -660,6 +672,10 @@
   function renderBody() {
     const body = $("body");
     const live = S.view === "live" && S.page?.agents.length;
+    const dense = !!S.page?.groups && S.view !== "nodes";
+    body.classList.toggle("dense", dense);
+    $("agentTools").hidden = !S.page || S.view === "nodes" || (!dense && !agentView.showSearch);
+    if (!dense && viewport) { viewportSize.disconnect(); viewport = null; }
     body.classList.toggle("workspace", !!live);
     if (!S.page || S.view === "nodes" || S.view === "list") { axis = null; rulerSize.disconnect(); }
     S.order = [];
@@ -677,11 +693,16 @@
     if (!p) { body.replaceChildren(h("div", { class: "empty" }, h("p", { class: "muted" }, S.runs ? "Loading the run…" : "Connecting…"))); return; }
     if (!p.agents.length) { body.replaceChildren(h("div", { class: "empty" }, h("p", null, "No agents in this run yet."))); return; }
     const mode = live ? "live" : S.view === "list" ? "list" : "timeline";
+    const model = agentRows(p, agentView, S.sel, mode === "list");
+    S.order = model.order;
+    updateAgentTools(p, model);
     const view = p.run.id + ":" + mode;
     if (body.dataset.view !== view || !body.querySelector(".stage, table")) {
       rulerSize.disconnect();
       body.replaceChildren();
       body.dataset.view = view;
+      body.scrollTop = 0;
+      if (S.manualAgent && S.order.includes(S.sel)) agentView.reveal = true;
       if (live) {
         body.append(h("aside", { class: "run-context", "aria-label": "Run overview" },
           h("section", { id: "miniTimeline", "aria-label": "Agent timeline" }),
@@ -690,12 +711,12 @@
       }
     }
     if (live) {
-      timelineView(p, $("miniTimeline"));
+      timelineView(p, $("miniTimeline"), model);
       renderBrief(p, $("runBrief"));
       renderRunHosts($("runHosts"));
-      liveView(p, $("livePane"));
-    } else if (mode === "list") listView(p, body);
-    else timelineView(p, body);
+      liveView(p, $("livePane"), "", model.agents);
+    } else if (mode === "list") listView(p, body, model);
+    else timelineView(p, body, model);
     markSel();
   }
 
@@ -705,7 +726,23 @@
     S.manualAgent = true;
     S.follow = false;
     setURL();
-    renderRun();
+    if (S.view === "nodes" || S.drawer) {
+      agentView.reveal = true;
+      renderRun();
+      return;
+    }
+    $("resume").hidden = false;
+    // Paging through an unchanged run only affects its selection and tiles.
+    // A jump into a closed group or outside the filter needs new rows.
+    if (S.view === "live" && livePanel?.page === S.page && !agentView.bypass && seekAgent(id)) {
+      renderLive();
+      renderBrief(S.page, $("runBrief"));
+      markSel();
+    } else {
+      agentView.reveal = true;
+      renderBody();
+    }
+    renderKeys();
   }
 
   function openHosts(only) {
@@ -739,7 +776,7 @@
 
   // spans lists what an agent's row draws: a dotted line while it waits for
   // inputs, then per attempt a thin queued stretch and a bar while it runs.
-  function spans(a, nowT) {
+  function spans(a, nowT, geometryOnly = false) {
     const out = [];
     if (!a.attempts.length) {
       if (!a.settled) out.push({ id: "blocked", cls: "blocked", t0: T(a.created), t1: null, tip: a.why || stateWord(a.state) });
@@ -752,7 +789,7 @@
       const end = T(b.finished || b.lost_at) || settledAt;
       const open = isNaN(end);
       const started = T(b.started);
-      const tip = [`attempt ${b.n}`, b.node && `on ${b.node}`, b.cause && b.cause !== "initial" && `(${b.cause})`].filter(Boolean).join(" ");
+      const tip = geometryOnly ? "" : [`attempt ${b.n}`, b.node && `on ${b.node}`, b.cause && b.cause !== "initial" && `(${b.cause})`].filter(Boolean).join(" ");
       out.push({ id: b.id + ":queue", attempt: b.id, cls: "queued", t0: T(b.created), t1: isNaN(started) ? (open ? null : end) : started, tip: `${tip}: queued` });
       if (!isNaN(started)) {
         const question = a.display_state === "question";
@@ -763,7 +800,7 @@
         if (open && !b.lost && !b.reconnecting && !b.outcome && a.executing) cls += " live";
         const hasPhases = !b.lost && !b.reconnecting && b.phases?.length > 0;
         if (hasPhases) cls += " has-phases";
-        out.push({ id: b.id, attempt: b.id, cls, phases: hasPhases ? b.phases : null, t0: started, t1: open ? null : end, tip: `${tip}: ${what}, ${dur(((open ? nowT : end) - started) / 1000)} from ${abs(started)}` });
+        out.push({ id: b.id, attempt: b.id, cls, phases: hasPhases ? b.phases : null, t0: started, t1: open ? null : end, tip: geometryOnly ? "" : `${tip}: ${what}, ${dur(((open ? nowT : end) - started) / 1000)} from ${abs(started)}` });
       }
     }
     return out;
@@ -853,7 +890,12 @@
     }
     rt.replaceChildren(...out);
   }
-  const rulerSize = new ResizeObserver(drawRuler);
+  const rulerSize = new ResizeObserver(() => {
+    const stage = $("stage");
+    if (stage) stage.laneBounds = null;
+    drawRuler();
+    drawEdges();
+  });
   const pct = (x) => `${(x * 100).toFixed(3)}%`;
   function place(el, t0, t1, nowT = now()) {
     const end = t1 == null ? nowT : t1;
@@ -880,7 +922,7 @@
 
   // Geometry is shared by the ruler, gap markers, all bars (even finished
   // ones), edges, and the collapsible Nodes & GPUs track.
-  function timelineView(p, body) {
+  function timelineView(p, body, model) {
     const compact = S.view === "live";
     let stage = $("stage");
     if (!stage) {
@@ -897,7 +939,8 @@
     }
     text(body.querySelector(".ruler .count"), p.agents.length);
     const nowT = (!compact && S.tlPaused && S.tlFrozenAt) ? S.tlFrozenAt : now();
-    const intervals = p.agents.map(a => spans(a, nowT));
+    const index = agentIndex(p);
+    const intervals = index.intervals ??= p.agents.map(a => spans(a, nowT, true));
     const winSec = compact || S.tlWindow === "full" ? 0 : Number(S.tlWindow) || 0;
     axis = makeAxis(p, intervals, nowT, winSec);
     if (!compact) updateTimelineBar($("tlBar"), axis.live);
@@ -905,9 +948,8 @@
     const gaps = axis.pieces.filter(q => q.gap);
     lanes.replaceChildren(...gaps.map(q => h("div", { class: "gap-seam", style: { left: pct(q.x0), width: pct(q.x1 - q.x0) } })));
     if (axis.live) lanes.append(h("div", { class: "now-line", style: { left: "100%" }, title: "now" }));
-    S.order = p.agents.map(a => a.id);
     const owners = ownerMap(p);
-    keyed(stage.querySelector(".rows"), p.agents, a => h("div", {
+    paintRows(body, stage.querySelector(".rows"), model, a => a.group ? groupRow(a.group.id, false) : h("div", {
       class: "row", "data-id": a.id, tabindex: "-1",
       onclick: e => {
         if (e.target.closest(".tmark")) return;
@@ -919,13 +961,14 @@
       ondblclick: () => {
         if (S.view === "live" && !S.drawer) openAgent(a.id);
       },
-    }, label(a), h("div", { class: "track" }, h("div", { class: "track-spans" }), h("div", { class: "track-marks" })), h("div")), (row, a, i) => {
+    }, label(a), h("div", { class: "track" }, h("div", { class: "track-spans" }), h("div", { class: "track-marks" })), h("div")), (row, a) => {
+      if (a.group) return updateGroup(row, a, nowT);
       const owner = agentOwner(p, a, owners);
       row.dataset.owner = owner?.id || "";
       setOwnerVar(row, owner?.color);
       const trackSpans = row.children[1].firstChild;
       const trackMarks = row.children[1].lastChild;
-      keyed(trackSpans, intervals[i], s => s.attempt
+      keyed(trackSpans, spans(a, nowT), s => s.attempt
         ? h("button", { type: "button", "data-attempt": s.attempt, tabindex: "-1" })
         : h("div"), (el, s) => {
           if (el.state !== s.cls) {
@@ -956,7 +999,7 @@
         }
         el._action = m.action;
       });
-      updateLabel(row.firstChild, a, i, owner);
+      updateLabel(row.firstChild, a, model.order.indexOf(a.id), owner);
       const sec = agentElapsed(a, nowT);
       const result = JSON.stringify([a.questions?.length, a.applied, a.patch, a.checks, a.files?.length, a.unblocks, a.tokens, a.token_reported, a.token_partial, sec >= 1]);
       if (row.result !== result) {
@@ -1098,19 +1141,13 @@
   function depChains(sel) {
     const up = new Set(), down = new Set();
     if (!sel || !S.page) return { up, down };
-    const inputs = a => [...a.from || [], ...a.ref || []];
-    const byId = new Map(S.page.agents.map(a => [a.id, a]));
+    const { byId, inputs, consumers } = agentIndex(S.page);
     if (!byId.has(sel)) return { up, down };
-    const consumers = new Map();
-    for (const a of S.page.agents) for (const id of inputs(a)) {
-      if (!consumers.has(id)) consumers.set(id, []);
-      consumers.get(id).push(a.id);
-    }
-    for (const [set, next] of [[up, id => inputs(byId.get(id))], [down, id => consumers.get(id) || []]]) {
+    for (const [set, links] of [[up, inputs], [down, consumers]]) {
       set.add(sel);
       for (const id of set) {
         if (!byId.has(id)) continue;
-        for (const other of next(id)) if (byId.has(other)) set.add(other);
+        for (const other of links.get(id) || []) if (byId.has(other)) set.add(other);
       }
     }
     return { up, down };
@@ -1121,12 +1158,23 @@
   function drawEdges() {
     const stage = $("stage"), svg = $("edges"), p = S.page;
     if (!stage || !svg || !p || !axis) return;
-    if (!p.agents.some(a => a.from?.length || a.ref?.length)) return;
+    const index = agentIndex(p);
+    const { byId } = index;
     const lanes = stage.querySelector(".lanes");
-    const L = lanes.offsetLeft, W = lanes.offsetWidth;
+    const { L, W } = stage.laneBounds ??= { L: lanes.offsetLeft, W: lanes.offsetWidth };
     const rows = new Map();
-    for (const el of stage.querySelectorAll(".row")) rows.set(el.dataset.id, el.offsetTop + el.offsetHeight / 2);
-    const byId = new Map(p.agents.map((a) => [a.id, a]));
+    const offset = viewport ? viewport.start * viewport.size : 0;
+    svg.style.top = offset + "px";
+    svg.style.height = viewport ? (viewport.end - viewport.start) * viewport.size + "px" : "";
+    if (viewport) {
+      for (let i = viewport.start; i < viewport.end; i++) {
+        const row = viewport.rows[i];
+        if (!row.group) rows.set(row.id, (i - viewport.start + 0.5) * viewport.size);
+      }
+      for (const el of stage.querySelectorAll(".row")) edgeBadge(el, index, rows);
+    } else {
+      for (const el of stage.querySelectorAll(".row")) rows.set(el.dataset.id, el.offsetTop + el.offsetHeight / 2);
+    }
     const { up, down } = S.drawer ? depChains(S.sel) : { up: new Set(), down: new Set() };
     const endOf = (a) => {
       const won = a.attempts.find((b) => b.id === a.attempt) || a.attempts[a.attempts.length - 1];
@@ -1134,10 +1182,11 @@
       return T(won.finished || won.lost_at || a.cancelled) || (a.settled ? T(won.started || won.created) : (axis.nowT || axis.t1));
     };
     const edges = [];
-    for (const a of p.agents) {
+    for (const target of rows.keys()) {
+      const a = byId.get(target);
       // An agent that never started and never will has nothing to point at.
       if (!a.attempts.length && a.settled) continue;
-      for (const [kind, list] of [["from", a.from], ["ref", a.ref]]) {
+      for (const [kind, list] of [["from", a.from], ["ref", [...(a.ref || []), ...(a.optional_ref || [])]]]) {
         for (const id of list || []) {
           const src = byId.get(id);
           if (!src || !rows.has(id)) continue;
@@ -1184,25 +1233,27 @@
   // ---- List -----------------------------------------------------------------
 
   const GROUP = { running: 1, placed: 1, pending: 2, blocked: 2, done: 3, stopped: 4, cancelled: 4 };
-  function listView(p, body) {
+  function agentsForList(agents) {
+    return agents.slice().sort((x, y) =>
+      ((ATTN_RANK[x.attention] ?? 9) - (ATTN_RANK[y.attention] ?? 9)) ||
+      ((GROUP[x.state] ?? 3) - (GROUP[y.state] ?? 3)));
+  }
+  function listView(p, body, model) {
     const nowT = now();
-    const rows = p.agents.map((a, i) => ({ a, i })).sort((x, y) =>
-      ((ATTN_RANK[x.a.attention] ?? 9) - (ATTN_RANK[y.a.attention] ?? 9)) ||
-      ((GROUP[x.a.state] ?? 3) - (GROUP[y.a.state] ?? 3)) || x.i - y.i).map((x) => x.a);
-    S.order = rows.map((a) => a.id);
     const col = (w, cls) => h("col", { style: { width: w }, class: cls });
     if (!body.querySelector("tbody")) body.replaceChildren(h("table", { class: "grid" },
       h("colgroup", null, col("104px"), col("212px"), col("auto"), col("19%", "wide"), col("60px", "wide"), col("72px"), col("92px"), col("116px", "wide")),
       h("thead", null, h("tr", null, ["State", "Agent", "Title", "Doing or why", "Time", "Tokens", "Output", "Checks"].map((t, i) =>
         h("th", { class: i === 4 ? "num wide" : [5, 6].includes(i) ? "num" : [3, 7].includes(i) ? "wide" : "" }, t)))), h("tbody")));
     const owners = ownerMap(p);
-    keyed(body.querySelector("tbody"), rows, a => h("tr", {
+    paintRows(body, body.querySelector("tbody"), model, a => a.group ? groupRow(a.group.id, true) : h("tr", {
       class: "item", "data-id": a.id, tabindex: "-1", onclick: () => openAgent(a.id),
     }, h("td"), h("td", { class: "mono" }),
       h("td", null, h("div", { class: "ell", title: a.title }, a.title || "")),
       h("td", { class: "wide" }, h("div", { class: "why ell" })),
       h("td", { class: "num wide" }), h("td", { class: "num" }), h("td", { class: "num" }), h("td", { class: "wide" })),
     (row, a) => {
+      if (a.group) return updateGroup(row, a, nowT);
       const owner = agentOwner(p, a, owners);
       row.dataset.owner = owner?.id || "";
       setOwnerVar(row, owner?.color);
@@ -1248,6 +1299,7 @@
     S.follow = false;
     $("resume").hidden = false;
     S.sel = id;
+    agentView.reveal = true;
     S.lastFault = false;
     S.drawer = true;
     S.manualAgent = true;
@@ -1555,12 +1607,27 @@
       text(cell, v || "–");
     });
     const owner = agentOwner(S.page, a);
-    const relations = JSON.stringify([owner?.id, owner?.color, a.parent, a.role, a.stage, a.track, a.display_track, a.effective_base, a.from, a.demoted, a.includes, a.ref, a.children]);
+    const dependents = agentIndex(S.page).consumers.get(a.id);
+    const relations = JSON.stringify([dependents, a.optional_ref, owner?.id, owner?.color, a.parent, a.role, a.stage, a.track, a.display_track, a.effective_base, a.from, a.demoted, a.includes, a.ref, a.children]);
     if (rel.signature !== relations) {
       rel.signature = relations;
       const link = id => h("button", { type: "button", onclick: () => openAgent(id) }, id);
       const chip = (k, v) => h("span", { class: "rel-item" }, `${k} `, h("span", { class: "mono" }, v));
       const group = (label, links) => h("span", { class: "rel-group" }, h("span", null, label), ...links);
+      const links = (name, ids) => {
+        if (!ids?.length) return null;
+        const item = group(name, []);
+        let start = 0;
+        function page() {
+          while (item.children.length > 1) item.lastChild.remove();
+          add(item, ids.slice(start, start + 4).map(link));
+          if (ids.length > 4) item.append(h("button", {
+            type: "button", title: "Cycle through " + name, onclick: () => { start += 4; if (start >= ids.length) start = 0; page(); },
+          }, (start + 1) + "–" + Math.min(start + 4, ids.length) + " / " + ids.length + " ›"));
+        }
+        page();
+        return item;
+      };
       const ch = Object.entries(a.children || {}).map(([s, n]) => `${n} ${stateWord(s)}`).join(", ");
       const drawerTrack = a.track || a.display_track;
       fill(rel,
@@ -1571,9 +1638,9 @@
         a.role ? chip("role", a.role) : null,
         a.effective_base ? chip("base", a.effective_base) : null,
         a.parent ? group("started by", [link(a.parent)]) : null,
-        a.includes?.length ? group("includes", a.includes.map(link)) : a.from?.length ? group("builds on", a.from.map(link)) : null,
-        a.demoted?.length ? group("demoted", a.demoted.map(link)) : null,
-        a.ref?.length ? group("reads", a.ref.map(link)) : null,
+        a.includes?.length ? links("includes", a.includes) : links("builds on", a.from),
+        links("demoted", a.demoted), links("reads", a.ref), links("optional", a.optional_ref),
+        links("dependents", dependents),
         ch ? h("span", { class: "rel-item" }, "its agents: " + ch) : null);
       rel.hidden = !rel.childNodes.length;
     }
@@ -2176,6 +2243,14 @@
 
   // ---- Input ----------------------------------------------------------------
 
+  $("agentSearch").addEventListener("input", applyAgentFilters);
+  $("agentState").addEventListener("change", applyAgentFilters);
+  $("groupAgents").addEventListener("click", toggleGroups);
+  $("filterBypass").addEventListener("click", applyAgentFilters);
+  document.addEventListener("scroll", e => {
+    if (viewport?.box === e.target) schedule(scrollAgents);
+  }, true);
+
   function move(d) {
     if (S.view === "nodes" || !S.order.length) return;
     let i = S.order.indexOf(S.sel);
@@ -2216,10 +2291,20 @@
       return;
     }
     const t = e.target;
+    if ((e.ctrlKey || e.metaKey) && e.key === "k" && S.page?.agents.length && S.view !== "nodes") {
+      e.preventDefault();
+      focusAgents();
+      return;
+    }
+    if (t.id === "agentSearch" && e.key === "Enter") {
+      e.preventDefault();
+      if (S.order.length) { t.blur(); openAgent(S.order[0]); }
+      return;
+    }
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable)) {
       if (e.key === "Escape") {
         e.preventDefault();
-        if ((t.id === "logFilter" || t.id === "filter") && t.value) {
+        if ((t.id === "logFilter" || t.id === "filter" || t.id === "agentSearch") && t.value) {
           t.value = "";
           t.dispatchEvent(new Event("input"));
         } else t.blur();
@@ -2242,7 +2327,7 @@
     if (S.view === "nodes" && hostKey(e.key)) { e.preventDefault(); return; }
     if (/^[1-9]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
-      const a = S.view === "nodes" ? S.page?.agents[idx] : agentById(S.order[idx] || S.page?.agents[idx]?.id);
+      const a = S.view === "nodes" ? S.page?.agents[idx] : agentById(S.order[idx]);
       if (a && (S.view !== "nodes" || livePanel?.layout.running.includes(a))) { e.preventDefault(); openAgent(a.id); }
       return;
     }
@@ -2253,6 +2338,15 @@
       return;
     }
     switch (e.key) {
+      case "z": e.preventDefault(); toggleGroups(); break;
+      case "u": case ",": case ".": {
+        if (S.view === "nodes" || !S.page || !S.sel) return;
+        const { inputs, consumers } = agentIndex(S.page);
+        const ids = e.key === "u" ? [agentById(S.sel)?.parent] : (e.key === "," ? inputs : consumers).get(S.sel);
+        const id = ids?.find(agentById);
+        if (id) { e.preventDefault(); openAgent(id); }
+        break;
+      }
       case "j": case "ArrowDown": case "k": case "ArrowUp":
         if (S.view === "nodes" || !S.order.length) return;
         e.preventDefault(); move(["j", "ArrowDown"].includes(e.key) ? 1 : -1); break;
@@ -2363,7 +2457,10 @@
     renderTelemetryRail();
     if (axis) drawEdges();
   }).observe($("body"));
-  window.addEventListener("resize", () => schedule(renderTelemetryRail));
+  window.addEventListener("resize", () => {
+    schedule(renderTelemetryRail);
+    if (S.page?.groups) schedule(renderAttn);
+  });
   setInterval(() => { if (!document.hidden) schedule(renderRun); }, 30000);
 
   window.addEventListener("popstate", restoreURL);

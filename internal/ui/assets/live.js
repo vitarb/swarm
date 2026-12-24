@@ -63,8 +63,8 @@
     panel.box.replaceChildren();
   }
 
-  function liveView(p, box, host = "") {
-    const agents = host ? p.agents.filter(a => a.executing && a.node === host) : p.agents;
+  function liveView(p, box, host = "", matches = p.agents) {
+    const agents = host ? p.agents.filter(a => a.executing && a.node === host) : matches;
     box.hidden = !!host && !agents.length;
     if (!agents.length) {
       stopLive();
@@ -84,6 +84,9 @@
       const grid = h("div", { class: "live-tiles" });
       fill(box, h("div", { class: "live-board" }, h("div", { class: "live-controls" }, heading, outputs, pick, focus, pages), grid));
       const resize = new ResizeObserver(() => {
+        if (livePanel?.box !== box) return;
+        livePanel.width = box.clientWidth;
+        livePanel.height = box.clientHeight;
         renderLive();
         renderKeys();
       });
@@ -109,7 +112,7 @@
     const runningNow = agents.filter(a => a.executing);
     const activeSel = runningNow.some(a => a.id === S.sel) ? S.sel
       : (panel.lastExec && runningNow.some(a => a.id === panel.lastExec)) ? panel.lastExec : S.sel;
-    const layout = liveLayout(agents, activeSel, box.clientWidth, box.clientHeight, focused);
+    const layout = liveLayout(agents, activeSel, panel.width ?? box.clientWidth, panel.height ?? box.clientHeight, focused);
     if (runningNow.some(a => a.id === S.sel)) panel.lastExec = S.sel;
     else if (panel.lastExec && !runningNow.some(a => a.id === panel.lastExec)) panel.lastExec = "";
     panel.layout = layout;
@@ -126,7 +129,7 @@
     panel.outputs.hidden = !tools.length;
     keyed(panel.outputs, tools, t => h("button", { type: "button", class: "btn", onclick: () => selectTab(t.id) }),
       (el, t) => text(el, t.label));
-    pick.hidden = size !== 1 || running.length < 2;
+    pick.hidden = size !== 1 || running.length < 2 || running.length > 64;
     if (!pick.hidden) {
       keyed(pick, running, a => h("option", { value: a.id }), (option, a) => text(option, a.id));
       if (pick.value !== running[index].id) pick.value = running[index].id;
@@ -141,16 +144,18 @@
     keyed(grid, visible, a => makeLiveTile(panel, a.id), (tile, a) => {
       tile.agent = a;
       tile.classList.toggle("selected", a.id === S.sel && visible.length > 1);
-      const number = page.agents.indexOf(a) + 1;
-      tile.number.hidden = number > 9;
+      const number = (host || !S.order.length ? page.agents.indexOf(a) : S.order.indexOf(a.id)) + 1;
+      tile.number.hidden = !number || number > 9;
       text(tile.number, String(number));
       const source = liveSource(a);
       const key = JSON.stringify([a.attempt, source]);
       if (tile.feed?.key !== key) {
         tile.feed?.ctl?.abort();
         tile.feed = { key, ...source, next: 0, events: [], tools: 0 };
-        tile.body.replaceChildren();
-        tile.body.scrollTop = 0;
+        if (tile.body.firstChild) {
+          tile.body.replaceChildren();
+          tile.body.scrollTop = 0;
+        }
       }
       paintLiveTile(tile);
     });
@@ -204,8 +209,7 @@
 
   function paintLiveTile(tile) {
     const { agent: a, feed: f, body } = tile;
-    const selection = getSelection();
-    if (selection && !selection.isCollapsed && tile.contains(selection.anchorNode)) return;
+    if (selectedText && tile.contains(selectedText)) return;
     const owner = agentOwner(S.page, a);
     if (tile.dataset) tile.dataset.owner = owner?.id || "";
     setOwnerVar(tile, owner?.color);

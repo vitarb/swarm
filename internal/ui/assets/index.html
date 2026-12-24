@@ -55,6 +55,22 @@
         <button type="button" class="icon-btn" id="shortcutsBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-haspopup="dialog" aria-controls="shortcuts">?</button>
       </div>
     </header>
+    <div class="agent-tools" id="agentTools" role="search" aria-label="Agents" hidden>
+      <input type="search" id="agentSearch" aria-label="Search agents" placeholder="Find agent, model, node…  Ctrl K">
+      <select id="agentState" aria-label="Filter agents">
+        <option value="">All agents</option>
+        <option value="running">Running</option>
+        <option value="queued">Queued</option>
+        <option value="blocked">Blocked</option>
+        <option value="failed">Failed</option>
+        <option value="review">Review</option>
+        <option value="attention">Needs you</option>
+        <option value="settled">Settled</option>
+      </select>
+      <button id="groupAgents" class="btn" type="button" title="Toggle groups (z)">Groups</button>
+      <span class="mono" id="agentCount" role="status"></span>
+      <button id="filterBypass" class="btn ell" type="button" title="Return to filtered results" hidden></button>
+    </div>
     <div class="attn" id="attn" role="region" aria-label="Needs attention" hidden></div>
     <div class="members-strip" id="membersStrip" role="region" aria-label="Participants" hidden></div>
     <details class="block run-messages" id="runMessages" hidden>
@@ -101,6 +117,10 @@
     </div>
     <dl>
       <dt>Move between agents</dt><dd><kbd>j</kbd> <kbd>k</kbd> or <kbd>↑</kbd> <kbd>↓</kbd></dd>
+      <dt>Find agents</dt><dd><kbd>Ctrl</kbd> <kbd>K</kbd></dd>
+      <dt>Switch groups or flat list</dt><dd><kbd>z</kbd></dd>
+      <dt>Expand or collapse focused group</dt><dd><kbd>Space</kbd></dd>
+      <dt>Parent, input or dependent</dt><dd><kbd>u</kbd> <kbd>,</kbd> <kbd>.</kbd></dd>
       <dt>Open agent</dt><dd><kbd>Enter</kbd></dd>
       <dt>Widen or restore drawer</dt><dd><kbd>w</kbd></dd>
       <dt>Close or go back</dt><dd><kbd>Esc</kbd></dd>

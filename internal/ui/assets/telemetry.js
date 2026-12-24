@@ -12,6 +12,9 @@
   function ownerMap(p) {
     const map = new Map();
     if (!p?.run) return map;
+    const index = agentIndex(p);
+    if (index.owners) return index.owners;
+    index.owners = map;
     const primary = p.run.primary || "";
     const add = (id, isPrimary = false, status = "") => {
       if (!id) return;
@@ -22,7 +25,7 @@
     };
     const members = [...(p.run.members || [])].sort((a, b) => Number(!!b.primary) - Number(!!a.primary));
     for (const m of members) add(m.id, !!m.primary, m.status || "active");
-    const byId = new Map((p.agents || []).map(a => [a.id, a]));
+    const byId = index.byId;
     const resolveLead = (a) => {
       let cur = a;
       const seen = new Set();
@@ -52,7 +55,7 @@
   function agentOwner(p, a, owners = ownerMap(p)) {
     if (!p || !a || owners.size <= 1) return null;
     const primary = p.run?.primary || "";
-    const byId = new Map((p.agents || []).map(x => [x.id, x]));
+    const { byId } = agentIndex(p);
     let cur = a;
     const seen = new Set();
     while (cur && !seen.has(cur.id)) {
@@ -193,25 +196,28 @@
     // executing agents and live check attempts running on this node.
     const busy = reporting(n) ? occupied(n) : 0;
     const items = [];
+    const limit = Math.min(12, busy);
     for (const a of S.page?.agents || []) {
+      if (items.length >= limit) break;
       if (a.executing && a.node === n.id) {
         const detail = a.activity?.doing || stateLabel(a);
         items.push({ id: a.id, cls: "slot-live", tip: `${a.id} · ${detail}` + (a.token_reported || a.tokens ? ` · ${tokenText(a)} tok` : "") });
       }
     }
     for (const a of S.page?.agents || []) {
+      if (items.length >= limit) break;
       for (const c of a.checks || []) {
+        if (items.length >= limit) break;
         if (c.node === n.id) {
           items.push({ id: a.id, check: c.name, cls: "slot-check", tip: `${a.id} · check ${c.name}` });
         }
       }
     }
-    if (busy >= 0 && items.length > busy) items.length = busy;
-    while (items.length < busy) {
+    while (items.length < limit) {
       items.push({ cls: "slot-other", tip: "Occupied by another run" });
     }
-    const cap = n.info?.max_tasks > 0 ? n.info.max_tasks : Math.max(items.length, 1);
-    const show = Math.min(12, Math.max(cap, items.length));
+    const cap = n.info?.max_tasks > 0 ? n.info.max_tasks : Math.max(busy, 1);
+    const show = Math.min(12, Math.max(cap, busy));
     const squares = [];
     for (let i = 0; i < Math.min(show, 12); i++) {
       const it = items[i];
@@ -494,19 +500,17 @@
         });
       }
     }
-    for (const m of p.messages || []) {
-      if (m.kind === "question" && m.from === a.id) {
-        const mt = T(m.time);
-        if (!isNaN(mt)) {
-          out.push({
-            id: `ask:${m.id}`,
-            cls: "ask",
-            t: mt,
-            label: "?",
-            tip: `Question to ${formatRecipient(m)} — click for messages`,
-            action: () => openAgent(a.id, "messages", { message_id: m.id }),
-          });
-        }
+    for (const m of agentIndex(p).questions.get(a.id) || []) {
+      const mt = T(m.time);
+      if (!isNaN(mt)) {
+        out.push({
+          id: `ask:${m.id}`,
+          cls: "ask",
+          t: mt,
+          label: "?",
+          tip: `Question to ${formatRecipient(m)} — click for messages`,
+          action: () => openAgent(a.id, "messages", { message_id: m.id }),
+        });
       }
     }
     for (const c of a.checks || []) {
