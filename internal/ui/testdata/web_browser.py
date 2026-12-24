@@ -185,17 +185,32 @@ def run_suite(url, chromium_path, shots_dir):
         maybe_shot(page, shots_dir, "1680-multilead-timeline.png")
 
         # 6. Clicking peer-alerts chip spotlights peer-alerts agents and dims sim-lead-a agents; Esc clears.
-        page.locator('#membersStrip button.member-chip[data-member="peer-alerts"]').click()
+        peer = page.locator('#membersStrip button.member-chip[data-member="peer-alerts"]')
+        chip = peer.element_handle()
+        peer.click()
+        assert chip.evaluate("el => el.isConnected && document.activeElement === el"), "filter click lost participant focus"
         filter_state = page.evaluate("""() => ({
             peerDim: document.querySelector('#stage .row[data-id="alerts-engine"]').classList.contains("owner-dim"),
             peerHi: document.querySelector('#stage .row[data-id="alerts-engine"]').classList.contains("owner-hi"),
             leadDim: document.querySelector('#stage .row[data-id="ledger-summary"]').classList.contains("owner-dim"),
-            showAllVisible: !!document.querySelector('#membersStrip .member-clear'),
+            showAllVisible: !!document.querySelector('#membersStrip .member-clear:not([hidden])'),
         })""")
         assert not filter_state["peerDim"] and filter_state["peerHi"] and filter_state["leadDim"] and filter_state["showAllVisible"], f"1680 Multi filter broken: {filter_state}"
         maybe_shot(page, shots_dir, "1680-multilead-filter.png")
         page.keyboard.press("Escape")
+        # Keep the pointer over the chip across paint. Replacing it can fire
+        # another mouseenter and immediately dim the cleared rows again.
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        assert chip.evaluate("el => el.isConnected && document.activeElement === el")
+        assert peer.get_attribute("aria-pressed") == "false"
+        assert page.locator("#membersStrip .member-clear").is_hidden()
         assert not page.evaluate('() => document.querySelector(\'#stage .row[data-id="ledger-summary"]\').classList.contains("owner-dim")'), "1680 Multi: Esc did not clear member filter"
+
+        peer.click()
+        assert peer.get_attribute("aria-pressed") == "true"
+        page.locator("#membersStrip .member-clear").click()
+        assert peer.get_attribute("aria-pressed") == "false"
+        assert page.locator("#stage .row.owner-dim, #stage .row.owner-hi").count() == 0
 
         # 7. Multi-lead List view shows owner bars and @peer-alerts cleanly with zero overflow.
         page.locator('#viewSeg button[data-view="list"]').click()

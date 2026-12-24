@@ -563,6 +563,15 @@
     );
   }
 
+  // Replacing the chip under the pointer loses keyboard focus and can
+  // trigger another mouseenter just after Escape clears the filter.
+  function setMemberFilter(id) {
+    S.memberFilter = id;
+    S.memberHover = "";
+    $("membersStrip").querySelector(".member-clear").hidden = !id;
+    applyMemberFocus();
+  }
+
   function renderMembers() {
     const el = $("membersStrip");
     if (!el) return;
@@ -570,11 +579,12 @@
     const show = ms.length > 1 || ms.some((m) => m.focus || (m.scope && m.scope.length));
     const owners = show ? ownerMap(S.page) : new Map();
     const multi = show && multiLead(S.page);
-    if (S.memberFilter && !owners.has(S.memberFilter)) S.memberFilter = "";
+    if (!multi || !owners.has(S.memberFilter)) S.memberFilter = "";
     const counts = ms.map(m => owners.get(m.id)?.count || 0);
-    const sig = JSON.stringify([S.runId, S.view, show ? ms : [], counts, multi, S.memberFilter]);
+    const sig = JSON.stringify([S.runId, S.view, show ? ms : [], counts, multi]);
     if (el.signature === sig) { applyMemberFocus(); return; }
     el.signature = sig;
+    S.memberHover = "";
     el.hidden = !show;
     if (!show) { el.replaceChildren(); return; }
     fill(el,
@@ -584,8 +594,7 @@
         const roleLabel = m.primary ? (status === "planning" ? "Lead · Planning" : "Lead")
           : status === "planning" ? "Planning" : "Peer";
         const own = owners.get(m.id);
-        const activeFilter = multi && S.memberFilter === m.id;
-        const cls = "member-chip" + (m.primary ? " primary" : status === "planning" ? " planning" : "") + (m.stale ? " stale" : "") + (activeFilter ? " on" : "");
+        const cls = "member-chip" + (m.primary ? " primary" : status === "planning" ? " planning" : "") + (m.stale ? " stale" : "");
         const tipParts = [`${m.id} — ${roleLabel}`, `Status: ${status}`];
         if (own?.count) tipParts.push(`Orchestrating: ${own.count} ${own.count === 1 ? "agent" : "agents"}`);
         if (m.focus) tipParts.push(`Focus: ${m.focus}`);
@@ -610,22 +619,17 @@
           class: cls,
           style,
           "data-member": m.id,
-          "aria-pressed": String(activeFilter),
           title: displayText(tipParts.join("\n")),
           onmouseenter: () => { S.memberHover = m.id; applyMemberFocus(); },
           onmouseleave: () => { if (S.memberHover === m.id) { S.memberHover = ""; applyMemberFocus(); } },
-          onclick: () => {
-            S.memberFilter = S.memberFilter === m.id ? "" : m.id;
-            S.memberHover = "";
-            renderMembers();
-            applyMemberFocus();
-          },
+          onclick: () => setMemberFilter(S.memberFilter === m.id ? "" : m.id),
         }, kids);
       }),
-      multi && S.memberFilter ? h("button", {
+      multi ? h("button", {
         type: "button",
         class: "link member-clear",
-        onclick: () => { S.memberFilter = ""; S.memberHover = ""; renderMembers(); applyMemberFocus(); },
+        hidden: !S.memberFilter,
+        onclick: () => setMemberFilter(""),
       }, "Show all") : null
     );
     applyMemberFocus();
@@ -2365,7 +2369,7 @@
         if ($("app").classList.contains("rail-on")) $("app").classList.remove("rail-on");
         else if ($("app").classList.contains("telemetry-overlay")) toggleTelemetry(false);
         else if (S.drawer) closeDrawer();
-        else if (S.memberFilter) { S.memberFilter = ""; S.memberHover = ""; renderMembers(); applyMemberFocus(); }
+        else if (S.memberFilter) setMemberFilter("");
         else if (S.view === "nodes" && S.runId) returnToRun();
         else if (progress.open) closeProgressSheet(true);
         else if (rail.contains(t)) t.blur();
