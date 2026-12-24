@@ -120,7 +120,7 @@ func monitorRows(s Snapshot, sc Scrubber, w, h int) (int, []string) {
 		hardware = hardwareLines(s, sc, w, min(6, h/4))
 	}
 	available := h - len(hardware) - 2
-	return min(len(s.Page.Agents), available-min(7, available/2)), hardware
+	return min(s.outlineCount(), available-min(7, available/2)), hardware
 }
 
 func renderMonitor(s Snapshot, sc Scrubber, index, w, h int) []string {
@@ -152,6 +152,10 @@ var shortcuts = [][2]string{
 	{"?   q", "Help or quit"},
 	{"RUN", ""},
 	{"✦", "Generated purpose or insight"},
+	{"/   s", "Find agents · cycle state filter · Esc clears"},
+	{"z   Space", "Toggle groups · expand or fold a group"},
+	{"u   ,   .", "Parent · cycle inputs · cycle dependents"},
+	{"←N   →N", "Offscreen inputs and dependents in timeline"},
 	{"1–9", "Open a numbered agent"},
 	{"g", "Hide or show the sidebar while agents work"},
 	{"b   h   t", "Open Board, open Log, or toggle Overview Board/Log"},
@@ -182,6 +186,11 @@ func helpLines(s Snapshot, l layout) []string {
 }
 
 func footer(s Snapshot, l layout, w int) string {
+	if s.outline != nil && (s.PinnedID == "" || s.outline.outside) {
+		if hint := s.browseHint(s.scrubber(l.scrub)); hint != "" {
+			return bar(paint(ansiCyan, truncPlain(hint, w)), w)
+		}
+	}
 	var keys []string
 	switch {
 	case s.Help:
@@ -245,10 +254,19 @@ func footer(s Snapshot, l layout, w int) string {
 		keys = append(keys, "Tab View")
 	default:
 		keys = []string{"Esc Runs"}
-		if l.index >= 0 {
+		if s.currentHeading() != nil {
+			action := "Enter Expand"
+			if s.outline.rows[s.outline.cursor].open {
+				action = "Enter Fold"
+			}
+			keys = append(keys, "↑↓ Select", action)
+		} else if l.index >= 0 {
 			keys = append(keys, "↑↓ Select", "Enter Agent")
 		}
 		if s.Page != nil {
+			if len(s.Page.Groups) > 0 {
+				keys = append(keys, "/ Find", "s State", "z Groups")
+			}
 			if len(s.Page.Board) > 0 {
 				keys = append(keys, "b Board", "h Log")
 			} else {

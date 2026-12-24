@@ -11,13 +11,13 @@ import (
 // Rendering and page navigation share the visible row count. Spend spare
 // height on per-agent status, never at the cost of a visible agent.
 func overviewRows(s Snapshot, sc Scrubber, w, h int) (count, stride int, hardware []string) {
-	rows := s.Page.Agents
+	n := s.outlineCount()
 	hardware = hardwareLines(s, sc, w, min(5, min(h-4, max(3, h*2/5))))
 	available := h - len(hardware) - 2 // section heading and time axis
-	count, stride = min(len(rows), available), 1
-	if 2*len(rows)+10 <= available {
+	count, stride = min(n, available), 1
+	if 2*n+10 <= available {
 		stride = 2
-	} else if count < len(rows) && available >= 7 {
+	} else if count < n && available >= 7 {
 		// When paging is unavoidable, reserve a short progress summary.
 		count -= 4
 	}

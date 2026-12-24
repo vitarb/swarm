@@ -50,7 +50,11 @@ func (s Snapshot) layout(opts Options, w, h int) layout {
 		l.help = shortcuts
 		if opts.PanesOnly {
 			l.help = slices.DeleteFunc(slices.Clone(shortcuts), func(binding [2]string) bool {
-				return binding[0] == "f" || binding[0] == "g"
+				switch binding[0] {
+				case "f", "g", "/   s", "z   Space", "u   ,   .", "←N   →N":
+					return true
+				}
+				return false
 			})
 		}
 	}
@@ -73,7 +77,30 @@ func (s Snapshot) layout(opts Options, w, h int) layout {
 		l.left = max(35, min(w*3/8, w-1-2*minTileWidth))
 		l.right = w - l.left - 1
 	}
-	l.page = selectTiles(rows, rows[l.index].ID, l.right, l.body, l.left > 0)
+	if s.index == nil {
+		l.page = selectTiles(rows, rows[l.index].ID, l.right, l.body, l.left > 0)
+	} else {
+		p := tilePage{selected: -1}
+		if o := s.outline; o != nil && o.matches != nil {
+			for _, i := range o.matches {
+				if rows[i].IsExecuting() {
+					p.tiles = append(p.tiles, i)
+				} else if l.left == 0 {
+					p.ribbon = append(p.ribbon, i)
+				}
+			}
+		} else {
+			p.tiles = s.index.live
+			if l.left == 0 {
+				p.ribbon = s.index.other
+			}
+		}
+		zoom, _ := slices.BinarySearch(p.tiles, l.index)
+		if zoom >= len(p.tiles) || p.tiles[zoom] != l.index {
+			zoom = 0
+		}
+		l.page = p.arrange(zoom, l.right, l.body, l.left > 0)
+	}
 	return l
 }
 
@@ -81,14 +108,36 @@ func (s Snapshot) selectedIndex(opts Options) int {
 	if s.Page == nil || len(s.Page.Agents) == 0 {
 		return -1
 	}
+	if o := s.outline; o != nil && (s.browser.filtered() || s.browser.editing || s.group != "") {
+		if len(o.rows) == 0 {
+			return -1
+		}
+		return o.rows[o.cursor].agent
+	}
 	rows := s.Page.Agents
 	id := s.SelectedID
 	if s.PinnedID != "" {
 		id = s.PinnedID
 	}
-	focus := s.Page.DefaultIndex()
+	focus := -1
+	if s.index != nil {
+		focus = s.index.defaultIndex
+	} else {
+		focus = s.Page.DefaultIndex()
+	}
 	onlyLive := s.PinnedID == "" && (s.HideSidebar || opts.PanesOnly) && rows[focus].IsExecuting()
-	if id != "" {
+	if id != "" && s.index != nil {
+		if i, ok := s.index.byID[id]; ok {
+			if !onlyLive || rows[i].IsExecuting() {
+				return i
+			}
+			// When a selected tile settles, keep the grid near it. The
+			// original selection still applies if that agent resumes.
+			live := s.index.live
+			next, _ := slices.BinarySearch(live, i)
+			return live[min(next, len(live)-1)]
+		}
+	} else if id != "" {
 		if i := slices.IndexFunc(rows, func(r ui.Row) bool { return r.ID == id && (!onlyLive || r.IsExecuting()) }); i >= 0 {
 			return i
 		}

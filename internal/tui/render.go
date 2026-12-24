@@ -13,6 +13,10 @@ import (
 
 // Snapshot is the immutable input to Render for one frame.
 type Snapshot struct {
+	browser         agentBrowser
+	index           *pageIndex
+	outline         *outline
+	group           string
 	Page            *ui.Page
 	Nodes           []api.NodeView
 	hosts           hostScope
@@ -80,17 +84,26 @@ func collectNodeNames(snap Snapshot) []string {
 		add(string(n.ID))
 	}
 	if snap.Page != nil {
-		for _, a := range snap.Page.Agents {
-			add(a.Node)
-			for _, attempt := range a.Attempts {
-				add(attempt.Node)
+		if snap.index != nil {
+			for _, id := range snap.index.nodes {
+				add(id)
 			}
-		}
-		for _, items := range [][]api.Milestone{snap.Page.History, snap.history.items} {
-			for _, m := range items {
+		} else {
+			for _, a := range snap.Page.Agents {
+				add(a.Node)
+				for _, attempt := range a.Attempts {
+					add(attempt.Node)
+				}
+			}
+			for _, m := range snap.Page.History {
 				if m.Kind != "insight" {
 					add(string(m.Node))
 				}
+			}
+		}
+		for _, m := range snap.history.items {
+			if m.Kind != "insight" {
+				add(string(m.Node))
 			}
 		}
 	}
@@ -223,6 +236,7 @@ func Render(s Snapshot, opts Options, w, h int) string {
 		}
 		s.Fleet = s.Fleet && len(s.hosts) > 0
 	}
+	s.prepareBrowser(opts)
 	return renderFrame(s, opts, s.layout(opts, w, h), w)
 }
 
@@ -232,7 +246,12 @@ func renderFrame(s Snapshot, opts Options, l layout, w int) string {
 	}
 	sc := s.scrubber(opts.Scrub)
 	s.Nodes = s.visibleNodes()
-	stats := summarizeRun(s.Page)
+	var stats runStats
+	if s.index != nil && s.index.page == s.Page {
+		stats = s.index.stats
+	} else {
+		stats = summarizeRun(s.Page)
+	}
 	lines := []string{renderTopBar(s, opts, sc, w, stats, l.brief)}
 	if l.brief {
 		lines = append(lines, purposeLine(s, sc, stats, w))
@@ -288,6 +307,9 @@ func renderFrame(s Snapshot, opts Options, l layout, w int) string {
 }
 
 func (s Snapshot) emptyLabel(sc Scrubber) string {
+	if s.outline != nil {
+		return "No matching agents · Esc clears the filter"
+	}
 	if s.Picking && (s.PickerOpenOnly || s.PickerRepo.Value != "") {
 		var parts []string
 		if s.PickerOpenOnly {

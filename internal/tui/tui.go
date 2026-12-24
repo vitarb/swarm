@@ -111,6 +111,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if ttyOut {
 			w, h = termSize(int(outFile.Fd()))
 		}
+		state.resize(w, h)
 		snap := state.snapshot(time.Now())
 		l := snap.layout(cfg.Options, w, h)
 		preview.update(runCtx, &wg, cfg.API, &snap, l)
@@ -321,6 +322,11 @@ type runner struct {
 	activeID       string
 	choice         runChoice
 	page           *ui.Page
+	index          *pageIndex
+	browser        agentBrowser
+	jumpKey        key
+	jumpSource     string
+	jumpTarget     string
 	hosts          hostScope
 	knownNodes     []string
 	nodes          []api.NodeView
@@ -328,6 +334,8 @@ type runner struct {
 	nodesOn        bool
 	nodesWake      chan struct{}
 	streams        map[string]*AgentStream
+	recentStreams  []string
+	width, height  int
 	logsWake       chan struct{}
 	sel            selection
 	history        historySelection
@@ -359,7 +367,7 @@ func newRunner(cfg Config) *runner {
 		choice = chooseOnStart
 	}
 	return &runner{
-		cfg:       cfg,
+		cfg: cfg, width: 120, height: 40,
 		runsWake:  make(chan struct{}, 1),
 		nodesWake: make(chan struct{}, 1),
 		activeID:  cfg.RunID,
@@ -390,7 +398,8 @@ func (r *runner) switchRunLocked(id string) {
 		r.fleet, r.fleetID = false, ""
 	}
 	r.runGen++
-	r.page = nil
+	r.page, r.index = nil, nil
+	r.browser, r.jumpKey = agentBrowser{}, 0
 	r.hosts = nil
 	r.hideSidebar = false
 	r.progressLog = false
@@ -398,6 +407,7 @@ func (r *runner) switchRunLocked(id string) {
 	r.errText = ""
 	r.sel = selection{}
 	r.streams = map[string]*AgentStream{}
+	r.recentStreams = nil
 	notify(r.logsWake)
 	if cancel != nil {
 		cancel()
@@ -439,7 +449,12 @@ func (r *runner) watchOneRun(ctx context.Context, id model.RunID, updates chan<-
 	var after uint64
 	for ctx.Err() == nil {
 		start := time.Now()
-		view, err := r.cfg.API.Run(ctx, id, after, runWait)
+		var page ui.Page
+		err := r.cfg.API.Monitor(ctx, id, after, runWait, &page)
+		var index *pageIndex
+		if err == nil {
+			index = indexPage(&page)
+		}
 		r.mu.Lock()
 		if ctx.Err() != nil || r.watchID() != string(id) {
 			r.mu.Unlock()
@@ -450,17 +465,16 @@ func (r *runner) watchOneRun(ctx context.Context, id model.RunID, updates chan<-
 			r.errText = fmt.Sprintf("run %s: %v", id, err)
 		} else {
 			// A restart can reset the server's version counter.
-			backoff = view.Version == after && time.Since(start) < watchBackoff
-			if r.page == nil || after != view.Version {
+			backoff = page.Version == after && time.Since(start) < watchBackoff
+			if r.page == nil || after != page.Version {
 				notify(r.logsWake)
 			}
-			after = view.Version
-			page := ui.Project(view, time.Now())
-			r.rememberPlacements(view)
+			after = page.Version
+			r.rememberPlacements(page.PlacementNodes)
 			if r.sel.fault && page.Run.Fault == "" {
 				r.sel = selection{}
 			}
-			r.page, r.errText = &page, ""
+			r.page, r.index, r.errText = &page, index, ""
 		}
 		r.mu.Unlock()
 		notify(updates)
@@ -559,7 +573,7 @@ func (r *runner) refreshRuns(ctx context.Context, updates chan<- struct{}, force
 }
 
 func (r *runner) pinned() bool {
-	return r.choice == fixedRun || r.sel.id != "" || r.sel.fault || r.history.open
+	return r.choice == fixedRun || r.browser.editing || r.browser.filtered() || r.sel.id != "" || r.sel.fault || r.history.open
 }
 
 // Use the same order for automatic following and the run picker. A new
@@ -618,23 +632,9 @@ func (r *runner) snapshot(now time.Time) Snapshot {
 			repoLabel = api.RepoDisplayLabel(r.pickerRepo.Value, r.pickerRepo.Value)
 		}
 	}
-	snap := Snapshot{
-		history: r.history, ProgressLog: r.progressLog, Page: r.page, Streams: streams, Now: now, hosts: r.hosts, knownNodes: r.knownNodes,
-		Fleet: r.fleet, FleetID: r.fleetID, LocalNode: r.cfg.LocalNode,
-		SelectedID: r.sel.id, Session: r.cfg.Session, Manual: r.pinned(),
-		HideSidebar: r.hideSidebar, Picking: r.choice == browseRuns, PickerID: r.pickerID, PickerSort: r.pickerSort,
-		PickerOpenOnly: r.pickerOpenOnly, PickerRepo: r.pickerRepo, PickerRepoLabel: repoLabel,
-		PickerRepoCount: len(repoChoices), PickerTotalRuns: len(r.runs), Runs: r.runs, Help: r.help,
-		View: r.sel.view, Scroll: r.sel.scroll, CheckIndex: r.sel.check, MessageID: r.sel.messageID, ItemID: r.sel.itemID,
-		ShowFault: r.sel.fault, ErrText: r.errText,
-	}
-	snap.Nodes, snap.NodesStale = r.nodes, r.nodesStale
-	if r.sel.focus {
-		snap.PinnedID = r.sel.id
-	}
-	if r.help {
-		snap.Scroll = r.helpScroll
-	}
+	snap := r.monitorSnapshotLocked()
+	snap.Streams, snap.Now = streams, now
+	snap.PickerRepoLabel, snap.PickerRepoCount = repoLabel, len(repoChoices)
 	if snap.Picking && r.errText != "" {
 		snap.Page = nil
 	}
@@ -642,6 +642,7 @@ func (r *runner) snapshot(now time.Time) Snapshot {
 		snap.ErrText = r.runsErr
 	}
 	r.mu.Unlock()
+	snap.prepareBrowser(r.cfg.Options)
 	if snap.Picking {
 		filtered := filterPickerRuns(snap.Runs, snap.PickerOpenOnly, snap.PickerRepo)
 		snap.Runs = snap.PickerSort.order(filtered, snap.Page)
@@ -665,4 +666,24 @@ func (r *runner) syncPickerSelectionLocked() {
 	if !slices.ContainsFunc(visible, func(run api.RunSummary) bool { return string(run.ID) == r.pickerID }) {
 		r.switchRunLocked(string(visible[0].ID))
 	}
+}
+
+func (r *runner) monitorSnapshotLocked() Snapshot {
+	snap := Snapshot{
+		index: r.index, browser: r.browser, group: r.sel.group, history: r.history, ProgressLog: r.progressLog, Page: r.page, hosts: r.hosts, knownNodes: r.knownNodes,
+		Fleet: r.fleet, FleetID: r.fleetID, LocalNode: r.cfg.LocalNode,
+		SelectedID: r.sel.id, Session: r.cfg.Session, Manual: r.pinned(),
+		HideSidebar: r.hideSidebar, Picking: r.choice == browseRuns, PickerID: r.pickerID, PickerSort: r.pickerSort,
+		PickerOpenOnly: r.pickerOpenOnly, PickerRepo: r.pickerRepo, PickerTotalRuns: len(r.runs), Runs: r.runs, Help: r.help,
+		View: r.sel.view, Scroll: r.sel.scroll, CheckIndex: r.sel.check, MessageID: r.sel.messageID, ItemID: r.sel.itemID,
+		ShowFault: r.sel.fault, ErrText: r.errText,
+	}
+	snap.Nodes, snap.NodesStale = r.nodes, r.nodesStale
+	if r.sel.focus {
+		snap.PinnedID = r.sel.id
+	}
+	if r.help {
+		snap.Scroll = r.helpScroll
+	}
+	return snap
 }

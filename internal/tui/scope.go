@@ -11,14 +11,12 @@ import (
 )
 
 // Retain all placements for presentation mode, even from past checks.
-func (r *runner) rememberPlacements(view *api.RunView) {
+func (r *runner) rememberPlacements(nodes []model.NodeID) {
 	if !r.cfg.Options.Scrub {
 		return
 	}
-	for _, id := range view.Run.Order {
-		for _, a := range view.Run.Tasks[id].Attempts {
-			r.rememberNode(a.Node)
-		}
+	for _, id := range nodes {
+		r.rememberNode(id)
 	}
 }
 

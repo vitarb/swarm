@@ -11,11 +11,11 @@ import (
 // Selection is by ID. In automatic mode the executing agent is derived
 // from the new page each time, never from an old row number.
 type selection struct {
-	id, messageID string
-	itemID        string // published path in Files, selected attempt in Log
-	focus, fault  bool
-	view          string
-	check, scroll int
+	id, messageID, group string
+	itemID               string // published path in Files, selected attempt in Log
+	focus, fault         bool
+	view                 string
+	check, scroll        int
 }
 
 // Tab and the footer offer the same set of views. The automatic
@@ -44,6 +44,14 @@ func (r *runner) handleKey(k key, s Snapshot, w, h int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	opts := r.cfg.Options
+	defer notify(r.logsWake)
+	if r.browser.editing && k != 3 {
+		r.editQuery(k, s)
+		return false
+	}
+	if k != ',' && k != '.' {
+		r.jumpKey = 0
+	}
 	l := s.layout(opts, w, h)
 	body := max(1, l.body)
 	if k == 'q' || k == 'Q' || k == 3 {
@@ -91,6 +99,7 @@ func (r *runner) handleKey(k key, s Snapshot, w, h int) bool {
 		return false
 	}
 	if k == '0' {
+		r.browser = agentBrowser{}
 		r.sel = selection{}
 		r.history = historySelection{}
 		if len(r.runs) > 0 {
@@ -109,10 +118,21 @@ func (r *runner) handleKey(k key, s Snapshot, w, h int) bool {
 		r.moveHistory(k, s, l, w)
 		return false
 	}
+	if k == 27 && !r.sel.focus && !r.sel.fault && r.browser.filtered() {
+		if s.outline == nil || !s.outline.outside {
+			r.browser.query, r.browser.status = "", 0
+		}
+		r.sel = selection{}
+		return false
+	}
 	// The run list is the root. An agent's tabs share a single level.
 	if k == 'r' || k == 'R' || k == 27 {
 		if k == 27 && (r.sel.focus || r.sel.fault) {
 			r.sel = selection{id: r.sel.id}
+			if (s.HideSidebar || opts.PanesOnly) && l.index >= 0 && !s.Page.Agents[l.index].IsExecuting() {
+				// Return from attention or an inspector to automatic live selection.
+				r.sel = selection{}
+			}
 		} else {
 			r.choice, r.pickerID = browseRuns, r.activeID
 			r.hideSidebar, r.sel = false, selection{}
@@ -141,13 +161,11 @@ func (r *runner) handleKey(k key, s Snapshot, w, h int) bool {
 		r.progressLog = !r.progressLog
 		return false
 	}
-	defer func() {
-		if s.SelectedID != r.sel.id {
-			notify(r.logsWake)
-		}
-	}()
 	if k == 'a' || k == 'A' {
 		r.nextAttention(s)
+		return false
+	}
+	if !opts.PanesOnly && !r.sel.fault && r.browseKey(k, s, l, w) {
 		return false
 	}
 	idx := l.index

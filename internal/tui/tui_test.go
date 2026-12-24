@@ -323,7 +323,7 @@ func (l *lockedBuffer) String() string {
 }
 
 // fakeSwarm serves the runs, nodes and logs the monitor polls, with the same
-// long-poll semantics as the real server: GET /v1/runs/{run} answers once
+// long-poll semantics as the real server: GET /ui/runs/{run} answers once
 // its version is above `after` (or after a short hold), and logs answer from
 // an offset with the size header.
 type fakeSwarm struct {
@@ -360,7 +360,7 @@ func (f *fakeSwarm) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(runs)
 	})
-	mux.HandleFunc("GET /v1/runs/{run}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /ui/runs/{run}", func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 		f.mu.Lock()
 		f.runCalls++
@@ -373,7 +373,7 @@ func (f *fakeSwarm) handler(t *testing.T) http.Handler {
 			version, view, watch := f.version, f.view, f.changed
 			f.mu.Unlock()
 			if version > after {
-				_ = json.NewEncoder(w).Encode(view)
+				_ = json.NewEncoder(w).Encode(ui.MonitorPage(view, time.Now()))
 				return
 			}
 			timer := time.NewTimer(200 * time.Millisecond)
@@ -384,7 +384,7 @@ func (f *fakeSwarm) handler(t *testing.T) http.Handler {
 			case <-watch:
 				timer.Stop()
 			case <-timer.C:
-				_ = json.NewEncoder(w).Encode(view) // server may answer early
+				_ = json.NewEncoder(w).Encode(ui.MonitorPage(view, time.Now())) // server may answer early
 				return
 			}
 		}

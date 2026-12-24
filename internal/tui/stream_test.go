@@ -222,11 +222,11 @@ func TestStreamFailedAttemptStderr(t *testing.T) {
 			io.WriteString(w, body[offset:])
 		}, ag)
 		r.tailAgent(t.Context(), ag, 0, nil)
-		if rows, _ := r.tailTargets(false); len(rows) != 1 {
+		if rows, _ := r.tailTargets(); len(rows) != 1 {
 			t.Fatal("failed stderr request will never retry")
 		}
 		r.tailAgent(t.Context(), ag, 0, nil)
-		if rows, _ := r.tailTargets(false); len(rows) != 0 || streams.Load() != 1 || errs.Load() != 2 {
+		if rows, _ := r.tailTargets(); len(rows) != 0 || streams.Load() != 1 || errs.Load() != 2 {
 			t.Fatalf("unnecessary reads: queued=%d stream=%d stderr=%d", len(rows), streams.Load(), errs.Load())
 		}
 		if got := strings.Join(r.streams[ag.ID].Stderr, ""); !strings.HasSuffix(got, "FATAL") || len(got) > 16<<10 {
@@ -287,4 +287,39 @@ func TestStreamPriorAttemptRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStreamCancellationOnPageTurn(t *testing.T) {
+	rows := gridSnapshot(12).Page.Agents
+	for i := range rows {
+		rows[i].Attempt = rows[i].ID
+	}
+	started, canceled := make(chan string, 12), make(chan string, 12)
+	r := streamRunner(t, func(w http.ResponseWriter, req *http.Request) {
+		id := req.PathValue("attempt")
+		started <- id
+		<-req.Context().Done()
+		canceled <- id
+	}, rows...)
+	r.hideSidebar = true
+	r.resize(48, 12) // a single visible live tile
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { r.tailLogs(ctx, nil) })
+	defer func() { cancel(); wg.Wait() }()
+	await := func(ch chan string, want string) {
+		t.Helper()
+		select {
+		case id := <-ch:
+			if id != want {
+				t.Fatalf("stream %s, want %s", id, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timeout waiting for %s", want)
+		}
+	}
+	await(started, rows[0].ID)
+	pressKeys(t, r, keyRight)
+	await(canceled, rows[0].ID)
+	await(started, rows[1].ID)
 }

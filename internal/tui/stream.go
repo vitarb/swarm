@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -45,26 +46,30 @@ func (r *runner) tailLogs(ctx context.Context, updates chan<- struct{}) {
 	t := time.NewTicker(r.cfg.Interval)
 	defer t.Stop()
 	type read struct {
-		gen     uint64
 		attempt string
+		cancel  context.CancelFunc
+		settled bool
 	}
-	var gen uint64
 	var pending []ui.Row
-	queued := make(map[string]bool) // true if the attempt settled while queued
+	var gen uint64
 	const maxReads = 4
-	done := make(chan read, maxReads)
+	done := make(chan *read, maxReads)
+	reading := make(map[string]*read)
 	active := 0
-	runCtx, cancel := context.WithCancel(ctx)
 poll:
 	for ctx.Err() == nil {
-		for len(pending) != 0 && active < maxReads {
+		for len(pending) > 0 && active < maxReads {
 			ag := pending[0]
 			pending = pending[1:]
+			readCtx, cancel := context.WithCancel(ctx)
+			req := &read{attempt: ag.Attempt, cancel: cancel}
+			reading[ag.Attempt] = req
 			active++
-			go func(ctx context.Context, gen uint64) {
-				r.tailAgent(ctx, ag, gen, updates)
-				done <- read{gen, ag.Attempt}
-			}(runCtx, gen)
+			go func(gen uint64) {
+				r.tailAgent(readCtx, ag, gen, updates)
+				cancel()
+				done <- req
+			}(gen)
 		}
 		initialOnly := false
 		select {
@@ -72,71 +77,110 @@ poll:
 			break poll
 		case d := <-done:
 			active--
-			if d.gen == gen {
-				if queued[d.attempt] {
+			if reading[d.attempt] == d {
+				delete(reading, d.attempt)
+				if d.settled {
 					notify(r.logsWake)
 				}
-				delete(queued, d.attempt)
 			}
 			continue
 		case <-t.C:
 		case <-r.logsWake:
 			initialOnly = true
 		}
-		targets, current := r.tailTargets(initialOnly)
-		if current != gen {
-			cancel()
-			runCtx, cancel = context.WithCancel(ctx)
-			gen = current
-			clear(queued)
-			pending = nil
-		}
-		for _, ag := range targets {
-			if _, ok := queued[ag.Attempt]; !ok {
-				pending = append(pending, ag)
-				queued[ag.Attempt] = false
-			} else if ag.Settled {
-				queued[ag.Attempt] = true
+		targets, current := r.tailTargets()
+		for id, req := range reading {
+			if gen != current || !slices.ContainsFunc(targets, func(t tailTarget) bool { return t.Attempt == id }) {
+				req.cancel()
+				delete(reading, id)
 			}
 		}
+		var next []ui.Row
+		for _, target := range targets {
+			if req := reading[target.Attempt]; req != nil {
+				req.settled = target.Settled
+				continue
+			}
+			// A redraw should neither restart every stream nor discard
+			// a periodic read that was still waiting for a free worker.
+			if !initialOnly || target.initial || (gen == current && slices.ContainsFunc(pending, func(a ui.Row) bool { return a.Attempt == target.Attempt })) {
+				next = append(next, target.Row)
+			}
+		}
+		gen, pending = current, next
 	}
-	cancel()
 	for range active {
 		<-done
 	}
 }
 
-// New attempts and newly selected logs load immediately. Once a stream has
-// loaded, wait for a periodic tick or one last read when the agent settles.
-func (r *runner) tailTargets(initialOnly bool) ([]ui.Row, uint64) {
+func (r *runner) resize(w, h int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.page == nil || r.choice == browseRuns {
-		return nil, r.runGen
+	if r.width != w || r.height != h {
+		r.width, r.height = w, h
+		notify(r.logsWake)
 	}
-	s := Snapshot{Page: r.page, SelectedID: r.sel.id, HideSidebar: r.hideSidebar}
-	if r.sel.focus {
-		s.PinnedID = r.sel.id
+}
+
+type tailTarget struct {
+	ui.Row
+	initial bool
+}
+
+// Use the same viewport that drives rendering. Only mounted tiles or an
+// inspected worker can own a log request, regardless of swarm size.
+func (r *runner) tailTargets() ([]tailTarget, uint64) {
+	r.mu.Lock()
+	s := r.monitorSnapshotLocked()
+	s.Streams = maps.Clone(r.streams)
+	w, h, gen := r.width, r.height, r.runGen
+	r.mu.Unlock()
+	if s.Page == nil || s.Picking || s.Help || s.ShowFault {
+		return nil, gen
 	}
-	selected := s.selectedIndex(r.cfg.Options)
-	var out []ui.Row
-	for i, ag := range r.page.Agents {
-		if ag.Attempt == "" || (i != selected && !IsActive(ag)) {
+	s.prepareBrowser(r.cfg.Options)
+	l := s.layout(r.cfg.Options, w, h)
+	var visible []int
+	switch {
+	case s.Fleet:
+		s.Nodes = s.visibleNodes()
+		if len(s.Nodes) > 0 && !s.NodesStale {
+			_, _, _, group := s.fleetSize(w, l.body)
+			visible = group.tiles[:min(maxVisibleTiles, len(group.tiles))]
+		}
+	case s.history.open:
+		if s.history.evidence {
+			_, src := s.history.current()
+			if i, ok := s.index.byID[src.Agent]; ok {
+				visible = []int{i}
+			}
+		}
+	case len(l.page.tiles) > 0:
+		visible = l.page.visible()
+	case l.index >= 0:
+		visible = []int{l.index}
+	}
+	var out []tailTarget
+	for _, i := range visible {
+		ag := s.Page.Agents[i]
+		if ag.Attempt == "" {
 			continue
 		}
-		if st := r.streams[ag.ID]; st != nil && st.AttemptID == ag.Attempt {
-			finalRead := ag.Settled && !st.drained && st.errText == ""
+		initial := true
+		if st := s.Streams[ag.ID]; st != nil && st.AttemptID == ag.Attempt {
+			initial = ag.Settled && !st.drained && st.errText == ""
 			needStderr := ag.Settled && isFailedState(ag.State) && st.needsStderr()
-			if (st.drained && !needStderr) || (initialOnly && !finalRead) {
+			if st.drained && !needStderr {
 				continue
 			}
 		}
-		out = append(out, ag)
-		if i == selected {
-			out[0], out[len(out)-1] = ag, out[0]
+		out = append(out, tailTarget{ag, initial})
+		if i == l.index {
+			out[0], out[len(out)-1] = out[len(out)-1], out[0]
 		}
 	}
-	return out, r.runGen
+	return out, gen
 }
 
 // tailAgent parses off the UI lock, then publishes one immutable update.
@@ -164,6 +208,12 @@ func (r *runner) tailAgent(ctx context.Context, ag ui.Row, gen uint64, updates c
 	for _, row := range r.page.Agents {
 		if row.ID == ag.ID && row.Attempt == ag.Attempt {
 			r.streams[ag.ID] = st
+			r.recentStreams = slices.DeleteFunc(r.recentStreams, func(id string) bool { return id == ag.ID })
+			r.recentStreams = append(r.recentStreams, ag.ID)
+			if len(r.recentStreams) > 2*maxVisibleTiles {
+				delete(r.streams, r.recentStreams[0])
+				r.recentStreams = r.recentStreams[1:]
+			}
 			notify(updates)
 			return
 		}

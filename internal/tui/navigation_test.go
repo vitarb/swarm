@@ -453,7 +453,7 @@ func TestLogOnSelection(t *testing.T) {
 	}
 	press(r, '1')
 	press(r, '2')
-	if targets, _ := r.tailTargets(true); len(targets) != 0 {
+	if targets, _ := r.tailTargets(); len(targets) != 0 {
 		t.Fatal("selection reloaded logs")
 	}
 	f.mu.Lock()

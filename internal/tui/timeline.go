@@ -42,10 +42,47 @@ func agentTree(rows []ui.Row) []treeGuide {
 
 func timeline(s Snapshot, sc Scrubber, idx, w, count, stride int) []string {
 	rows := s.Page.Agents
-	start := windowStart(idx, len(rows), count)
+	cursor, n := idx, s.outlineCount()
+	if s.outline != nil {
+		cursor = s.outline.cursor
+	}
+	start := windowStart(cursor, n, count)
 	meta := quantity(len(rows), "agent")
-	if count < len(rows) {
+	if s.outline != nil {
+		meta = fmt.Sprintf("%d–%d of %d rows", start+1, start+count, n)
+	} else if count < len(rows) {
 		meta = fmt.Sprintf("%d–%d of %d agents", start+1, start+count, len(rows))
+	}
+	// The window owns dependency lines. Count links to hidden rows in
+	// the header so a jump remains discoverable when a group is folded.
+	index := s.index
+	if index != nil && len(s.Page.Groups) > 0 && s.currentHeading() == nil {
+		visible := make(map[string]bool, count)
+		for i := start; i < start+count; i++ {
+			a := i
+			if s.outline != nil {
+				e := s.outline.rows[i]
+				if e.group != nil {
+					continue
+				}
+				a = e.agent
+			}
+			visible[rows[a].ID] = true
+		}
+		hidden := func(ids []string) int {
+			n := 0
+			for _, id := range ids {
+				if !visible[id] {
+					n++
+				}
+			}
+			return n
+		}
+		id := rows[idx].ID
+		in, out := hidden(index.inputs[id]), hidden(index.outputs[id])
+		if in+out > 0 {
+			meta = fmt.Sprintf("←%d →%d · %d–%d/%d", in, out, start+1, start+count, n)
+		}
 	}
 	out := []string{section("TIMELINE", meta, w)}
 	stateW := 0
@@ -65,10 +102,46 @@ func timeline(s Snapshot, sc Scrubber, idx, w, count, stride int) []string {
 	scale := runScale(s, w-nameW-stateW-timeW-tokenW)
 	heading := fitPlain(" AGENT", nameW) + fitPlain("STATE", stateW) + scale.labels()
 	out = append(out, paint(ansiMuted, heading+timelineCell("TOKENS", tokenW)+timelineCell("TIME", timeW)))
-	tree := agentTree(rows)
-	plot := scale.draw(rows, start, count, stride)
-	for i := start; i < start+count; i++ {
-		r := rows[i]
+	var tree []treeGuide
+	if s.index != nil {
+		tree = s.index.guides
+	} else {
+		tree = agentTree(rows)
+	}
+	var window []ui.Row
+	if s.outline != nil {
+		window = make([]ui.Row, count)
+		onlyGroups := true
+		for j, e := range s.outline.rows[start : start+count] {
+			if e.group == nil {
+				window[j] = rows[e.agent]
+				onlyGroups = false
+			}
+		}
+		if onlyGroups {
+			legend := "SETTLED ●LIVE !ACT ×FAIL"
+			out[1] = paint(ansiMuted, fitPlain(" GROUP", w-visibleLen(legend)-1)+legend)
+		}
+	} else {
+		window = rows[start : start+count]
+	}
+	plot := scale.draw(window, 0, count, stride)
+	for j, r := range window {
+		i := start + j
+		selected := i == cursor
+		y := j * stride
+		if s.outline != nil {
+			e := s.outline.rows[i]
+			if e.group != nil {
+				out = append(out, groupLine(e, sc, w, selected))
+				if stride == 2 {
+					ratio := float64(e.group.Settled) / float64(max(1, e.group.Total))
+					out = append(out, "   "+gauge(ratio, w-10, ansiGreen)+paint(ansiMuted, fmt.Sprintf(" %4.0f%%", ratio*100)))
+				}
+				continue
+			}
+			i = e.agent
+		}
 		status := statusOf(r)
 		if r.IsExecuting() && r.Activity != nil {
 			switch r.Activity.Phase {
@@ -87,7 +160,7 @@ func timeline(s Snapshot, sc Scrubber, idx, w, count, stride int) []string {
 			number = fmt.Sprint(1 + i)
 		}
 		key, col := paint(ansiMuted, " "+number+" "), ansiText
-		if i == idx {
+		if selected {
 			key, col = paint(ansiBold+ansiCyan, "›"+number+" "), ansiBold+ansiBright
 		}
 		prefix := key + paint(ansiBlue, tree[i].branch) + paint(status.color, status.glyph+" ")
@@ -114,10 +187,10 @@ func timeline(s Snapshot, sc Scrubber, idx, w, count, stride int) []string {
 		if stateW > 0 {
 			name += paint(status.color, fitPlain(status.label, stateW-1)+" ")
 		}
-		y := (i - start) * stride
+
 		tokens := reportedTokens(r.Tokens, r.TokenReported, r.TokenPartial)
 		line := name + plot[y] + paint(ansiMuted, timelineCell(tokens, tokenW)+timelineCell(elapsedLabel(r, s.Now), timeW))
-		if i == idx {
+		if selected {
 			line = background(ansiBgBadge, line, w)
 		}
 		out = append(out, line)
@@ -152,13 +225,41 @@ func timeline(s Snapshot, sc Scrubber, idx, w, count, stride int) []string {
 				}
 			}
 			line += paint(color, timelineCell(detail, timeW+tokenW))
-			if i == idx {
+			if selected {
 				line = background(ansiBgBadge, line, w)
 			}
 			out = append(out, line)
 		}
 	}
 	return out
+}
+
+func groupLine(e outlineRow, sc Scrubber, w int, selected bool) string {
+	g := e.group
+	marker := " "
+	if selected {
+		marker = "›"
+	}
+	fold := "▸"
+	if e.open {
+		fold = "▾"
+	}
+	prefix := paint(ansiBold+ansiCyan, marker+strings.Repeat(" ", min(e.depth, 3)*2)+fold+" ")
+	meta := paint(ansiText, fmt.Sprintf(" %d/%d", g.Settled, g.Total))
+	if g.Executing > 0 {
+		meta += paint(ansiCyan, fmt.Sprintf(" ●%d", g.Executing))
+	}
+	if g.Attention > 0 {
+		meta += paint(ansiYellow, fmt.Sprintf(" !%d", g.Attention))
+	}
+	if g.Failed > 0 {
+		meta += paint(ansiRed, fmt.Sprintf(" ×%d", g.Failed))
+	}
+	line := prefix + paint(ansiBold+ansiBright, fitPlain(sc.Text(g.Label), max(4, w-visibleLen(prefix+meta)-1))) + meta
+	if selected {
+		line = background(ansiBgBadge, line, w)
+	}
+	return line
 }
 
 func rowAnomalyBadge(r ui.Row) (string, string) {
@@ -207,6 +308,17 @@ type timeScale struct {
 }
 
 func runScale(s Snapshot, w int) timeScale {
+	if s.index != nil {
+		t := s.index.bounds
+		t.width = w
+		if s.index.active && s.Now.After(t.end) {
+			t.end = s.Now
+		}
+		if t.start.IsZero() {
+			t.start = t.end
+		}
+		return t
+	}
 	start, end := s.Page.Run.Created, s.Page.Run.Closed
 	active := false
 	for _, row := range s.Page.Agents {
