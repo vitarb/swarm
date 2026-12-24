@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"slices"
 	"testing"
 )
@@ -93,7 +95,37 @@ func replayScenario(tb testing.TB) *script {
 }
 
 func TestReplayScenarioState(t *testing.T) {
-	r := replayScenario(t).run
+	checkReplayScenario(t, replayScenario(t).run)
+}
+
+// Keep this synthetic log fixed across releases. A round trip using only the
+// current encoder cannot detect incompatibility with previously stored events.
+func TestReplayPreviewLog(t *testing.T) {
+	f, err := os.Open("testdata/preview.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	var events []Event
+	for {
+		var ev Event
+		if err := dec.Decode(&ev); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("event %d: %v", len(events)+1, err)
+		}
+		events = append(events, ev)
+	}
+	r, err := Fold(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkReplayScenario(t, r)
+}
+
+func checkReplayScenario(t *testing.T, r *Run) {
+	t.Helper()
 	checkInvariants(t, r)
 	want := map[TaskID]struct {
 		state  TaskState
@@ -178,6 +210,35 @@ func TestReplayFromJSONEvents(t *testing.T) {
 	}
 	if !bytes.Equal(runJSON(t, folded), runJSON(t, s.run)) {
 		t.Fatal("folding decoded events gives a different run")
+	}
+}
+
+func TestRunJSONContinuesBoardHistory(t *testing.T) {
+	s := newScript(t).create()
+	spec := agentSpec("worker", 0)
+	spec.Track = "build"
+	s.declare(spec)
+	s.attempt("worker", "a", CauseInitial)
+	s.place("a")
+	s.start("a")
+	s.do(ActorTask("worker"), &MessagePosted{ID: "finding", From: "worker", To: AddrBoard, Track: spec.Track, Attempt: "a", Kind: MsgFinding})
+	s.do(ActorLead, &MessagePosted{ID: "warning", From: AddrLead, To: AddrBoard, Kind: MsgWarning})
+	s.do(ActorLead, &MessagePosted{ID: "retract", From: AddrLead, To: AddrBoard, Kind: MsgRetraction, Supersedes: "warning"})
+
+	var resumed Run
+	if err := json.Unmarshal(runJSON(t, s.run), &resumed); err != nil {
+		t.Fatal(err)
+	}
+	prefix := len(s.events)
+	s.finish("a", OutcomeFailed)
+	s.do(ActorLead, &MessagePosted{ID: "decision", From: AddrLead, To: AddrBoard, Kind: MsgDecision})
+	for _, ev := range s.events[prefix:] {
+		if err := resumed.Apply(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(runJSON(t, &resumed), runJSON(t, s.run)) {
+		t.Fatalf("resumed board changes %v, uninterrupted %v", resumed.BoardChangeSeq, s.run.BoardChangeSeq)
 	}
 }
 

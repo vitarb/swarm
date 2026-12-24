@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
@@ -117,5 +118,67 @@ func TestAppliedRetryAfterRestart(t *testing.T) {
 	req.Patch = digest("diff")
 	if got, err := e.lead.Applied(e.ctx, run, req); err != nil || got == seq {
 		t.Fatalf("different target seq %d: %v", got, err)
+	}
+}
+
+func TestRetentionWithSkippedRun(t *testing.T) {
+	for _, failure := range []string{"fold", "read"} {
+		t.Run(failure, func(t *testing.T) {
+			e := newEnv(t, true, server.Config{Retention: time.Hour})
+			skipped, expired := e.createRun(), e.createRun()
+			e.declare(skipped, task("shared"))
+			e.declare(expired, task("shared"), task("unique"))
+			v := e.view(expired)
+			shared := v.Run.Task("shared").Spec.Prompt
+			unique := v.Run.Task("unique").Spec.Prompt
+			if _, err := e.lead.CloseRun(e.ctx, expired, api.CloseRunRequest{Force: true}); err != nil {
+				t.Fatal(err)
+			}
+
+			st := e.memory
+			if failure == "read" {
+				e.memory = unreadableRun{st, skipped}
+			} else {
+				// A repeated declaration decodes but cannot be replayed.
+				events, err := st.Events(skipped, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dup := model.Event{Seq: uint64(len(events) + 1), Time: e.clock.Now(), Actor: model.ActorLead,
+					Body: &model.TaskDeclared{Spec: e.view(skipped).Run.Task("shared").Spec}}
+				if _, _, err := st.Append(skipped, dup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.restart()
+			insights := e.srv.Engine().Insights(7)
+			if insights.ReplayCoverage.SkippedRuns != 1 || !slices.ContainsFunc(insights.Findings, func(f api.InsightFinding) bool {
+				return f.ID == "hygiene:replay_coverage" && strings.Contains(f.Caveat, "outside automatic retention") &&
+					strings.Contains(f.Caveat, "suspended") == (failure == "read")
+			}) {
+				t.Fatalf("missing recovery guidance for %s failure", failure)
+			}
+			e.clock.Advance(2 * time.Hour)
+			e.srv.Engine().Tick()
+			if has, err := e.lead.HasArtifact(e.ctx, shared); !has || err != nil {
+				t.Errorf("skipped run lost its prompt: %v", err)
+			}
+			if !strings.Contains(keepRefs(t, e.objects.Dir()), string(e.base.Commit)) {
+				t.Error("skipped run lost its base commit")
+			}
+			if failure == "read" {
+				// Without a complete log, defer deletion until we can identify shared objects.
+				e.view(expired)
+				e.memory = st
+				e.restart()
+				e.srv.Engine().Tick()
+				e.view(skipped)
+			}
+			_, err := e.lead.Run(e.ctx, expired, 0, 0)
+			mustCode(t, err, api.CodeNotFound)
+			if has, err := e.lead.HasArtifact(e.ctx, unique); has || err != nil {
+				t.Errorf("expired run retained its private prompt: %v", err)
+			}
+		})
 	}
 }

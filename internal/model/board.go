@@ -77,7 +77,9 @@ func (r *Run) trackBoardChanges(seq uint64) {
 		cur := boardStanding{validity: e.Validity, supersededBy: e.SupersededBy}
 		prev, ok := r.boardState[e.ID]
 		if !ok {
-			r.BoardChangeSeq[e.ID] = e.Seq
+			// The first observation can be a restored snapshot with a
+			// transition later than the entry's original publication.
+			r.BoardChangeSeq[e.ID] = e.ChangeSeq
 			r.boardState[e.ID] = cur
 			continue
 		}

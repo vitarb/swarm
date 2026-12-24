@@ -37,7 +37,9 @@ func (e *Engine) sweep() Pruned {
 			if _, err := e.append(rs, ev); err != nil {
 				e.log.Error("retention: close idle run", "run", rs.id, "err", err)
 			}
-		case rs.run.Status == model.StatusClosed:
+		case rs.run.Status == model.StatusClosed && !e.pruneBlocked:
+			// Keep deletion candidates until all logs can be read, so we
+			// can identify shared objects before dropping their references.
 			// Whatever a node still holds of it is answered with Unknown.
 			if err := e.st.Delete(rs.id); err != nil {
 				e.log.Error("retention: delete run", "run", rs.id, "err", err)
@@ -98,6 +100,17 @@ func (e *Engine) prune(gone []*runState) Pruned {
 		arts, commits = append(arts, a...), append(commits, c...)
 	}
 	e.order = slices.DeleteFunc(e.order, func(rs *runState) bool { return dropped[rs] })
+	keepA, keepC := e.retainedRefs()
+	p.Artifacts = unshared(arts, keepA)
+	p.Commits = unshared(commits, keepC)
+	slices.Sort(p.Runs)
+	slices.Sort(p.Attempts)
+	return p
+}
+
+// retainedRefs includes logs that decoded but failed replay. Their shared
+// objects must survive expiration of other runs, including during the recheck.
+func (e *Engine) retainedRefs() (map[model.Digest]bool, map[model.GitHash]bool) {
 	keepA, keepC := map[model.Digest]bool{}, map[model.GitHash]bool{}
 	for _, rs := range e.order {
 		a, c := rs.run.Refs()
@@ -108,11 +121,13 @@ func (e *Engine) prune(gone []*runState) Pruned {
 			keepC[h] = true
 		}
 	}
-	p.Artifacts = unshared(arts, keepA)
-	p.Commits = unshared(commits, keepC)
-	slices.Sort(p.Runs)
-	slices.Sort(p.Attempts)
-	return p
+	for _, d := range e.skippedArtifacts {
+		keepA[d] = true
+	}
+	for _, h := range e.skippedCommits {
+		keepC[h] = true
+	}
+	return keepA, keepC
 }
 
 // unshared returns the sorted, distinct members of refs not in keep.
@@ -131,16 +146,10 @@ func (e *Engine) FilterUnreferenced(artifacts []model.Digest, commits []model.Gi
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	keepA, keepC := map[model.Digest]bool{}, map[model.GitHash]bool{}
-	for _, rs := range e.order {
-		a, c := rs.run.Refs()
-		for _, d := range a {
-			keepA[d] = true
-		}
-		for _, h := range c {
-			keepC[h] = true
-		}
+	if e.pruneBlocked {
+		return nil, nil
 	}
+	keepA, keepC := e.retainedRefs()
 	return unshared(slices.Clone(artifacts), keepA), unshared(slices.Clone(commits), keepC)
 }
 

@@ -30,5 +30,10 @@ func (r *Run) reindex() {
 	}
 	for i, m := range r.Messages {
 		r.messages[m.ID] = i
+		if m.To == AddrBoard {
+			r.hasBoard = true
+		}
 	}
+	// Seed the previous standings before a new event changes them.
+	r.trackBoardChanges(r.Seq)
 }

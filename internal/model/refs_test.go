@@ -22,6 +22,9 @@ func TestRefs(t *testing.T) {
 	s.do(ActorLead, &IntegrationApplied{Tasks: []TaskID{"a"}, Patch: dg("applied")})
 
 	artifacts, commits := s.run.Refs()
+	if a, c := EventRefs(s.events); !slices.Equal(a, artifacts) || !slices.Equal(c, commits) {
+		t.Errorf("event references differ from run: %v %v", a, c)
+	}
 	want := []Digest{
 		dg("prompt a"), dg("prompt b"), dg("result a-1"), dg("patch a-1"), dg("log"),
 		dg("patch b"), dg("pub"), dg("attach"), dg("applied"),
@@ -59,6 +62,9 @@ func TestRefsIncludesPriorSpecsAndDiffInputsAcrossJSONRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	arts, commits := restored.Refs()
+	if a, c := EventRefs(s.events); !slices.Equal(a, arts) || !slices.Equal(c, commits) {
+		t.Errorf("event references differ from run: %v %v", a, c)
+	}
 	for _, want := range []Digest{dg("prompt a"), dg("prompt a v2"), dg("diff1"), dg("diff2"), dg("in1"), dg("in2")} {
 		if !slices.Contains(arts, want) {
 			t.Errorf("missing artifact digest %s in %v", want, arts)

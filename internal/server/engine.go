@@ -64,6 +64,11 @@ type Engine struct {
 	appended      bool      // an event was applied since the last commit
 	swept         time.Time // last retention sweep
 
+	// A failed fold still leaves usable references. A failed read does not.
+	skippedArtifacts []model.Digest
+	skippedCommits   []model.GitHash
+	pruneBlocked     bool
+
 	feeds feeds
 	quit  chan struct{}
 	once  sync.Once
@@ -157,10 +162,14 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 func (e *Engine) load(id model.RunID) error {
 	events, err := e.st.Events(id, 0)
 	if err != nil {
-		return fmt.Errorf("server: read run %s: %w", id, err)
+		e.pruneBlocked = true
+		return fmt.Errorf("server: read run %s (run pruning suspended): %w", id, err)
 	}
 	run, err := model.Fold(events)
 	if err != nil {
+		a, c := model.EventRefs(events)
+		e.skippedArtifacts = append(e.skippedArtifacts, a...)
+		e.skippedCommits = append(e.skippedCommits, c...)
 		return fmt.Errorf("server: fold run %s: %w", id, err)
 	}
 	rs := newRunState(id, run)

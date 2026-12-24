@@ -1841,17 +1841,21 @@ func (e *Engine) detectConfigAndRunHygiene(now time.Time) []api.InsightFinding {
 		}
 	}
 
-	// 6C. Replay coverage (skipped legacy runs).
+	// 6C. Replay coverage.
 	if len(e.skipped) > 0 {
 		total := len(e.runs) + len(e.skipped)
+		caveat := "Skipped runs remain on disk outside automatic retention and are excluded from run statistics."
+		if e.pruneBlocked {
+			caveat += " Run pruning is suspended because at least one event log could not be read."
+		}
 		out = append(out, api.InsightFinding{
 			ID:             "hygiene:replay_coverage",
 			Category:       "config_and_run_hygiene",
 			Severity:       "info",
-			Summary:        fmt.Sprintf("%d/%d stored runs in events.db were skipped during replay (legacy/incompatible schema)", len(e.skipped), total),
+			Summary:        fmt.Sprintf("%d/%d stored runs in events.db were skipped during replay", len(e.skipped), total),
 			SampleCoverage: fmt.Sprintf("%d loaded / %d stored runs", len(e.runs), total),
-			Caveat:         "Skipped legacy runs remain untouched on disk and are excluded from observations and insights.",
-			Recommendation: "No action required; legacy runs age out naturally under retention_hours.",
+			Caveat:         caveat,
+			Recommendation: "Check the server log for replay errors. Back up the state directory before recovery or rollback.",
 			ConfigSource:   "server",
 			FollowUpStatus: "new",
 		})
