@@ -477,8 +477,15 @@ func (e *Engine) decide(rs *runState) (d Decision, err error) {
 		}
 	}()
 	now := e.now()
-	cl := e.cluster(now)
-	cl.Telemetry = buildETATelemetry(e.obs)
+	// Only placement needs the global queue, holdings, leases and scores.
+	// Loss and retry rules still need fresh node state on every pass.
+	var cl *Cluster
+	if hasQueuedAttempt(rs.run) {
+		cl = e.cluster(now)
+		cl.Telemetry = buildETATelemetry(e.obs)
+	} else {
+		cl = NewCluster(nil, e.nodes, e.cfg, e.since, now)
+	}
 	cl.Starved = rs.starved
 	cl.LastProgress = rs.lastProgress
 	return e.decider(rs.run, cl, now), nil

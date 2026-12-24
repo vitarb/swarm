@@ -43,8 +43,9 @@ func Decide(run *model.Run, cl *Cluster, now time.Time) Decision {
 	if b := unneededRule(run); len(b) > 0 {
 		return system(b)
 	}
-	plan := planRun(run, cl, now)
-	if b := unschedulableRule(run, plan, cl.Starved, now); len(b) > 0 {
+	queue := wants(run)
+	plan := planRun(run, queue, cl, now)
+	if b := unschedulableRule(run, queue, plan, cl.Starved, now); len(b) > 0 {
 		return system(b)
 	}
 	if b := attemptsRule(run); len(b) > 0 {
@@ -55,7 +56,7 @@ func Decide(run *model.Run, cl *Cluster, now time.Time) Decision {
 		d.Placements = recs
 		return d
 	}
-	return Decision{Pending: pendingReasons(run, plan), Starved: starvedSince(run, plan, cl.Starved, now)}
+	return Decision{Pending: pendingReasons(queue, plan), Starved: starvedSince(queue, plan, cl.Starved, now)}
 }
 
 func system(bodies []model.Body) Decision {
@@ -232,9 +233,9 @@ func placeRule(run *model.Run, plan Plan) ([]model.Body, map[model.AttemptID]*ap
 	return out, recs
 }
 
-func pendingReasons(run *model.Run, plan Plan) map[model.TaskID]string {
+func pendingReasons(queue []Want, plan Plan) map[model.TaskID]string {
 	var out map[model.TaskID]string
-	for _, w := range wants(run) {
+	for _, w := range queue {
 		if m, ok := plan.Missed[w.Attempt]; ok {
 			if out == nil {
 				out = map[model.TaskID]string{}
@@ -248,9 +249,9 @@ func pendingReasons(run *model.Run, plan Plan) map[model.TaskID]string {
 // starvedSince carries forward the marks of the run's attempts that are still
 // starved and marks the newly starved ones now. An attempt that is placed,
 // finished or no longer starved loses its mark.
-func starvedSince(run *model.Run, plan Plan, marks map[model.AttemptID]time.Time, now time.Time) map[model.AttemptID]time.Time {
+func starvedSince(queue []Want, plan Plan, marks map[model.AttemptID]time.Time, now time.Time) map[model.AttemptID]time.Time {
 	var out map[model.AttemptID]time.Time
-	for _, w := range wants(run) {
+	for _, w := range queue {
 		if m, ok := plan.Missed[w.Attempt]; ok && m.Starved {
 			if out == nil {
 				out = map[model.AttemptID]time.Time{}

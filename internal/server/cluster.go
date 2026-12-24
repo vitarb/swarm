@@ -78,8 +78,8 @@ type Timing struct {
 }
 
 // Cluster is everything outside one run that Decide needs. Holdings and Queue
-// cover every run; Decide recomputes its own run's entries from the run
-// itself and ignores the ones listed here.
+// cover every run when placement is needed. Decide recomputes its own
+// run's entries and ignores the ones listed here.
 type Cluster struct {
 	Nodes         map[model.NodeID]*NodeState
 	Holdings      []Holding
@@ -184,20 +184,32 @@ func (cl *Cluster) holdings(run *model.Run, now time.Time) []Holding {
 	return out
 }
 
+func queued(t *model.Task) bool {
+	a := t.Current()
+	return t.State == model.StatePending && a != nil && a.Phase == model.PhaseCreated
+}
+
+// hasQueuedAttempt checks placement eligibility without building dependency
+// counts or scheduler inputs for a run that has nothing to place.
+func hasQueuedAttempt(run *model.Run) bool {
+	return run.Status == model.StatusOpen && slices.ContainsFunc(run.Order, func(id model.TaskID) bool {
+		return queued(run.Tasks[id])
+	})
+}
+
 // wants lists the run's created attempts that may still be placed.
 func wants(run *model.Run) []Want {
-	if run.Status != model.StatusOpen {
+	if !hasQueuedAttempt(run) {
 		return nil
 	}
 	deps := downstreamDependentCounts(run)
 	var out []Want
 	for i, id := range run.Order {
 		t := run.Tasks[id]
-		a := t.Current()
-		if t.State != model.StatePending || a == nil || a.Phase != model.PhaseCreated {
+		if !queued(t) {
 			continue
 		}
-		w := wantFor(run, t, i, a.ID)
+		w := wantFor(run, t, i, t.Current().ID)
 		w.Dependents = deps[id]
 		out = append(out, w)
 	}

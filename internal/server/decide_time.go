@@ -123,8 +123,10 @@ func later(a, b time.Time) time.Time {
 
 // planRun runs the scheduler over every queued attempt of the cluster, this
 // run's taken from the run itself, so that rules 5 and 7 see one plan.
-func planRun(run *model.Run, cl *Cluster, now time.Time) Plan {
-	queue := wants(run)
+func planRun(run *model.Run, queue []Want, cl *Cluster, now time.Time) Plan {
+	if len(queue) == 0 {
+		return Plan{}
+	}
 	for _, w := range cl.Queue {
 		if w.Run != run.ID {
 			queue = append(queue, w)
@@ -149,10 +151,10 @@ func planRun(run *model.Run, cl *Cluster, now time.Time) Plan {
 // policy.pending_timeout_seconds fails as unschedulable: nothing executing
 // could make room for it all that time. A busy cluster never times a task
 // out, and neither does a short gap in a node's lease.
-func unschedulableRule(run *model.Run, plan Plan, starved map[model.AttemptID]time.Time, now time.Time) []model.Body {
+func unschedulableRule(run *model.Run, queue []Want, plan Plan, starved map[model.AttemptID]time.Time, now time.Time) []model.Body {
 	timeout := time.Duration(run.Spec.Policy.PendingTimeoutSeconds) * time.Second
 	var out []model.Body
-	for _, w := range wants(run) {
+	for _, w := range queue {
 		m, missed := plan.Missed[w.Attempt]
 		since, marked := starved[w.Attempt]
 		if !missed || !m.Starved || !marked || now.Sub(since) <= timeout {
