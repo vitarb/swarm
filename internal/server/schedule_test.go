@@ -491,3 +491,24 @@ func TestCriticalPathDependentsPrioritizedWithinBatch(t *testing.T) {
 		t.Fatalf("downstreamDependentCounts = %+v, want core=2 mid=1 leaf=0", deps)
 	}
 }
+
+func TestCapacityReportsDiscoveredHarnesses(t *testing.T) {
+	ld := newLoad([]Holding{
+		{Node: "n", Harness: "custom"},
+		{Node: "n"},
+		{Node: "n", Harness: "custom", Waiting: true},
+		{Node: "other", Harness: "custom"},
+	})
+	if got := ld.nodeHarnessSummary("n"); got != "custom×1, checks×1" {
+		t.Errorf("load breakdown = %q", got)
+	}
+	h := newHarness(t)
+	info := nodeInfo(1, 4, 8192, 4)
+	info.Harnesses["custom"] = api.HarnessStatus{Installed: true, Ready: true, Models: []string{"test-model"}}
+	h.node("n", info)
+	if !slices.ContainsFunc(h.e.Economics("", "").Candidates, func(c api.CandidateEconomics) bool {
+		return c.Node == "n" && c.Harness == "custom" && c.Model == "test-model"
+	}) {
+		t.Error("advertised harness model missing from economics")
+	}
+}

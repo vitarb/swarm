@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/repo"
 )
@@ -833,7 +834,7 @@ func stripRunPrefixes(run model.RunID, ids []string) []model.TaskID {
 
 func knownHarness(name string) bool {
 	// fake is the test harness; a node offers it only when told to.
-	return slices.Contains([]string{"claude", "codex", "agy", "pi", "fake"}, name)
+	return name == "fake" || config.ValidHarness(name)
 }
 
 func taskIsReadOnly(roles map[string]model.RoleSpec, explicit *bool, role string) bool {

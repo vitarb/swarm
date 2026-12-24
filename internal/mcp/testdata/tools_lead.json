@@ -637,6 +637,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "run": {
+            "type": "string",
+            "description": "Scope the lookup to one run without joining it. Agent ids resolve within that run."
+          },
           "ids": {
             "type": "array",
             "description": "Agents to wait for. Default: every agent this member/conversation started not yet reported settled.",
@@ -750,6 +754,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "run": {
+            "type": "string",
+            "description": "Scope the lookup to one run without joining it. Agent ids resolve within that run."
+          },
           "id": {
             "type": "string",
             "description": "Agent id."

@@ -59,14 +59,14 @@ var BuiltInFlowSpecs = []BuiltInFlowSpec{
 	{
 		Name:        "implement-accept",
 		ShortPrefix: "impl",
-		Description: "Implement (or parallel slices) -> fused cold writable frontier acceptance review & root-cause fix",
+		Description: "Run one or more builders, then have a writable reviewer integrate, verify and fix their changes.",
 		Steps:       []string{"impl", "accept"},
 		DefaultGate: false,
 	},
 	{
 		Name:        "implement-concurrent",
 		ShortPrefix: "own",
-		Description: "Writable frontier owner starts at t=0, works solo or delegates independent slices dynamically, pulls incrementally, and owns acceptance (optional downstream finalize step when roles.finalize is set)",
+		Description: "One owner implements the task, delegates work as needed and integrates the results. Set roles.finalize for a separate final pass.",
 		Steps:       []string{"impl", "accept", "finalize"},
 		DefaultGate: false,
 	},
@@ -268,6 +268,16 @@ func (b ByHarness[T]) All() iter.Seq2[string, T] {
 		_ = yield("claude", b.Claude) && yield("codex", b.Codex) &&
 			yield("agy", b.Agy) && yield("pi", b.Pi)
 	}
+}
+
+// ValidHarness reports whether name has a worker configuration table.
+func ValidHarness(name string) bool {
+	for h := range (ByHarness[struct{}]{}).All() {
+		if h == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Layer names where a value came from, lowest precedence first.
@@ -525,7 +535,7 @@ func (c *Config) validateServerPolicy() error {
 		origin := c.serverModels[keyName]
 		tblKey := joinKey([]string{"server", "models", keyName})
 		h, sel, ok := strings.Cut(keyName, ":")
-		if !ok || !slices.Contains([]string{"claude", "codex", "agy", "pi"}, h) || strings.TrimSpace(sel) == "" ||
+		if !ok || !ValidHarness(h) || strings.TrimSpace(sel) == "" ||
 			strings.IndexFunc(sel, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
 			return fmt.Errorf("%s: [%s]: key must be \"<harness>:<canonical_selector>\" with harness in claude, codex, agy, pi", origin.where(), tblKey)
 		}
@@ -565,7 +575,7 @@ func (c *Config) validateServerPolicy() error {
 			}
 		}
 		if p.Billing == "local" && hasRate {
-			return fmt.Errorf("%s: [%s]: local models have $0 marginal operational cost; omit USD token rates (keep benchmark normalization in swarm-benchmarks)", origin.where(), tblKey)
+			return fmt.Errorf("%s: [%s]: local models have $0 marginal operational cost in Swarm. Omit USD token rates", origin.where(), tblKey)
 		}
 		if p.AsOf != "" {
 			if _, err := time.Parse("2006-01-02", p.AsOf); err != nil {

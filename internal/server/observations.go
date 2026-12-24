@@ -562,9 +562,8 @@ func (e *Engine) Economics(targetRun model.RunID, repoKey string) api.EconomicsR
 		if !n.Live(now, e.cfg.Lease) {
 			continue
 		}
-		for _, h := range []string{"pi", "agy", "codex", "claude"} {
-			hs, ok := n.Info.Harnesses[h]
-			if !ok || !hs.Installed {
+		for h, hs := range n.Info.Harnesses {
+			if !hs.Installed {
 				continue
 			}
 			if len(hs.Models) > 0 {

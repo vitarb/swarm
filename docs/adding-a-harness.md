@@ -24,7 +24,7 @@ All Lead-registration logic lives in `internal/install` (which depends only on `
 
 ## Option B: Full worker harness
 
-Adding a worker harness touches five packages while preserving the layer boundaries checked by `internal/arch/arch_test.go`:
+Keep configuration, adapter and driver names aligned. `go test ./internal/arch -run TestWorkerHarnesses` checks the registrations across these package boundaries.
 
 1. **Stream driver (`internal/stream/`):**
    - Implement `stream.Driver` (`Name()`, `Parse(line []byte) []Event`, `NewTracker(maxLineBytes int) *Tracker`) in `internal/stream/<name>.go`.

@@ -21,10 +21,9 @@ server = "http://127.0.0.1:8743"
 token_file = ""
 
 [server]
-# Address `swarm server` listens on. Loopback keeps other machines out; to
-# add machines (`swarm nodes add` says how) use "0.0.0.0:8743" or one
-# address, such as your VPN's: there is no TLS. With one address the server
-# also listens on 127.0.0.1 at the same port, for this machine's own calls.
+# Keep loopback for local use. For a fleet, use a private VPN address.
+# The server also listens on 127.0.0.1 at the same port for local calls.
+# There is no built-in TLS. See SECURITY.md before adding remote machines.
 listen = "127.0.0.1:8743"
 # Closed runs older than this are pruned.
 retention_hours = 168
@@ -60,7 +59,7 @@ eta_margin = 1.25
 # Operational 4-axis model profiles keyed by "<harness>:<canonical_selector>".
 # Local models are $0 marginal cost bounded by hardware GPU slots; metered APIs
 # carry USD per 1M tokens. Example:
-# [server.models."codex:gpt-6.3-astra"]
+# [server.models."codex:example-model"]
 # quality_tier = "apex"
 # speed_tier = "medium"
 # billing = "subscription"
@@ -191,12 +190,13 @@ effort = ""
 #
 # [flows.fast-impl]
 # flow = "implement-accept"
-# description = "Fast local build + fused writable frontier acceptance"
+# description = "Parallel build with a writable reviewer"
 # gate = false
 # roles = { impl = "worker", accept = "owner" }
 
 # Checks are named commands that give evidence about a tree. None by default.
-# Every check runs once after each successful agent task. cpu, memory_mib,
+# Checks run after successful writable repository tasks unless skip_checks
+# is set. cpu, memory_mib,
 # pids and timeout_seconds inherit [defaults] when absent.
 #
 # [checks.test]

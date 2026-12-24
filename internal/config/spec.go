@@ -209,11 +209,7 @@ func (c *Config) validate() error {
 		return fmt.Errorf(`%s: workspace.deps = "setup" needs the command that installs the dependencies: set [workspace.setup] command`,
 			c.leaves["workspace.deps"].origin.where())
 	}
-	known := false
-	for name := range c.Defaults.All() {
-		known = known || name == c.Defaults.Harness
-	}
-	if !known {
+	if !ValidHarness(c.Defaults.Harness) {
 		return fail("defaults.harness", "%q is not one of claude, codex, agy, pi", c.Defaults.Harness)
 	}
 	if c.Defaults.WaitStallSeconds < 0 {
@@ -291,14 +287,8 @@ func (c *Config) validateRoles(fail func(key, format string, args ...any) error)
 		if r.Model != "" && len(r.Models) > 0 {
 			return fail(joinKey([]string{"roles", name, "models"}), "cannot set both model and models")
 		}
-		if r.Harness != "" {
-			known := false
-			for h := range c.Defaults.All() {
-				known = known || h == r.Harness
-			}
-			if !known {
-				return fail(joinKey([]string{"roles", name, "harness"}), "%q is not one of claude, codex, agy, pi", r.Harness)
-			}
+		if r.Harness != "" && !ValidHarness(r.Harness) {
+			return fail(joinKey([]string{"roles", name, "harness"}), "%q is not one of claude, codex, agy, pi", r.Harness)
 		}
 	}
 	return nil

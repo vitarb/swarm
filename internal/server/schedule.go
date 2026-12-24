@@ -863,19 +863,18 @@ func (ld *load) nodeBlockDetail(n Offer, w Want) string {
 
 func (ld *load) nodeHarnessSummary(id model.NodeID) string {
 	var parts []string
-	for _, h := range []string{"pi", "codex", "claude", "agy"} {
-		if c := ld.nodeHarness[nodeHarnessKey{id, h}]; c > 0 {
-			parts = append(parts, fmt.Sprintf("%s×%d", h, c))
+	checks := ld.tasks[id]
+	for key, count := range ld.nodeHarness {
+		if key.node == id && count > 0 {
+			parts = append(parts, fmt.Sprintf("%s×%d", key.harness, count))
+			checks -= count
 		}
 	}
-	if checks := ld.tasks[id]; checks > 0 {
-		sum := 0
-		for _, h := range []string{"pi", "codex", "claude", "agy"} {
-			sum += ld.nodeHarness[nodeHarnessKey{id, h}]
-		}
-		if rem := checks - sum; rem > 0 {
-			parts = append(parts, fmt.Sprintf("checks×%d", rem))
-		}
+	// Preserve the existing descending name order, with checks last.
+	slices.Sort(parts)
+	slices.Reverse(parts)
+	if checks > 0 {
+		parts = append(parts, fmt.Sprintf("checks×%d", checks))
 	}
 	return strings.Join(parts, ", ")
 }

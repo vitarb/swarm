@@ -7,6 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/vitarb/swarm/internal/config"
+	"github.com/vitarb/swarm/internal/harness"
+	"github.com/vitarb/swarm/internal/stream"
 )
 
 const module = "github.com/vitarb/swarm"
@@ -95,7 +99,7 @@ func TestLayerBoundaries(t *testing.T) {
 	}
 }
 
-// TestViolation keeps the checker honest while most packages do not exist.
+// TestViolation checks the rules independently of the current package graph.
 func TestViolation(t *testing.T) {
 	g := map[string]pkgInfo{"fmt": {standard: true}}
 	tests := []struct {
@@ -135,4 +139,23 @@ func violation(g map[string]pkgInfo, root, dep string, deny []string, stdOnly bo
 		return "standard library only"
 	}
 	return ""
+}
+
+// The adapter, config and stream layers have separate import boundaries.
+// A worker must be selectable, launchable and observable under the same name.
+func TestWorkerHarnesses(t *testing.T) {
+	var configured []string
+	for name := range (config.ByHarness[struct{}]{}).All() {
+		configured = append(configured, name)
+		adapter, ok := harness.Get(name, nil)
+		if !ok || adapter.Name() != name || adapter.Driver().Name() != name {
+			t.Errorf("missing or mismatched worker adapter or driver for %q", name)
+		}
+	}
+	slices.Sort(configured)
+	for layer, names := range map[string][]string{"adapter": harness.Names, "stream": stream.Harnesses[:]} {
+		if !slices.Equal(configured, slices.Sorted(slices.Values(names))) {
+			t.Errorf("config workers %v differ from %s workers %v", configured, layer, names)
+		}
+	}
 }

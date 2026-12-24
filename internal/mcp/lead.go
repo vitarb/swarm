@@ -231,6 +231,7 @@ func leadTools(l client.Lead) []*tool {
 				"With all: true, non-blocking worker notes are buffered and delivered together on settlement, actionable events, or timeout unless wait_messages: true is set. " +
 				"Returns settled agents, ready gates, peer_updates, running ones in brief, and new messages. Each event is delivered once; timed_out means no wake event occurred before the deadline (buffered updates/notes may still accompany it).",
 			params: []param{
+				{name: "run", kind: kString, desc: "Scope the lookup to one run without joining it. Agent ids resolve within that run."},
 				{name: "ids", kind: kStrings, desc: "Agents to wait for. Default: every agent this member/conversation started not yet reported settled."},
 				{name: "all", kind: kBool, desc: "Wait until all of them settle (still wakes immediately on ready gates, live caller-relevant scope overlaps, stalls, questions, or peer-lead notes; buffers non-blocking worker notes and routine peer join/leave updates unless wait_messages is true). Default: return when the first one settles."},
 				{name: "wait_messages", kind: kBool, desc: "Block for incoming messages, peer_updates, or proposed gates even when you have zero active tasks (and wake immediately on worker notes and routine peer join/leave updates during explicit-ID or all: true waits)."},
@@ -268,6 +269,7 @@ func leadTools(l client.Lead) []*tool {
 			desc: "Show an agent's status (JSON with attempts, checkout receipts, and demotions), stored prompt (view: \"prompt\"), diff, result, log, checks (failures first) " +
 				"or published files (use path to read one). Use history for current waits, items needing attention and recent milestones.",
 			params: []param{
+				{name: "run", kind: kString, desc: "Scope the lookup to one run without joining it. Agent ids resolve within that run."},
 				{name: "id", kind: kString, desc: "Agent id."},
 				{name: "view", kind: kString, desc: "Default: status.", enum: client.Views},
 				{name: "path", kind: kString, desc: "With view files: the file to show."},

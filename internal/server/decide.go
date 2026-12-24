@@ -130,7 +130,7 @@ func eligibleForAutoChecks(run *model.Run, spec model.TaskSpec) bool {
 		len(run.Spec.Checks) > 0
 }
 
-// Rule 3. Every done agent task gets one run-owned task per check of the run.
+// Rule 3. Each eligible done agent gets one run-owned task per check.
 // required only decides whether a failure blocks applying, which is the
 // client's to judge from the run spec.
 func checksRule(run *model.Run) []model.Body {
