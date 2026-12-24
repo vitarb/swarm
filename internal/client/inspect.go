@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,9 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 	}
 	if r.Live && view != ViewDiff {
 		return nil, errors.New("live is only supported with view diff")
+	}
+	if r.Stat && view != ViewDiff {
+		return nil, errors.New("stat is only supported with view diff")
 	}
 	max := r.MaxBytes
 	if max == 0 {
@@ -92,6 +96,9 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 			if resp.Diff == "" {
 				return &Inspection{Text: fmt.Sprintf("%s has no uncommitted workspace changes yet", f.task.Spec.ID)}, nil
 			}
+			if r.Stat {
+				return cutEnd(formatDiffStat(resp.Diff, resp.Truncated, resp.Bytes), max), nil
+			}
 			in := cutEnd(resp.Diff, max)
 			if resp.Truncated && !in.Truncated {
 				in.Truncated = true
@@ -103,6 +110,13 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 		}
 		if a == nil || a.Result == nil || a.Result.Patch == nil || a.Result.Patch.Bytes == 0 {
 			return &Inspection{Text: noOutput(f.task, "changed nothing")}, nil
+		}
+		if r.Stat {
+			text, _, err := s.artifact(ctx, a.Result.Patch.Digest, 0)
+			if err != nil {
+				return nil, s.serverErr(err)
+			}
+			return cutEnd(formatDiffStat(text, false, 0), max), nil
 		}
 		return s.artifactView(ctx, a.Result.Patch.Digest, max)
 	case ViewResult:
@@ -461,4 +475,217 @@ func cutStart(text string, max int) string {
 		tail = tail[i+1:]
 	}
 	return tail
+}
+
+type diffStatEntry struct {
+	oldPath string
+	newPath string
+	renamed bool
+	binary  bool
+	ins     int
+	del     int
+}
+
+func (e diffStatEntry) displayPath() string {
+	if e.renamed && e.oldPath != "" && e.newPath != "" && e.oldPath != e.newPath {
+		return e.oldPath + " => " + e.newPath
+	}
+	if e.newPath != "" {
+		return e.newPath
+	}
+	return e.oldPath
+}
+
+// formatDiffStat summarizes a unified git diff into compact per-file +/- lines
+// and a total summary line so Leads can inspect patch shape in a few hundred
+// bytes without pulling the full diff body.
+func formatDiffStat(diffText string, sourceTruncated bool, sourceBytes int64) string {
+	if strings.TrimSpace(diffText) == "" {
+		return "(empty diff)"
+	}
+	var entries []diffStatEntry
+	var cur *diffStatEntry
+	inHunk := false
+	seenGitHeader := false
+
+	startEntry := func(oldPath, newPath string) {
+		entries = append(entries, diffStatEntry{oldPath: oldPath, newPath: newPath})
+		cur = &entries[len(entries)-1]
+		inHunk = false
+	}
+
+	for _, rawLine := range strings.Split(diffText, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		if rest, ok := strings.CutPrefix(line, "diff --git "); ok {
+			seenGitHeader = true
+			oldP, newP := parseGitDiffHeaderPaths(rest)
+			startEntry(oldP, newP)
+			continue
+		}
+		if !seenGitHeader {
+			if p, ok := strings.CutPrefix(line, "--- "); ok && !inHunk {
+				oldP := cleanDiffPath(p, "a/")
+				if cur == nil || cur.newPath != "" || cur.ins > 0 || cur.del > 0 {
+					startEntry(oldP, "")
+				} else {
+					cur.oldPath = oldP
+				}
+				continue
+			}
+			if p, ok := strings.CutPrefix(line, "+++ "); ok && !inHunk {
+				newP := cleanDiffPath(p, "b/")
+				if cur == nil {
+					startEntry("", newP)
+				} else if newP != "" {
+					cur.newPath = newP
+				}
+				continue
+			}
+		}
+		if cur == nil {
+			continue
+		}
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+			continue
+		}
+		if !inHunk {
+			switch {
+			case strings.HasPrefix(line, "rename from "):
+				cur.oldPath = cleanDiffPath(strings.TrimPrefix(line, "rename from "), "")
+				cur.renamed = true
+			case strings.HasPrefix(line, "rename to "):
+				cur.newPath = cleanDiffPath(strings.TrimPrefix(line, "rename to "), "")
+				cur.renamed = true
+			case strings.HasPrefix(line, "--- "):
+				if p := cleanDiffPath(strings.TrimPrefix(line, "--- "), "a/"); p != "" {
+					cur.oldPath = p
+				}
+			case strings.HasPrefix(line, "+++ "):
+				if p := cleanDiffPath(strings.TrimPrefix(line, "+++ "), "b/"); p != "" {
+					cur.newPath = p
+				}
+			case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
+				cur.binary = true
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "+") {
+			cur.ins++
+		} else if strings.HasPrefix(line, "-") {
+			cur.del++
+		}
+	}
+
+	if len(entries) == 0 {
+		return "(no file changes parsed)"
+	}
+
+	maxWidth := 0
+	totalIns, totalDel := 0, 0
+	paths := make([]string, len(entries))
+	for i, e := range entries {
+		p := e.displayPath()
+		if p == "" {
+			p = "(unknown)"
+		}
+		paths[i] = p
+		if len(p) > maxWidth {
+			maxWidth = len(p)
+		}
+		totalIns += e.ins
+		totalDel += e.del
+	}
+	if maxWidth > 60 {
+		maxWidth = 60
+	}
+
+	var b strings.Builder
+	for i, e := range entries {
+		p := paths[i]
+		pad := max(1, maxWidth-len(p)+1)
+		if e.binary {
+			fmt.Fprintf(&b, "%s%s| Bin\n", p, strings.Repeat(" ", pad))
+		} else {
+			fmt.Fprintf(&b, "%s%s| +%d -%d\n", p, strings.Repeat(" ", pad), e.ins, e.del)
+		}
+	}
+	noun := "files"
+	if len(entries) == 1 {
+		noun = "file"
+	}
+	fmt.Fprintf(&b, "%d %s changed, +%d -%d", len(entries), noun, totalIns, totalDel)
+	if sourceTruncated {
+		fmt.Fprintf(&b, "\n(partial: computed from truncated live diff, %d of %d bytes)", len(diffText), sourceBytes)
+	}
+	return b.String()
+}
+
+func parseGitDiffHeaderPaths(rest string) (string, string) {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return "", ""
+	}
+	// Handle quoted git paths like `"a/dir/with space.go" "b/dir/with space.go"`.
+	if strings.HasPrefix(rest, `"`) {
+		aTok, tail, ok := splitQuotedToken(rest)
+		if ok {
+			bTok, _, _ := splitQuotedToken(strings.TrimSpace(tail))
+			return cleanDiffPath(aTok, "a/"), cleanDiffPath(bTok, "b/")
+		}
+	}
+	// Standard unquoted `a/<old> b/<new>`: split on ` b/` (handles spaces inside paths
+	// when the second path has the `b/` prefix).
+	if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+		return cleanDiffPath(rest[:idx], "a/"), cleanDiffPath(rest[idx+1:], "b/")
+	}
+	parts := strings.Fields(rest)
+	if len(parts) >= 2 {
+		return cleanDiffPath(parts[0], "a/"), cleanDiffPath(parts[1], "b/")
+	}
+	return cleanDiffPath(rest, "a/"), ""
+}
+
+func splitQuotedToken(s string) (tok, rest string, ok bool) {
+	if !strings.HasPrefix(s, `"`) {
+		f, r, _ := strings.Cut(s, " ")
+		return f, r, f != ""
+	}
+	esc := false
+	for i := 1; i < len(s); i++ {
+		if esc {
+			esc = false
+			continue
+		}
+		if s[i] == '\\' {
+			esc = true
+			continue
+		}
+		if s[i] == '"' {
+			return s[:i+1], s[i+1:], true
+		}
+	}
+	return s, "", false
+}
+
+func cleanDiffPath(raw, prefix string) string {
+	s := strings.TrimSpace(raw)
+	// Strip optional tab timestamp suffix on plain unified diff headers.
+	if i := strings.IndexByte(s, '\t'); i >= 0 {
+		s = s[:i]
+	}
+	if s == "/dev/null" {
+		return ""
+	}
+	if strings.HasPrefix(s, `"`) && strings.HasSuffix(s, `"`) && len(s) >= 2 {
+		if u, err := strconv.Unquote(s); err == nil {
+			s = u
+		} else {
+			s = s[1 : len(s)-1]
+		}
+	}
+	if prefix != "" {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	return s
 }

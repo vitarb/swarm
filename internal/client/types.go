@@ -844,6 +844,7 @@ type InspectRequest struct {
 	MaxBytes int  `json:"max_bytes,omitempty"`
 	Verbose  bool `json:"verbose,omitempty"` // with view log: show full captured shell output tails and fast tool durations
 	Live     bool `json:"live,omitempty"`    // with view diff: capture a live working-tree diff from a running attempt
+	Stat     bool `json:"stat,omitempty"`    // with view diff: return a compact per-file +/- diffstat summary instead of the full patch
 }
 
 // Inspection is one view. Text is ready to read.

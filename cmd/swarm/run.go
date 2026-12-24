@@ -67,7 +67,7 @@ var commands = []command{
 	{"flow", "run or preview a built-in DAG recipe: flow implement-accept|implement-concurrent \"task...\" [--dry-run]", runFlow},
 	{"wait", "wait until agents settle, a gate is ready, a peer updates, or a message arrives [ID...] [--all] [--run ID] [--wait-messages] [--timeout S]", runWait},
 	{"status", "show active run, repo runs, members, agents, roles, flows and fleet; status ID shows one [--run ID]", runStatus},
-	{"inspect", "inspect ID [" + strings.Join(client.Views, "|") + "] [PATH] [--attempt N] [--live]", runInspect},
+	{"inspect", "inspect ID [" + strings.Join(client.Views, "|") + "] [PATH] [--attempt N] [--live] [--stat]", runInspect},
 	{"message", "message ID|board|leads|lead|lead:NAME|peers TEXT [--reply-to MSG]: send a note or answer a question", runMessage},
 	{"note", "note TEXT [--warning|--decision] [--supersedes ID|--retract ID] [--notify]: post to the run board", runNote},
 	{"messages", "list messages recorded on a run [--run ID] [--task ID] [--board] [--limit N]", runMessages},

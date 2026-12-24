@@ -788,6 +788,10 @@
             "type": "boolean",
             "description": "With view diff: capture a live read-only working-tree diff from a running attempt."
           },
+          "stat": {
+            "type": "boolean",
+            "description": "With view diff: return a compact per-file +/- diffstat summary instead of the full patch."
+          },
           "dir": {
             "type": "string",
             "description": "Git checkout or working directory path. Defaults to the MCP server's launch directory."

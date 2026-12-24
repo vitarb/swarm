@@ -167,6 +167,12 @@ func writeStatsTable(w io.Writer, resp *api.StatsResponse) {
 	sm := resp.Summary
 	fmt.Fprintf(w, "runs: %d  agents: %d (avg %.1f/run)  attempts: %d  retries: %d (%d won)  gates: %d  accepted: %d  demotions: %d\n",
 		sm.Runs, sm.Agents, sm.AvgAgents, sm.Attempts, sm.Retries, sm.RetryWins, sm.Gates, sm.AcceptedPartial, sm.Demotions)
+	if line := formatStatsBoardLine(sm); line != "" {
+		fmt.Fprintln(w, line)
+	}
+	if line := formatStatsSummaryFunnelLine(sm.SummaryFunnel); line != "" {
+		fmt.Fprintln(w, line)
+	}
 	if len(resp.Rows) == 0 {
 		fmt.Fprintln(w, "no finished agent attempts")
 		return
@@ -199,6 +205,102 @@ func writeStatsTable(w io.Writer, resp *api.StatsResponse) {
 			r.MedianSeconds, r.P90Seconds, tok)
 	}
 	tw.Flush()
+}
+
+func formatStatsBoardLine(sm api.StatsSummary) string {
+	if sm.BoardPosts == 0 && sm.BoardExposedAttempts == 0 && sm.BoardEligibleAttempts == 0 {
+		return ""
+	}
+	var postDetail []string
+	if sm.BoardWarnings > 0 {
+		postDetail = append(postDetail, fmt.Sprintf("warn %d", sm.BoardWarnings))
+	}
+	if sm.BoardDecisions > 0 {
+		postDetail = append(postDetail, fmt.Sprintf("dec %d", sm.BoardDecisions))
+	}
+	if sm.BoardSuperseded > 0 {
+		postDetail = append(postDetail, fmt.Sprintf("sup %d", sm.BoardSuperseded))
+	}
+	if sm.BoardRetracted > 0 {
+		postDetail = append(postDetail, fmt.Sprintf("ret %d", sm.BoardRetracted))
+	}
+	if sm.BoardInvalidated > 0 {
+		postDetail = append(postDetail, fmt.Sprintf("inv %d", sm.BoardInvalidated))
+	}
+	postsPart := fmt.Sprintf("posts %d", sm.BoardPosts)
+	if len(postDetail) > 0 {
+		postsPart += " (" + strings.Join(postDetail, ", ") + ")"
+	}
+
+	var expDetail []string
+	if sm.BoardMeanBytes > 0 {
+		expDetail = append(expDetail, fmt.Sprintf("mean %dB", sm.BoardMeanBytes))
+	}
+	if sm.BoardExposedOmitted > 0 {
+		expDetail = append(expDetail, fmt.Sprintf("omitted %d", sm.BoardExposedOmitted))
+	}
+	expPart := fmt.Sprintf("exposed %d/%d att", sm.BoardExposedAttempts, sm.BoardEligibleAttempts)
+	if len(expDetail) > 0 {
+		expPart += " (" + strings.Join(expDetail, ", ") + ")"
+	}
+
+	var readPart string
+	switch {
+	case sm.BoardReadInstrumented > 0:
+		pct := float64(sm.BoardReadObserved) * 100 / float64(sm.BoardReadInstrumented)
+		if sm.BoardReadUnknown > 0 {
+			readPart = fmt.Sprintf("reads %d/%d (%.0f%%, unknown %d)", sm.BoardReadObserved, sm.BoardReadInstrumented, pct, sm.BoardReadUnknown)
+		} else {
+			readPart = fmt.Sprintf("reads %d/%d (%.0f%%)", sm.BoardReadObserved, sm.BoardReadInstrumented, pct)
+		}
+	case sm.BoardReadUnknown > 0:
+		readPart = fmt.Sprintf("reads 0/0 (unknown %d)", sm.BoardReadUnknown)
+	case sm.BoardExposedAttempts > 0:
+		readPart = "reads 0/0"
+	}
+
+	parts := []string{postsPart, expPart}
+	if readPart != "" {
+		parts = append(parts, readPart)
+	}
+	return "board: " + strings.Join(parts, "  ")
+}
+
+func formatStatsSummaryFunnelLine(f *api.SummaryFunnel) string {
+	if f == nil || f.Requested == 0 {
+		return ""
+	}
+	parts := []string{
+		fmt.Sprintf("req %d", f.Requested),
+		fmt.Sprintf("offered %d", f.Offered),
+		fmt.Sprintf("dispatched %d", f.Dispatched),
+		fmt.Sprintf("accepted %d", f.Accepted),
+		fmt.Sprintf("abstained %d", f.Abstained),
+	}
+	if f.Rejected > 0 {
+		parts = append(parts, fmt.Sprintf("rejected %d", f.Rejected))
+	}
+	if f.ExpiredOrPreempted > 0 {
+		parts = append(parts, fmt.Sprintf("expired %d", f.ExpiredOrPreempted))
+	}
+	skipped := f.SkippedNoEvidence + f.SkippedCooldown + f.SkippedNoModel + f.SkippedEmptyExcerpt
+	if skipped > 0 {
+		var reasons []string
+		if f.SkippedNoEvidence > 0 {
+			reasons = append(reasons, fmt.Sprintf("no_evidence %d", f.SkippedNoEvidence))
+		}
+		if f.SkippedCooldown > 0 {
+			reasons = append(reasons, fmt.Sprintf("cooldown %d", f.SkippedCooldown))
+		}
+		if f.SkippedNoModel > 0 {
+			reasons = append(reasons, fmt.Sprintf("no_model %d", f.SkippedNoModel))
+		}
+		if f.SkippedEmptyExcerpt > 0 {
+			reasons = append(reasons, fmt.Sprintf("empty_excerpt %d", f.SkippedEmptyExcerpt))
+		}
+		parts = append(parts, fmt.Sprintf("skipped %d (%s)", skipped, strings.Join(reasons, ", ")))
+	}
+	return "summaries: " + strings.Join(parts, "  ")
 }
 
 // agentCounts counts a run's agents by state, and its failed checks only

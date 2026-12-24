@@ -33,6 +33,8 @@ type briefOptions struct {
 	hasIndex             bool
 	hasConflictsManifest bool
 	hasBoard             bool
+	mountedInputs        []string
+	mountedInputsTotal   int
 	briefNotes           []string
 }
 
@@ -271,6 +273,17 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	}
 	if opts.hasBoard {
 		line(`Shared peer observations are at /inputs/_board.md; verify relevant claims against source or tests.`)
+	}
+	if len(opts.mountedInputs) > 0 {
+		total := opts.mountedInputsTotal
+		if total < len(opts.mountedInputs) {
+			total = len(opts.mountedInputs)
+		}
+		if extra := total - len(opts.mountedInputs); extra > 0 {
+			line(`Mounted in /inputs/ (%d files; all /inputs/_* listed): %s, +%d more.`, total, strings.Join(opts.mountedInputs, ", "), extra)
+		} else {
+			line(`Mounted in /inputs/ (exact): %s. Do not probe unlisted /inputs/ paths.`, strings.Join(opts.mountedInputs, ", "))
+		}
 	}
 	if as.Task.ReadOnly {
 		line(`Write any reports or artifacts you want to hand over in /publish/.`)

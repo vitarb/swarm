@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -203,12 +204,15 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 			a.save()
 			a.mu.Unlock()
 		}
+		mountedInputs, mountedTotal := mountedInputsManifest(d.Inputs())
 		prompt = append([]byte(briefWithOptions(asMounted, demoted, briefOptions{
 			hasSwarmBase:         hasSwarmBase,
 			prevPatchApplyable:   salvaged.patchApplyable,
 			hasIndex:             hasIndex,
 			hasConflictsManifest: hasConflictsManifest,
 			hasBoard:             hasBoard,
+			mountedInputs:        mountedInputs,
+			mountedInputsTotal:   mountedTotal,
 			briefNotes:           a.n.o.Config.BriefNotes,
 		})), prompt...)
 	}
@@ -254,9 +258,115 @@ func prevInputPath(d spool.Dir, p string) (string, bool) {
 }
 
 const (
-	boardFileName     = "_board.md"
-	maxBoardFileBytes = 4096
+	boardFileName         = "_board.md"
+	maxBoardFileBytes     = 4096
+	maxBriefMountedInputs = 8
+	maxInputLineScanBytes = 256 * 1024
 )
+
+// mountedInputsManifest scans the materialized inputs directory and returns a
+// bounded, deterministic summary of actual files present (with compact line
+// counts and byte sizes) plus the total file count. Top-level reserved /inputs/_*
+// metadata files are prioritized ahead of per-task files so the brief always
+// reveals whether _board.md, _index.json, _conflicts/manifest.json, _diff/*,
+// or _prev/* exist.
+func mountedInputsManifest(inputsDir string) ([]string, int) {
+	type entry struct {
+		rel      string
+		reserved bool
+		size     int64
+		lines    int
+		isText   bool
+	}
+	var all []entry
+	_ = filepath.WalkDir(inputsDir, func(p string, de os.DirEntry, err error) error {
+		if err != nil || de.IsDir() {
+			return nil
+		}
+		if de.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(inputsDir, p)
+		if err != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." || rel == "" {
+			return nil
+		}
+		info, err := de.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		e := entry{
+			rel:      rel,
+			reserved: strings.HasPrefix(rel, "_"),
+			size:     info.Size(),
+		}
+		if e.size > 0 && e.size <= maxInputLineScanBytes {
+			if data, err := os.ReadFile(p); err == nil {
+				probe := data
+				if len(probe) > 512 {
+					probe = probe[:512]
+				}
+				if !bytes.ContainsRune(probe, 0) {
+					e.isText = true
+					e.lines = bytes.Count(data, []byte{'\n'})
+					if data[len(data)-1] != '\n' {
+						e.lines++
+					}
+				}
+			}
+		}
+		all = append(all, e)
+		return nil
+	})
+	if len(all) == 0 {
+		return nil, 0
+	}
+	slices.SortFunc(all, func(a, b entry) int {
+		if a.reserved != b.reserved {
+			if a.reserved {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.rel, b.rel)
+	})
+	limit := min(len(all), maxBriefMountedInputs)
+	// Always include every reserved /inputs/_* file even if > maxBriefMountedInputs
+	// so the brief's "all /inputs/_* listed" guarantee holds strictly.
+	for i := limit; i < len(all) && all[i].reserved; i++ {
+		limit = i + 1
+	}
+	out := make([]string, 0, limit)
+	for _, e := range all[:limit] {
+		out = append(out, fmt.Sprintf("%s (%s)", sanitizeDisplay(e.rel), formatInputFileSize(e.size, e.lines, e.isText)))
+	}
+	return out, len(all)
+}
+
+func formatInputFileSize(size int64, lines int, isText bool) string {
+	sz := formatCompactBytes(size)
+	if isText && lines > 0 {
+		return fmt.Sprintf("%dL, %s", lines, sz)
+	}
+	return sz
+}
+
+func formatCompactBytes(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%dB", n)
+	case n < 1024*1024:
+		if n%1024 == 0 {
+			return fmt.Sprintf("%dKB", n/1024)
+		}
+		return fmt.Sprintf("%.1fKB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%.1fMB", float64(n)/(1024*1024))
+	}
+}
 
 // materializeBoard renders the assignment's authorized Run Blackboard snapshot
 // into /inputs/_board.md within maxBoardFileBytes UTF-8 bytes and returns the

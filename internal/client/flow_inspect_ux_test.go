@@ -143,6 +143,18 @@ func TestInspectUnlimitedMaxBytesAndRunMessages(t *testing.T) {
 		t.Fatalf("unlimited diff: truncated=%v len=%d want=%d", full.Truncated, len(full.Text), capped.Bytes)
 	}
 
+	// Stat: true summarizes the 70 KB patch into a compact per-file diffstat.
+	stat, err := lead.Inspect(e.ctx, InspectRequest{Run: ag.Run, ID: ag.ID, View: ViewDiff, Stat: true})
+	if err != nil {
+		t.Fatalf("Inspect diff stat: %v", err)
+	}
+	if stat.Truncated || !strings.Contains(stat.Text, "big.txt | +1 -1") || !strings.Contains(stat.Text, "1 file changed, +1 -1") {
+		t.Fatalf("unexpected diffstat: truncated=%v text=%q", stat.Truncated, stat.Text)
+	}
+	if _, err := lead.Inspect(e.ctx, InspectRequest{Run: ag.Run, ID: ag.ID, View: ViewResult, Stat: true}); err == nil || !strings.Contains(err.Error(), "view diff") {
+		t.Fatalf("stat with non-diff view err = %v, want view diff error", err)
+	}
+
 	// Close the run and verify Session.Messages reads recorded messages on a closed run.
 	if _, err := lead.CloseRun(e.ctx, CloseRunRequest{Run: ag.Run, Reason: "done"}); err != nil {
 		t.Fatalf("CloseRun: %v", err)
@@ -162,5 +174,63 @@ func TestInspectUnlimitedMaxBytesAndRunMessages(t *testing.T) {
 	matched, err := lead.Messages(e.ctx, MessagesRequest{Run: ag.Run, Task: ag.ID, Limit: 1})
 	if err != nil || len(matched.Messages) != 1 {
 		t.Fatalf("matched Messages = %+v (%v), want 1", matched, err)
+	}
+}
+
+func TestFormatDiffStat(t *testing.T) {
+	if got := formatDiffStat("   \n", false, 0); got != "(empty diff)" {
+		t.Fatalf("empty diffstat = %q", got)
+	}
+	patch := strings.Join([]string{
+		"diff --git a/cmd/app.go b/cmd/app.go",
+		"index 1111111..2222222 100644",
+		"--- a/cmd/app.go",
+		"+++ b/cmd/app.go",
+		"@@ -1,3 +1,4 @@",
+		" package main",
+		"-var old = 1",
+		"+var cur = 2",
+		"+var extra = 3",
+		"diff --git a/old.go b/new.go",
+		"similarity index 90%",
+		"rename from old.go",
+		"rename to new.go",
+		"--- a/old.go",
+		"+++ b/new.go",
+		"@@ -1 +1 @@",
+		"-a",
+		"+b",
+		`diff --git "a/dir/with space.txt" "b/dir/with space.txt"`,
+		"deleted file mode 100644",
+		`--- "a/dir/with space.txt"`,
+		"+++ /dev/null",
+		"@@ -1,2 +0,0 @@",
+		"-line1",
+		"-line2",
+		"diff --git a/img.png b/img.png",
+		"new file mode 100644",
+		"Binary files /dev/null and b/img.png differ",
+	}, "\n")
+
+	got := formatDiffStat(patch, false, 0)
+	for _, want := range []string{
+		"cmd/app.go",
+		"| +2 -1",
+		"old.go => new.go",
+		"| +1 -1",
+		"dir/with space.txt",
+		"| +0 -2",
+		"img.png",
+		"| Bin",
+		"4 files changed, +3 -4",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diffstat missing %q:\n%s", want, got)
+		}
+	}
+
+	partial := formatDiffStat(patch, true, 9999)
+	if !strings.Contains(partial, "(partial: computed from truncated live diff,") || !strings.Contains(partial, "of 9999 bytes)") {
+		t.Fatalf("partial live diffstat missing truncation caveat:\n%s", partial)
 	}
 }

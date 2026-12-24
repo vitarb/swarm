@@ -115,3 +115,69 @@ func TestWriteNodesTable(t *testing.T) {
 		}
 	})
 }
+
+func TestWriteStatsTableBoardAndSummaryFunnel(t *testing.T) {
+	t.Run("omits board and funnel lines when zero", func(t *testing.T) {
+		var buf bytes.Buffer
+		writeStatsTable(&buf, &api.StatsResponse{
+			Summary: api.StatsSummary{Runs: 2, Agents: 4, AvgAgents: 2.0, Attempts: 4},
+		})
+		out := buf.String()
+		if strings.Contains(out, "board:") || strings.Contains(out, "summaries:") {
+			t.Fatalf("zero telemetry should omit board/summaries lines:\n%s", out)
+		}
+	})
+
+	t.Run("renders board read telemetry and summary funnel", func(t *testing.T) {
+		var buf bytes.Buffer
+		writeStatsTable(&buf, &api.StatsResponse{
+			Summary: api.StatsSummary{
+				Runs:                  5,
+				Agents:                12,
+				AvgAgents:             2.4,
+				Attempts:              14,
+				BoardPosts:            6,
+				BoardWarnings:         2,
+				BoardDecisions:        1,
+				BoardInvalidated:      1,
+				BoardEligibleAttempts: 10,
+				BoardExposedAttempts:  4,
+				BoardExposedOmitted:   2,
+				BoardReadInstrumented: 4,
+				BoardReadObserved:     3,
+				BoardReadUnknown:      1,
+				BoardMeanBytes:        748,
+				SummaryFunnel: &api.SummaryFunnel{
+					Requested:          12,
+					SkippedNoEvidence:  4,
+					SkippedCooldown:    2,
+					SkippedNoModel:     1,
+					Offered:            5,
+					Dispatched:         5,
+					Accepted:           3,
+					Abstained:          1,
+					ExpiredOrPreempted: 1,
+				},
+			},
+		})
+		out := buf.String()
+		for _, want := range []string{
+			"board: posts 6 (warn 2, dec 1, inv 1)",
+			"exposed 4/10 att (mean 748B, omitted 2)",
+			"reads 3/4 (75%, unknown 1)",
+			"summaries: req 12  offered 5  dispatched 5  accepted 3  abstained 1  expired 1  skipped 7 (no_evidence 4, cooldown 2, no_model 1)",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("missing %q in:\n%s", want, out)
+			}
+		}
+	})
+}
+
+func TestInspectStatFlagRequiresDiffView(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"inspect", "t1", "result", "--stat"}, &stdout, &stderr, func(string) string { return "" }, t.TempDir())
+	if code != exitUsage || !strings.Contains(stderr.String(), "--stat requires the diff view") {
+		t.Fatalf("inspect --stat on result view = code %d stderr=%q", code, stderr.String())
+	}
+}

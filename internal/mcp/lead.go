@@ -275,6 +275,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "max_bytes", kind: kInt, desc: "Cut the text at this size. Default 60000; a log keeps its end."},
 				{name: "verbose", kind: kBool, desc: "With view log: show full captured shell output tails and fast tool durations."},
 				{name: "live", kind: kBool, desc: "With view diff: capture a live read-only working-tree diff from a running attempt."},
+				{name: "stat", kind: kBool, desc: "With view diff: return a compact per-file +/- diffstat summary instead of the full patch."},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},

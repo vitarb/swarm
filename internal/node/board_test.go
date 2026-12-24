@@ -95,3 +95,82 @@ func TestInboxCrashRecoveryOrdering(t *testing.T) {
 		t.Fatalf("recovered messages.md missing content (err=%v):\n%s", err, string(mdBytes))
 	}
 }
+
+func TestMountedInputsManifestAndBrief(t *testing.T) {
+	// Empty inputs dir returns nil (zero overhead on solo tasks).
+	emptyDir := t.TempDir()
+	if items, total := mountedInputsManifest(emptyDir); len(items) != 0 || total != 0 {
+		t.Fatalf("empty dir manifest = (%v, %d), want (nil, 0)", items, total)
+	}
+
+	// Populated inputs dir lists reserved _* files first with line/byte sizes.
+	dir := t.TempDir()
+	mustWrite := func(rel string, data []byte) {
+		t.Helper()
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("w1/result.md", []byte("line1\nline2\n"))
+	mustWrite("_diff/diff.patch", []byte("diff --git a/a.go b/a.go\n+ok\n"))
+	mustWrite("_board.md", []byte("# Run Board\n- [finding] (w1, m1): fact\n"))
+	mustWrite("_files/blob.bin", []byte{0x00, 0x01, 0x02, 0x03})
+
+	items, total := mountedInputsManifest(dir)
+	if total != 4 || len(items) != 4 {
+		t.Fatalf("manifest = (%v, %d), want 4 entries", items, total)
+	}
+	// Reserved _* entries sorted ahead of w1/result.md.
+	if !strings.HasPrefix(items[0], "_board.md (2L, ") ||
+		!strings.HasPrefix(items[1], "_diff/diff.patch (2L, ") ||
+		items[2] != "_files/blob.bin (4B)" ||
+		!strings.HasPrefix(items[3], "w1/result.md (2L, ") {
+		t.Fatalf("unexpected manifest order/format: %#v", items)
+	}
+
+	got := briefWithOptions(api.Assignment{
+		Task: model.TaskSpec{ID: "review", ReadOnly: true},
+	}, nil, briefOptions{
+		hasBoard:           true,
+		mountedInputs:      items,
+		mountedInputsTotal: total,
+	})
+	if !strings.Contains(got, "Mounted in /inputs/ (exact): _board.md") ||
+		!strings.Contains(got, "Do not probe unlisted /inputs/ paths.") {
+		t.Fatalf("brief missing exact mounted inputs line:\n%s", got)
+	}
+
+	// Truncated manifest (> maxBriefMountedInputs) still includes all _* entries
+	// and reports +N more without claiming only listed files exist.
+	manyDir := t.TempDir()
+	for i := range 10 {
+		rel := filepath.Join("t"+string(rune('a'+i)), "result.md")
+		if err := os.MkdirAll(filepath.Join(manyDir, filepath.Dir(rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(manyDir, rel), []byte("ok\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(manyDir, "_board.md"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manyItems, manyTotal := mountedInputsManifest(manyDir)
+	if manyTotal != 11 || len(manyItems) != maxBriefMountedInputs || !strings.HasPrefix(manyItems[0], "_board.md") {
+		t.Fatalf("unexpected truncated manifest: (%v, %d)", manyItems, manyTotal)
+	}
+	gotTrunc := briefWithOptions(api.Assignment{Task: model.TaskSpec{ID: "accept"}}, nil, briefOptions{
+		mountedInputs:      manyItems,
+		mountedInputsTotal: manyTotal,
+	})
+	if !strings.Contains(gotTrunc, "Mounted in /inputs/ (11 files; all /inputs/_* listed):") || !strings.Contains(gotTrunc, "+3 more.") {
+		t.Fatalf("brief missing truncated mounted inputs line:\n%s", gotTrunc)
+	}
+	if strings.Contains(gotTrunc, "Do not probe unlisted /inputs/ paths.") {
+		t.Fatalf("truncated manifest must not claim only listed paths exist:\n%s", gotTrunc)
+	}
+}

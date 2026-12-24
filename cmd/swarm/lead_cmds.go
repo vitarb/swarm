@@ -581,6 +581,7 @@ func runInspect(c *cli, args []string) int {
 	follow := fs.Bool("follow", false, "stream the log until the attempt finishes")
 	fs.BoolVar(follow, "f", false, "shorthand for --follow")
 	live := fs.Bool("live", false, "with view diff: capture a live working-tree diff from a running attempt")
+	stat := fs.Bool("stat", false, "with view diff: show a compact per-file +/- diffstat summary instead of the full patch")
 	verbose := fs.Bool("verbose", false, "with view log: show full captured shell output tails and fast tool durations")
 	fs.BoolVar(verbose, "v", false, "shorthand for --verbose")
 	pos, set, code, ok := c.parseMixedSet(fs, args, 1, 3)
@@ -592,7 +593,7 @@ func runInspect(c *cli, args []string) int {
 		fmt.Fprintln(c.stderr, "swarm inspect:", err)
 		return exitUsage
 	}
-	r := client.InspectRequest{ID: id, Attempt: *attempt, MaxBytes: *maxBytes, Verbose: *verbose, Live: *live}
+	r := client.InspectRequest{ID: id, Attempt: *attempt, MaxBytes: *maxBytes, Verbose: *verbose, Live: *live, Stat: *stat}
 	if len(pos) > 1 {
 		r.View = pos[1]
 	}
@@ -610,6 +611,10 @@ func runInspect(c *cli, args []string) int {
 	}
 	if *live && r.View != client.ViewDiff {
 		fmt.Fprintln(c.stderr, "swarm inspect: --live requires the diff view")
+		return exitUsage
+	}
+	if *stat && r.View != client.ViewDiff {
+		fmt.Fprintln(c.stderr, "swarm inspect: --stat requires the diff view")
 		return exitUsage
 	}
 	if *follow {
