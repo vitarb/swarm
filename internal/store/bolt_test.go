@@ -2,6 +2,8 @@ package store
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/vitarb/swarm/internal/model"
 )
@@ -213,5 +217,93 @@ func TestBoltCrashHelper(t *testing.T) {
 			os.Exit(2)
 		}
 		fmt.Println(seq)
+	}
+}
+
+func TestBoltRejectsIncompatibleFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version *string
+		want    string
+	}{
+		{"unversioned", nil, "unversioned"},
+		{"missing version", new(""), "unversioned"},
+		{"future version", new("999"), "999"},
+		{"malformed version", new("oops"), "oops"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.db")
+			db, err := bolt.Open(path, fileMode, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = db.Update(func(tx *bolt.Tx) error {
+				if _, err := tx.CreateBucket(bucketNodes); err != nil || tc.version == nil {
+					return err
+				}
+				b, err := tx.CreateBucket(bucketFormat)
+				if err != nil || *tc.version == "" {
+					return err
+				}
+				return b.Put(keyVersion, []byte(*tc.version))
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A rejected open must also release bbolt's exclusive lock.
+			for range 2 {
+				s, err := Open(path)
+				if err == nil {
+					s.Close()
+					t.Fatal("accepted incompatible event store")
+				}
+				for _, want := range []string{path, tc.want, "SWARM_STATE_DIR"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("missing %q in %v", want, err)
+					}
+				}
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("rejected open changed the database: %v", err)
+			}
+		})
+	}
+}
+
+func TestBoltFormatInterruptedInitialization(t *testing.T) {
+	// Simulate a crash after bbolt initializes the file but before the
+	// transaction writing Swarm's format marker commits.
+	path := filepath.Join(t.TempDir(), "events.db")
+	db, err := bolt.Open(path, fileMode, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := openBolt(t, path)
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.view(func(tx *bolt.Tx) error {
+		if b := tx.Bucket(bucketFormat); b == nil || string(b.Get(keyVersion)) != formatVersion {
+			t.Error("missing format marker")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Append("_format", ev(1, "")); !errors.Is(err, model.ErrInvalid) {
+		t.Errorf("append to metadata bucket: %v", err)
+	}
+	if err := s.Delete("_format"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete metadata bucket: %v", err)
 	}
 }

@@ -23,6 +23,8 @@ var (
 	bucketEvents = []byte("events") // 8-byte big-endian seq → JSON event
 	bucketKeys   = []byte("keys")   // idempotency key → 8-byte big-endian seq
 
+	bucketFormat     = []byte("_format")
+	keyVersion       = []byte("version")
 	bucketNodes      = []byte("_nodes")
 	bucketLeases     = []byte("_leases")
 	bucketPlacements = []byte("_placements")
@@ -30,11 +32,14 @@ var (
 )
 
 func isMetaBucket(name []byte) bool {
-	return bytes.Equal(name, bucketNodes) || bytes.Equal(name, bucketLeases) || bytes.Equal(name, bucketPlacements) || bytes.Equal(name, bucketAlertAcks)
+	return bytes.Equal(name, bucketFormat) || bytes.Equal(name, bucketNodes) ||
+		bytes.Equal(name, bucketLeases) || bytes.Equal(name, bucketPlacements) || bytes.Equal(name, bucketAlertAcks)
 }
 
 const (
-	fileMode = 0o600
+	// Bump for incompatible layout or event semantics, independently of the node protocol.
+	formatVersion = "1"
+	fileMode      = 0o600
 	// lockTimeout turns a second process opening the same file into an error
 	// instead of a hang on bbolt's file lock.
 	lockTimeout = 2 * time.Second
@@ -66,7 +71,46 @@ func openDB(path string) (*bolt.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
+	if err := ensureFormat(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: open %s: %w", path, err)
+	}
 	return db, nil
+}
+
+// Only an empty database can be initialized. An interruption before the
+// marker commits leaves it empty, so a restart can safely retry.
+func ensureFormat(db *bolt.DB) error {
+	var empty bool
+	err := db.View(func(tx *bolt.Tx) error {
+		if first, _ := tx.Cursor().First(); first == nil {
+			empty = true
+			return nil
+		}
+		var found string
+		if b := tx.Bucket(bucketFormat); b != nil {
+			found = string(b.Get(keyVersion))
+		}
+		if found == formatVersion {
+			return nil
+		}
+		if found == "" {
+			found = "unversioned"
+		} else {
+			found = fmt.Sprintf("%q", found)
+		}
+		return fmt.Errorf("unsupported event store format %s (expected %s). Use the matching binary or set SWARM_STATE_DIR to a fresh directory", found, formatVersion)
+	})
+	if err != nil || !empty {
+		return err
+	}
+	return db.Update(func(tx *bolt.Tx) error {
+		b, err := tx.CreateBucket(bucketFormat)
+		if err != nil {
+			return err
+		}
+		return b.Put(keyVersion, []byte(formatVersion))
+	})
 }
 
 func seqKey(seq uint64) []byte { return binary.BigEndian.AppendUint64(nil, seq) }
