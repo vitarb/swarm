@@ -140,11 +140,17 @@ Both `swarm top` ([terminal monitor](docs/operations.md#terminal-monitor)) and `
 
 [![Swarm Web UI demo showing side-by-side live agent code panes, dependency timeline, run progress, and host hardware capacity](docs/assets/dashboard.png)](docs/assets/dashboard.png)
 
-*Demo run in `swarm ui` (the latest build also adds a toggleable right Telemetry rail with `t`, multi-phase timeline segments, and a time-aligned host/GPU correlation strip).*
+*The web console keeps the selected agent’s timeline, live output and host capacity together.*
 
 - **Live tiles and phase timeline:** Watch up to six executing agents side by side alongside a dependency timeline with phase-shaded bars, anomaly badges, and follow mode.
 - **Telemetry and fleet views:** Toggle the right Telemetry rail (`t` in `swarm ui`) for token breakdowns, interactive host slot squares, and GPU/RAM/CPU readings, or press `f` in either monitor to inspect active hosts and the full Fleet.
 - **Evidence-linked history and optional local insights:** Press `h` for waits and milestones with clickable evidence links. A `✦` marks summaries from an idle local model on a trusted fleet node; recorded telemetry never requires a model, and browser generation is off by default ([Model availability](docs/operations.md#model-availability)).
+
+Above 64 agents, both monitors group work by track, manager or state. Press **z** for a flat view. Find an agent with **Ctrl K** in the browser or **/** in the terminal, then jump to its inputs or dependents. See [navigating large runs](docs/operations.md#navigating-large-runs).
+
+[![Grouped timeline and live agent tiles in the 2,000-agent browser test](docs/assets/swarm-scale.png)](docs/assets/swarm-scale.png)
+
+*The [monitor tests](CONTRIBUTING.md#testing-the-monitors-at-scale) generated these 2,000 agents locally without starting model sessions.*
 
 ## How it works
 
@@ -239,7 +245,7 @@ Requires Go 1.26+. `make build` writes `bin/swarm`; `make check` runs `gofmt`, `
 
 ## Status
 
-Pre-release (`< v1.0`). Use `swarm version --json` to check the wire protocol and read the [upgrade guide](docs/operations.md#upgrades-and-recovery) before replacing a running version. Single-machine and multi-node execution work today, while wire protocols, event logs, CLI JSON shapes, MCP schemas, and config keys remain subject to breaking changes before `v1.0`. Bug reports and questions are welcome in the issue tracker.
+Pre-release (`< v1.0`). **Start with a fresh state directory if upgrading from an unversioned event database.** Use `swarm version --json` to check the wire protocol and read the [upgrade guide](docs/operations.md#upgrades-and-recovery) before replacing a running version. Single-machine and multi-node execution work today, while wire protocols, event logs, CLI JSON shapes, MCP schemas, and config keys remain subject to breaking changes before `v1.0`. Bug reports and questions are welcome in the issue tracker.
 
 ## Documentation
 

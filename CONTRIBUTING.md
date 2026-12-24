@@ -26,7 +26,23 @@ go test ./internal/install -update
 go test ./internal/mcp -run ^TestToolsList$ -update
 ```
 
-Keep `internal/model/testdata/preview.jsonl` fixed. It exercises replay of a previously written log. If an event change breaks replay, decide how to handle existing state and document the upgrade path.
+Keep `internal/model/testdata/preview.jsonl` fixed. It exercises replay of a previously written log. For incompatible event semantics or layouts, bump `formatVersion` in `internal/store/bolt.go`, replace the fixture deliberately and update the [upgrade notes](docs/operations.md#upgrades-and-recovery).
+
+## Testing the monitors at scale
+
+The fixtures use generated work and loopback HTTP. They require no harness login or provider calls. The browser tests need Chromium or Google Chrome on `PATH` and Playwright in Python 3. Check verbose output for skips.
+
+```sh
+go test -count=1 -v ./internal/ui -run '^TestWeb(Browser|Scale)$'
+go test -count=5 -v ./internal/tui -run '^TestScalePTY$'
+go test ./internal/ui -run '^$' -bench '^BenchmarkProject$' -benchmem
+GOMAXPROCS=4 go test ./internal/server -run '^$' -bench '^BenchmarkPublish$' -benchtime=100x -count=5
+go test -v -count=1 -timeout=15m ./internal/server/httpapi -run '^TestMonitorLoad$/^1x2000$' -args -scale-soak=10m
+```
+
+The projection benchmark covers 20, 200, 2,000 and 5,000 agents. Publication measures time under the engine lock, excluding first-reader JSON encoding. The Linux PTY test measures key input through terminal output. The headless browser checks navigation and the number of mounted rows. Repeat timing runs without the race detector on an idle host.
+
+The soak starts a temporary server and prints its loopback URL. Open it during the test to inspect the dashboard. A simulated node reports running attempts, changes 25 waiting states per second and appends six logs. The test checks the changed worker in the decoded dashboard, validates run totals and samples heap, goroutines and file descriptors. Use `50x40` for many runs and `1x5000` for a larger stress test. These workloads measure monitoring and control-plane behavior. Worker startup, model inference and fleet capacity require separate measurements.
 
 ## Architecture rules
 

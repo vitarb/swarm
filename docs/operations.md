@@ -83,12 +83,13 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 
 ### Upgrades and recovery
 
-Pre-release builds can change both the network protocol and the rules for replaying stored events. The protocol number tells you whether a worker can connect. It does not guarantee that a new server can read every previous run.
+**This preview starts with a fresh state directory.** Swarm records format `1` in a new event database. The server refuses populated databases with a missing or different marker before replay. There is no migration. The wire protocol in `swarm version --json` governs worker connections separately.
 
-1. Finish or stop active work and save any deliverables you need outside Swarm. Record `swarm version --json` and the replay coverage from `swarm insights --json`.
-2. Quit clients that could restart the server. Stop the service with `systemctl --user stop swarm.service` if you installed it, or run `swarm server stop` for an on-demand server. Keep a private backup of the **whole state directory** above, the machine configuration and the working binary. The event database, Git objects and artifacts belong together.
-3. Install the new binary. Restart the service if applicable, then check `swarm nodes` and `swarm insights --json`. Compare `replay_coverage` with your baseline. Refresh harness integrations with `swarm install` and restart coding sessions that use MCP.
-4. If runs are missing, check `server.log` or `journalctl --user -u swarm.service` for the run IDs and replay errors. Preserve the current state separately before restoring the matching backup and binary with the server stopped. Restoring an older backup loses newer writes, including node enrollment and revocation changes. Recheck worker access before reconnecting the fleet.
+1. Finish active work and save any patches or results you still need. Quit CLI and MCP clients that might restart the server. Stop the old service with `systemctl --user stop swarm.service`, or use the old binary's `swarm server stop` for an on-demand server.
+2. Move the whole state directory aside privately while stopped, or point the server **and** its clients at a fresh directory with `SWARM_STATE_DIR`. A shell export only affects processes started from that shell. Configure the same path for the user service if you use one. Keep the previous binary and state together if you need to roll back.
+3. Install the matching build. Start the service if applicable and check `swarm nodes` and `swarm insights --json`. A fresh server starts with no runs, registrations or enrollment tokens. Reconnect remote clients, enroll workers again, and repeat `swarm login agy` if you used that login in the old state directory. Run `swarm install` to refresh integrations and restart MCP sessions.
+
+For databases with the current marker, check `replay_coverage` in `swarm insights --json` and look for run IDs and replay errors in `server.log` or `journalctl --user -u swarm.service`. To roll back, stop the server and restore the matching binary and whole state directory. Recheck worker access because an older copy predates any later enrollment and revocation changes.
 
 Skipped runs stay on disk outside automatic retention. They are absent from the run list and statistics. If the server can decode the events but cannot replay them, it protects the artifacts and commits they reference while expiring other runs. If even one event log cannot be read or decoded, the server suspends deletion of closed runs until it starts with readable logs. Monitor disk use while resolving the error.
 
@@ -145,7 +146,16 @@ swarm top
 
 ### Applying more than one patch
 
-For each patch, inspect the diff and checks before running `swarm apply ID SHA`. When you supply several `ID:SHA` pairs, Swarm applies them in order. Each successful patch stays in the checkout if a later one fails. With `--skip-conflicts`, it reports conflicting paths and continues. A batch `--dry-run` checks each patch against the current checkout independently, so two successful previews can still conflict with each other.
+Review the diff, checks and SHA of each result. Use `swarm apply ID SHA` for one patch. For a batch, supply `ID:SHA` pairs in the order you want them merged.
+
+```sh
+swarm apply --dry-run "parser:$parser_sha" "tests:$tests_sha"
+swarm apply --json "parser:$parser_sha" "tests:$tests_sha"
+```
+
+A dry run merges each patch into the previous preview tree without writing the checkout or recording receipts. It uses the initial checkout's file visibility. Edits between commands or changes to ignore rules can change the real result. With `--skip-conflicts`, a conflicting patch leaves the tree unchanged and the batch continues.
+
+A real batch keeps successful writes if a later patch fails. On failure, the command exits nonzero. The JSON result lists `applied`, any `skipped` conflicts and the `failed` target with its SHA, reason and relevant paths. If `failed.written` is present, the files landed but recording the receipt failed. Resolve that error and retry that target with the same SHA.
 
 `swarm apply --all-settled` selects eligible patches and their hashes automatically, omitting ancestors included in a downstream result. This bypasses the manual hash selection step. To verify a combined tree as a unit, give an integration task the upstream IDs in `from`, wait for its checks, then review and apply its single patch.
 
@@ -260,6 +270,19 @@ details. The server skips fenced code and redacted lines. It does not
 attach task prompts, check logs or repository files. It offers at most one
 observation per run every 20 seconds. Browsing Runs and inspecting history
 do not request observations.
+
+### Navigating large runs
+
+Above 64 agents, the timeline groups work by track and manager. Independent agents without either appear under their current state. Group totals include nested teams. Press **z** to switch between grouped and flat views. Search and state filters work across the run, including collapsed groups. The selection follows the agent ID through updates. A retry has a new attempt and a separate log.
+
+| Action | Web console | Terminal inside a run |
+|---|---|---|
+| Find an agent, model or node | **Ctrl K** or **⌘ K** | **/** |
+| Filter by state | Agent state menu | **s** cycles states |
+| Expand or collapse a group | Click the heading | **Space** or **Enter** on a heading |
+| Jump to parent, input or dependent | **u**, **,** or **.** | **u**, **,** or **.** |
+
+Use **a** to reach work that needs attention. A jump can reveal an agent outside your filter. The monitors identify this case so you can return to the filtered results.
 
 ### Terminal monitor
 
