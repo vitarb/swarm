@@ -287,3 +287,23 @@ func TestRunJSONIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestRunQueryIndexes(t *testing.T) {
+	s := replayScenario(t)
+	var resumed Run
+	if err := json.Unmarshal(runJSON(t, s.run), &resumed); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []*Run{s.run, &resumed} {
+		if r.CheckTask("test", "base") != r.Task("check-base") || r.CheckTask("test", "mgr") != nil {
+			t.Fatal("check lookup does not identify the checked agent")
+		}
+		qs := slices.Collect(r.QuestionsFrom("kid1"))
+		if len(qs) != 1 || qs[0].ID != "q1" || !r.Answered("q1") || r.Answered("n1") {
+			t.Fatalf("incorrect question index: %+v", qs)
+		}
+		for range r.QuestionsFrom("kid2") {
+			t.Fatal("included a non-question in the sender's questions")
+		}
+	}
+}

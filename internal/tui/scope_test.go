@@ -215,6 +215,7 @@ func checkView(version uint64, done bool) *api.RunView {
 	if done {
 		c.State = model.StateDone
 	}
+	v.Run = v.Run.Fork() // Index the hand-built check like a replayed run.
 	return v
 }
 

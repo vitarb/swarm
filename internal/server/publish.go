@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -19,12 +19,12 @@ import (
 // readers hold it without any lock.
 type snapshot struct {
 	version     uint64
-	view        []byte        // api.RunView JSON (Lead / UI callers)
-	attemptView []byte        // api.RunView JSON with Run Blackboard stripped (attempt callers)
-	events      []model.Event // the log up to this version; seq i is events[i-1]
+	run         *model.Run             // immutable folded state, shared by progress-only updates
+	view        func() ([]byte, error) // lazy JSON for Lead / UI callers
+	attemptView func() ([]byte, error) // lazy JSON with Run Blackboard stripped
+	events      []model.Event          // the log up to this version; seq i is events[i-1]
 	summary     api.RunSummary
-	asking      map[model.TaskID]bool // agents with unanswered questions for the Lead
-	changed     chan struct{}         // closed when a newer snapshot replaces this one
+	changed     chan struct{} // closed when a newer snapshot replaces this one
 }
 
 // feed is a run's current snapshot.
@@ -65,7 +65,9 @@ func (f *feeds) get(id model.RunID) *feed {
 	return f.m[id]
 }
 
-// publish marshals the run view once, bumps the version and wakes waiters.
+// publish freezes the current run view, bumps the version and wakes waiters.
+// Only readers pay for JSON encoding, once per requested version and scope,
+// after releasing the engine lock. Unobserved versions are never serialized.
 // The caller holds e.mu.
 func (e *Engine) publish(rs *runState, now time.Time) {
 	old := rs.feed.cur.Load()
@@ -80,16 +82,16 @@ func (e *Engine) publish(rs *runState, now time.Time) {
 	}
 	// Progress and generated text leave the underlying events unchanged.
 	if old == nil || old.summary.Seq != rs.run.Seq {
-		rs.facts, rs.summarySources = milestones(rs.events)
+		start := 0
+		if old != nil {
+			start = len(old.events)
+		}
+		rs.facts, rs.summarySources = rs.timeline.advance(rs.events[start:])
+		next.run = rs.run.Fork()
+	} else {
+		next.run = old.run
 	}
 	next.summarize(rs, live, old, now)
-	var memberSeen map[string]time.Time
-	if len(rs.memberSeen) > 0 {
-		memberSeen = make(map[string]time.Time, len(rs.memberSeen))
-		for k, v := range rs.memberSeen {
-			memberSeen[k] = v
-		}
-	}
 	var placements map[model.AttemptID]string
 	for _, tid := range rs.run.Order {
 		for _, a := range rs.run.Tasks[tid].Attempts {
@@ -102,40 +104,14 @@ func (e *Engine) publish(rs *runState, now time.Time) {
 		}
 	}
 	fullView := api.RunView{
-		Run: rs.run, Live: live, Phases: rs.clonePhases(), MemberSeen: memberSeen, Pending: rs.pending, Placements: placements, Fault: rs.fault, Version: next.version, Title: rs.title,
-		SummaryPending: rs.pendingSummary(), History: rs.history(), Waits: currentWaits(rs.run, rs.pending, live),
+		Run: next.run, Live: live, Phases: rs.clonePhases(), MemberSeen: maps.Clone(rs.memberSeen),
+		Pending: maps.Clone(rs.pending), Placements: placements, Fault: rs.fault, Version: next.version,
+		Title: rs.title, SummaryPending: rs.pendingSummary(), History: rs.history(),
 	}
-	view, err := json.Marshal(fullView)
-	if err != nil {
-		panic(fmt.Sprintf("server: run %s: marshal view: %v", rs.id, err))
-	}
-	next.view = view
-	next.attemptView = view
+	next.view = sync.OnceValues(func() ([]byte, error) { return encodeView(fullView, false) })
+	next.attemptView = next.view
 	if next.summary.BoardSeq > 0 {
-		boardIDs := boardMessageIDSet(rs.run.Messages)
-		redactedRun := *rs.run
-		redactedRun.BoardChangeSeq = nil
-		redactedMsgs := make([]model.Message, 0, len(rs.run.Messages))
-		for _, m := range rs.run.Messages {
-			if m.To == model.AddrBoard || isLegacyBoardPeerCopy(&m.MessagePosted, boardIDs) {
-				continue
-			}
-			redactedMsgs = append(redactedMsgs, m)
-		}
-		redactedRun.Messages = redactedMsgs
-		redactedHist := make([]api.Milestone, 0, len(fullView.History))
-		for _, m := range fullView.History {
-			if model.MessageKind(m.Kind).IsBoard() {
-				continue
-			}
-			redactedHist = append(redactedHist, m)
-		}
-		attView := fullView
-		attView.Run = &redactedRun
-		attView.History = redactedHist
-		if ab, err := json.Marshal(attView); err == nil {
-			next.attemptView = ab
-		}
+		next.attemptView = sync.OnceValues(func() ([]byte, error) { return encodeView(fullView, true) })
 	}
 	rs.feed.cur.Store(next)
 	if old == nil {
@@ -144,6 +120,29 @@ func (e *Engine) publish(rs *runState, now time.Time) {
 		close(old.changed)
 	}
 	rs.dirty, rs.live, rs.pubAt = false, false, now
+}
+
+func encodeView(v api.RunView, redact bool) ([]byte, error) {
+	v.Waits = currentWaits(v.Run, v.Pending, v.Live)
+	if redact {
+		r := *v.Run
+		r.BoardChangeSeq = nil
+		r.Messages = make([]model.Message, 0, len(v.Run.Messages))
+		for _, m := range v.Run.Messages {
+			if m.To != model.AddrBoard {
+				r.Messages = append(r.Messages, m)
+			}
+		}
+		v.Run = &r
+		history := v.History
+		v.History = nil
+		for _, m := range history {
+			if !model.MessageKind(m.Kind).IsBoard() {
+				v.History = append(v.History, m)
+			}
+		}
+	}
+	return json.Marshal(v)
 }
 
 // live gathers what the nodes last reported about the run's active attempts.
@@ -240,11 +239,10 @@ func (next *snapshot) summarize(rs *runState, live map[model.AttemptID]api.Live,
 	if len(rs.events) > 0 {
 		s.Updated = cmp.Or(rs.lastEvent(), run.Created)
 	}
-	// Reuse question membership on progress updates. A reconciler fault
+	// Reuse attention counts on progress updates. A reconciler fault
 	// can change the attention count independently of the event sequence.
 	if old != nil && old.summary.Seq == s.Seq && old.summary.Fault == s.Fault {
 		s.Attention, s.AttentionKind = old.summary.Attention, old.summary.AttentionKind
-		next.asking = old.asking
 	} else {
 		items := run.LeadAttention()
 		s.Attention = len(items)
@@ -254,44 +252,6 @@ func (next *snapshot) summarize(rs *runState, live map[model.AttemptID]api.Live,
 		if s.Fault != "" {
 			s.Attention++
 			s.AttentionKind = "fault"
-		}
-		for _, item := range items {
-			if item.Kind == model.AttnQuestion {
-				if next.asking == nil {
-					next.asking = make(map[model.TaskID]bool)
-				}
-				next.asking[item.Agent] = true
-			}
-		}
-		// Include agents with unanswered questions to any live recipient
-		// (not just the Lead) so RunSummary.Waiting matches currentWaits().
-		answered := map[string]bool{}
-		for _, m := range run.Messages {
-			if m.Kind == model.MsgAnswer {
-				answered[m.ReplyTo] = true
-			}
-		}
-		for i := range run.Messages {
-			m := &run.Messages[i]
-			if m.Kind != model.MsgQuestion || answered[m.ID] || model.IsLeadActor(m.From) {
-				continue
-			}
-			sender := model.TaskID(m.From)
-			if t := run.Tasks[sender]; t == nil || t.State.Terminal() {
-				continue
-			}
-			for _, to := range m.Recipients {
-				if model.IsLeadActor(to) {
-					continue
-				}
-				if who := run.Tasks[model.TaskID(to)]; who != nil && !who.State.Terminal() {
-					if next.asking == nil {
-						next.asking = make(map[model.TaskID]bool)
-					}
-					next.asking[sender] = true
-					break
-				}
-			}
 		}
 	}
 	usage, partial, reported := api.RunUsage(run, live)
@@ -384,10 +344,12 @@ func (e *Engine) ViewFor(ctx context.Context, run model.RunID, caller Caller, af
 	if err != nil {
 		return nil, 0, err
 	}
+	encode := s.view
 	if caller.Attempt != "" {
-		return s.attemptView, s.version, nil
+		encode = s.attemptView
 	}
-	return s.view, s.version, nil
+	data, err := encode()
+	return data, s.version, err
 }
 
 // Events returns the events after seq after, waiting like View for there to
@@ -412,10 +374,9 @@ func (e *Engine) EventsFor(ctx context.Context, run model.RunID, caller Caller, 
 		if caller.Attempt == "" {
 			resp.Events = s.events[after:]
 		} else {
-			boardIDs := boardEventIDSet(s.events)
 			filtered := make([]model.Event, 0, len(s.events)-int(after))
 			for _, ev := range s.events[after:] {
-				if mp, ok := ev.Body.(*model.MessagePosted); ok && (mp.To == model.AddrBoard || isLegacyBoardPeerCopy(mp, boardIDs)) {
+				if mp, ok := ev.Body.(*model.MessagePosted); ok && mp.To == model.AddrBoard {
 					continue
 				}
 				filtered = append(filtered, ev)
@@ -424,50 +385,6 @@ func (e *Engine) EventsFor(ctx context.Context, run model.RunID, caller Caller, 
 		}
 	}
 	return resp, nil
-}
-
-func boardMessageIDSet(msgs []model.Message) map[string]bool {
-	var ids map[string]bool
-	for i := range msgs {
-		if msgs[i].To == model.AddrBoard {
-			if ids == nil {
-				ids = map[string]bool{}
-			}
-			ids[msgs[i].ID] = true
-		}
-	}
-	return ids
-}
-
-func boardEventIDSet(events []model.Event) map[string]bool {
-	var ids map[string]bool
-	for i := range events {
-		if mp, ok := events[i].Body.(*model.MessagePosted); ok && mp.To == model.AddrBoard {
-			if ids == nil {
-				ids = map[string]bool{}
-			}
-			ids[mp.ID] = true
-		}
-	}
-	return ids
-}
-
-// isLegacyBoardPeerCopy identifies duplicate AddrPeers notes written by v6
-// NotifyPeers before attempt-scoped NotifyAttempts replaced them, ensuring
-// replayed historical v6 logs never leak board prose across isolated attempts.
-func isLegacyBoardPeerCopy(mp *model.MessagePosted, boardIDs map[string]bool) bool {
-	if mp == nil || len(boardIDs) == 0 || mp.To != model.AddrPeers || mp.Kind != model.MsgNote {
-		return false
-	}
-	if !strings.HasPrefix(mp.Body, "[") {
-		return false
-	}
-	closeIdx := strings.IndexByte(mp.Body, ']')
-	if closeIdx <= 1 {
-		return false
-	}
-	parts := strings.Fields(mp.Body[1:closeIdx])
-	return len(parts) == 2 && model.MessageKind(parts[0]).IsBoard() && boardIDs[parts[1]]
 }
 
 // await waits until ready holds for the feed's snapshot, wait elapses, ctx

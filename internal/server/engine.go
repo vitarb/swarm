@@ -92,7 +92,8 @@ type runState struct {
 	fault           string        // why the reconciler stopped on this run; cleared by its next event
 	title           *api.RunTitle // optional display wording, never part of the event log
 	titleAfter      time.Time
-	titleInputs     []string        // source of the current label or pending request
+	titleInputs     []string // source of the current label or pending request
+	timeline        milestoneLog
 	facts, insights []api.Milestone // event projection and optional, in-memory annotations
 	summarySources  []summarySource // newest first, before merging adjacent facts
 	summarySeq      uint64          // last evidence batch completed or explicitly declined
@@ -284,12 +285,7 @@ func (e *Engine) appendBatch(rs *runState, evs []model.Event) (uint64, error) {
 	if len(evs) == 0 {
 		return 0, nil
 	}
-	scratch := new(model.Run)
-	if b, err := json.Marshal(rs.run); err != nil {
-		return 0, err
-	} else if err := json.Unmarshal(b, scratch); err != nil {
-		return 0, err
-	}
+	scratch := rs.run.Fork()
 	seen := map[string]bool{} // keys the batch itself carries
 	kept := make([]model.Event, 0, len(evs))
 	for _, ev := range evs {

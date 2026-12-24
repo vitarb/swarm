@@ -36,7 +36,11 @@ func Project(v *api.RunView, now time.Time) []Agent {
 // only as Checks of the agent they check.
 func project(v *api.RunView, answers map[model.Digest]answerSummary, me, checkoutID string, now time.Time, h Hints) []Agent {
 	run := v.Run
-	var out []Agent
+	n := run.AgentTasks()
+	if n == 0 {
+		return nil
+	}
+	out := make([]Agent, 0, n)
 	for _, id := range run.Order {
 		t := run.Tasks[id]
 		if t.Spec.Kind != model.KindAgent {
@@ -198,7 +202,7 @@ func projectAgent(v *api.RunView, t *model.Task, answers map[model.Digest]answer
 			ag.Usage = &u
 		}
 	}
-	ag.Children = children(run, t.Spec.ID)
+	ag.Children = children(run, t)
 	ag.Questions = openQuestions(run, t.Spec.ID, me)
 	return ag
 }
@@ -474,18 +478,22 @@ func activity(v *api.RunView, t *model.Task, a *model.Attempt) *Activity {
 }
 
 // children counts the agents below t, at every level, by state.
-func children(run *model.Run, id model.TaskID) map[string]int {
+func children(run *model.Run, t *model.Task) map[string]int {
 	var out map[string]int
-	for _, d := range run.Descendants(id) {
-		c := run.Tasks[d]
-		if c.Spec.Kind != model.KindAgent {
-			continue
+	var count func(*model.Task)
+	count = func(parent *model.Task) {
+		for _, id := range parent.Children {
+			c := run.Tasks[id]
+			if c.Spec.Kind == model.KindAgent {
+				if out == nil {
+					out = map[string]int{}
+				}
+				out[string(c.State)]++
+			}
+			count(c)
 		}
-		if out == nil {
-			out = map[string]int{}
-		}
-		out[string(c.State)]++
 	}
+	count(t)
 	return out
 }
 
@@ -503,11 +511,11 @@ func questionFor(run *model.Run, m *model.Message, me string) bool {
 
 func openQuestions(run *model.Run, agent model.TaskID, me string) []Message {
 	var out []Message
-	for _, m := range run.Messages {
-		if m.From != string(agent) || !questionFor(run, &m, me) {
+	for m := range run.QuestionsFrom(agent) {
+		if !questionFor(run, m, me) {
 			continue
 		}
-		out = append(out, toMessage(run, m))
+		out = append(out, toMessage(run, *m))
 	}
 	return out
 }

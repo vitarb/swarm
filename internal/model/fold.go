@@ -138,11 +138,8 @@ func (r *Run) mutate(e Event) {
 	case *AttemptFinished:
 		r.finish(e, b)
 	case *MessagePosted:
-		r.messages[b.ID] = len(r.Messages)
 		r.Messages = append(r.Messages, Message{Seq: e.Seq, Time: e.Time, MessagePosted: *b})
-		if b.To == AddrBoard {
-			r.hasBoard = true
-		}
+		r.indexMessage(len(r.Messages) - 1)
 	case *IntegrationApplied:
 		rec := ApplyReceipt{
 			Seq:      e.Seq,

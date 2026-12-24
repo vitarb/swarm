@@ -12,27 +12,40 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
-// milestones replays a run in sequence order. Input pins and old winners
-// can predate the visible window by arbitrarily many events.
-func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
-	type attempt struct {
-		created *model.AttemptCreated
-		source  api.Evidence
-		node    model.NodeID
-		rev     uint64
-		lost    bool
+type historyAttempt struct {
+	created *model.AttemptCreated
+	source  api.Evidence
+	node    model.NodeID
+	rev     uint64
+	lost    bool
+}
+
+type historyBurst struct {
+	m     api.Milestone
+	first time.Time
+}
+
+// milestoneLog folds only events since the last publication. Input pins and
+// old winners can predate the visible window by arbitrarily many events.
+type milestoneLog struct {
+	attempts map[model.AttemptID]*historyAttempt
+	current  map[model.TaskID]api.Evidence
+	settled  map[model.TaskID]bool
+	specRev  map[model.TaskID]uint64
+	held     map[model.TaskID]bool
+	bursts   []historyBurst
+	sources  []summarySource
+}
+
+func (h *milestoneLog) advance(events []model.Event) ([]api.Milestone, []summarySource) {
+	if h.attempts == nil {
+		h.attempts = make(map[model.AttemptID]*historyAttempt)
+		h.current = make(map[model.TaskID]api.Evidence)
+		h.settled = make(map[model.TaskID]bool)
+		h.specRev = make(map[model.TaskID]uint64)
+		h.held = make(map[model.TaskID]bool)
 	}
-	type burst struct {
-		m     api.Milestone
-		first time.Time
-	}
-	attempts := make(map[model.AttemptID]*attempt)
-	current := make(map[model.TaskID]api.Evidence)
-	settled := make(map[model.TaskID]bool)
-	specRev := make(map[model.TaskID]uint64)
-	held := make(map[model.TaskID]bool)
-	var bursts []burst
-	var sources []summarySource
+	bursts, sources := h.bursts, h.sources
 	for _, e := range events {
 		m := api.Milestone{Seq: e.Seq, Time: e.Time}
 		switch b := e.Body.(type) {
@@ -59,15 +72,15 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 					ref.Agent = ""
 				}
 			}
-			current[s.ID] = ref
-			specRev[s.ID] = e.Seq
-			held[s.ID] = s.Hold
+			h.current[s.ID] = ref
+			h.specRev[s.ID] = e.Seq
+			h.held[s.ID] = s.Hold
 			continue
 		case *model.TaskUpdated:
-			wasHeld := held[b.Task]
-			specRev[b.Task] = e.Seq
-			held[b.Task] = b.Spec.Hold
-			ref := current[b.Task]
+			wasHeld := h.held[b.Task]
+			h.specRev[b.Task] = e.Seq
+			h.held[b.Task] = b.Spec.Hold
+			ref := h.current[b.Task]
 			m.Sources = []api.Evidence{ref}
 			if wasHeld && !b.Spec.Hold {
 				m.Kind, m.Text = "updated", historySubject(ref)+" gate released"
@@ -75,36 +88,36 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 				m.Kind, m.Text = "updated", historySubject(ref)+" updated"
 			}
 		case *model.TaskAccepted:
-			settled[b.Task] = true
-			if a := attempts[b.Attempt]; a != nil {
-				current[b.Task] = a.source
+			h.settled[b.Task] = true
+			if a := h.attempts[b.Attempt]; a != nil {
+				h.current[b.Task] = a.source
 			}
-			ref := current[b.Task]
+			ref := h.current[b.Task]
 			m.Kind, m.Sources = "accepted", []api.Evidence{ref}
 			m.Text = historySubject(ref) + " accepted"
-			if a := attempts[b.Attempt]; a != nil && a.source.Check == "" && a.source.Result != "" {
+			if a := h.attempts[b.Attempt]; a != nil && a.source.Check == "" && a.source.Result != "" {
 				sources = append(sources, summarySource{seq: e.Seq, ref: a.source, event: m.Text})
 			}
 		case *model.AttemptCreated:
-			ref := current[b.Task]
+			ref := h.current[b.Task]
 			ref.Attempt = string(b.Attempt)
-			current[b.Task] = ref
+			h.current[b.Task] = ref
 			rev := b.SpecRev
 			if rev == 0 {
-				rev = specRev[b.Task]
+				rev = h.specRev[b.Task]
 			}
-			attempts[b.Attempt] = &attempt{created: b, source: ref, rev: rev}
+			h.attempts[b.Attempt] = &historyAttempt{created: b, source: ref, rev: rev}
 			if b.Cause == model.CauseInitial || b.Cause == "" {
 				continue
 			}
 			m.Kind, m.Text = "retry", historySubject(ref)+" queued for retry"
 			m.Sources = []api.Evidence{ref}
 		case *model.AttemptPlaced:
-			attempts[b.Attempt].node = b.Node
+			h.attempts[b.Attempt].node = b.Node
 			continue
 		case *model.AttemptStarted:
-			a := attempts[b.Attempt]
-			if a.source.Check != "" || settled[a.created.Task] || a.lost {
+			a := h.attempts[b.Attempt]
+			if a.source.Check != "" || h.settled[a.created.Task] || a.lost {
 				continue
 			}
 			m.Kind, m.Node, m.Sources = "start", a.node, []api.Evidence{a.source}
@@ -112,15 +125,15 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 				m.Kind, m.Text = "handoff", historyHandoff(&m, a.created, b.Demoted)
 			}
 		case *model.AttemptLost:
-			a := attempts[b.Attempt]
+			a := h.attempts[b.Attempt]
 			a.lost = true
-			if settled[a.created.Task] {
+			if h.settled[a.created.Task] {
 				continue
 			}
 			m.Kind, m.Node, m.Sources = "lost", a.node, []api.Evidence{a.source}
 			m.Text = "Lost contact with " + historySubject(a.source)
 		case *model.AttemptFinished:
-			a := attempts[b.Attempt]
+			a := h.attempts[b.Attempt]
 			a.source.Result = string(b.Result)
 			if b.Check != nil {
 				a.source.Log = string(b.Check.Log)
@@ -129,12 +142,12 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 			// newer SpecRev or already settled. Suppress finishes from its
 			// replacement, and stops caused by cancellation.
 			task := a.created.Task
-			if settled[task] || (b.Outcome != model.OutcomeDone && current[task].Attempt != a.source.Attempt) {
+			if h.settled[task] || (b.Outcome != model.OutcomeDone && h.current[task].Attempt != a.source.Attempt) {
 				continue
 			}
-			if b.Outcome == model.OutcomeDone && a.rev == specRev[task] {
-				settled[task] = true
-				current[task] = a.source
+			if b.Outcome == model.OutcomeDone && a.rev == h.specRev[task] {
+				h.settled[task] = true
+				h.current[task] = a.source
 			} else if b.Outcome == model.OutcomeDone {
 				continue
 			}
@@ -144,8 +157,8 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 				sources = append(sources, summarySource{seq: e.Seq, ref: a.source, event: historyText(m)})
 			}
 		case *model.TaskCancelled:
-			settled[b.Task] = true
-			ref := current[b.Task]
+			h.settled[b.Task] = true
+			ref := h.current[b.Task]
 			m.Kind, m.Sources = "cancelled", []api.Evidence{ref}
 			if ref.Check != "" {
 				m.Text = historySubject(ref) + " cancelled"
@@ -200,7 +213,7 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 			}
 		case *model.IntegrationApplied:
 			for _, task := range b.Tasks {
-				m.Sources = append(m.Sources, current[task])
+				m.Sources = append(m.Sources, h.current[task])
 			}
 			m.Kind, m.Text = "applied", "Applied "+historyNames(m.Sources)
 			// The exact host and path belong in the structured receipt.
@@ -220,8 +233,9 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 		if len(bursts) == 2*api.HistoryLimit {
 			bursts = slices.Delete(bursts, 0, api.HistoryLimit)
 		}
-		bursts = append(bursts, burst{m: m, first: m.Time})
+		bursts = append(bursts, historyBurst{m: m, first: m.Time})
 	}
+	h.bursts = bursts
 	bursts = bursts[max(0, len(bursts)-api.HistoryLimit):]
 	out := make([]api.Milestone, len(bursts))
 	for i := range bursts {
@@ -229,6 +243,8 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 	}
 	for i := range out {
 		m := &out[i]
+		// The next burst or a late result must not mutate a published view.
+		m.Sources = slices.Clone(m.Sources)
 		// Link inputs and finished events to results that arrived later.
 		for j, ref := range m.Sources {
 			// Preserve message citations verbatim so MessageID is never clobbered.
@@ -239,7 +255,7 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 			if m.Kind == "handoff" && j == 0 {
 				continue
 			}
-			if a := attempts[model.AttemptID(ref.Attempt)]; a != nil {
+			if a := h.attempts[model.AttemptID(ref.Attempt)]; a != nil {
 				m.Sources[j] = a.source
 			}
 		}
@@ -247,7 +263,8 @@ func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
 	}
 	// Choose evidence before grouping. A later check must not resubmit a
 	// result, and the last few finishers in a burst are the freshest.
-	sources = slices.Clone(sources[max(0, len(sources)-api.SummaryInputLimit):])
+	h.sources = slices.Clone(sources[max(0, len(sources)-api.SummaryInputLimit):])
+	sources = slices.Clone(h.sources)
 	slices.Reverse(sources)
 	return out, sources
 }

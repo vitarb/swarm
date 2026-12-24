@@ -134,6 +134,7 @@ func (r *Run) declare(e Event, b *TaskDeclared) {
 	s := b.Spec.Clone()
 	r.Tasks[s.ID] = &Task{Spec: s, SpecRev: e.Seq, Depth: r.depth(&s), By: e.Actor, Declared: e.Time}
 	r.Order = append(r.Order, s.ID)
+	r.indexCheck(r.Tasks[s.ID])
 	if s.Parent != "" {
 		p := r.Tasks[s.Parent]
 		p.Children = append(p.Children, s.ID)

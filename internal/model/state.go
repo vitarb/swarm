@@ -272,6 +272,11 @@ type Applied struct {
 	IntegrationApplied
 }
 
+type checkKey struct {
+	agent TaskID
+	name  string
+}
+
 type boardStanding struct {
 	validity     BoardValidity
 	supersededBy string
@@ -298,6 +303,9 @@ type Run struct {
 
 	attempts   map[AttemptID]*Attempt   // index over Tasks[*].Attempts
 	messages   map[string]int           // message id -> index in Messages
+	checks     map[checkKey]*Task       // run-owned checks by input agent and check name
+	questions  map[TaskID][]int         // sender -> indexes in Messages, in posting order
+	answered   map[string]bool          // answered question IDs
 	hasBoard   bool                     // true once any AddrBoard message has been folded
 	boardState map[string]boardStanding // last folded (validity, supersededBy) per board message ID
 }

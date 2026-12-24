@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"iter"
 	"slices"
 )
 
@@ -161,14 +162,22 @@ func (r *Run) ReadyGate(t *Task) bool {
 // check task with no parent, from = [agent], for that check. It is matched
 // by what it is, so readers need no copy of the server's naming rule.
 func (r *Run) CheckTask(name string, agent TaskID) *Task {
-	for _, id := range r.Order {
-		c := r.Tasks[id]
-		if c.Spec.Kind == KindCheck && c.Spec.Check == name && c.Spec.Parent == "" &&
-			len(c.Spec.From) == 1 && c.Spec.From[0] == agent {
-			return c
-		}
+	return r.checks[checkKey{agent, name}]
+}
+
+// Check specs are immutable. Keep the first match in declaration order.
+func (r *Run) indexCheck(t *Task) {
+	s := &t.Spec
+	if s.Kind != KindCheck || s.Parent != "" || len(s.From) != 1 {
+		return
 	}
-	return nil
+	if r.checks == nil {
+		r.checks = make(map[checkKey]*Task)
+	}
+	key := checkKey{s.From[0], s.Check}
+	if r.checks[key] == nil {
+		r.checks[key] = t
+	}
 }
 
 // Descendants returns the org subtree below id, in declaration order.
@@ -776,9 +785,42 @@ func (r *Run) DeadInputHop(t *Task) (root, via TaskID) {
 	return "", ""
 }
 
+func (r *Run) indexMessage(i int) {
+	m := &r.Messages[i]
+	r.messages[m.ID] = i
+	if m.To == AddrBoard {
+		r.hasBoard = true
+	}
+	switch m.Kind {
+	case MsgQuestion:
+		if r.questions == nil {
+			r.questions = make(map[TaskID][]int)
+		}
+		id := TaskID(m.From)
+		r.questions[id] = append(r.questions[id], i)
+	case MsgAnswer:
+		if r.answered == nil {
+			r.answered = make(map[string]bool)
+		}
+		r.answered[m.ReplyTo] = true
+	}
+}
+
+// QuestionsFrom yields a task's questions in posting order. Recipients can
+// change when a member leaves, so only index the immutable sender.
+func (r *Run) QuestionsFrom(id TaskID) iter.Seq[*Message] {
+	return func(yield func(*Message) bool) {
+		for _, i := range r.questions[id] {
+			if !yield(&r.Messages[i]) {
+				return
+			}
+		}
+	}
+}
+
 // Answered reports whether an answer replies to message id.
 func (r *Run) Answered(id string) bool {
-	return slices.ContainsFunc(r.Messages, func(m Message) bool { return m.Kind == MsgAnswer && m.ReplyTo == id })
+	return r.answered[id]
 }
 
 // QuestionTarget returns the current addressee and the sequence at which the

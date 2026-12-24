@@ -17,9 +17,19 @@ func (r *Run) UnmarshalJSON(data []byte) error {
 
 func (r *Run) reindex() {
 	r.attempts = map[AttemptID]*Attempt{}
-	r.messages = map[string]int{}
+	r.messages = make(map[string]int, len(r.Messages))
+	r.checks = nil
+	r.questions = nil
+	r.answered = nil
+	r.hasBoard = false
+	r.boardState = nil
 	if r.Members == nil {
 		r.Members = map[string]*Member{}
+	}
+	for _, id := range r.Order {
+		if t := r.Tasks[id]; t != nil {
+			r.indexCheck(t)
+		}
 	}
 	for _, t := range r.Tasks {
 		for _, a := range t.Attempts {
@@ -28,11 +38,8 @@ func (r *Run) reindex() {
 			}
 		}
 	}
-	for i, m := range r.Messages {
-		r.messages[m.ID] = i
-		if m.To == AddrBoard {
-			r.hasBoard = true
-		}
+	for i := range r.Messages {
+		r.indexMessage(i)
 	}
 	// Seed the previous standings before a new event changes them.
 	r.trackBoardChanges(r.Seq)

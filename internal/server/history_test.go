@@ -13,6 +13,38 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
+func milestones(events []model.Event) ([]api.Milestone, []summarySource) {
+	var h milestoneLog
+	return h.advance(events)
+}
+
+func TestMilestonesIncremental(t *testing.T) {
+	events := historyEvents(
+		&model.TaskDeclared{Spec: model.TaskSpec{ID: "a"}},
+		&model.TaskDeclared{Spec: model.TaskSpec{ID: "b"}},
+		&model.AttemptCreated{Task: "a", Attempt: "one"},
+		&model.AttemptCreated{Task: "b", Attempt: "two"},
+		&model.AttemptStarted{Attempt: "one"},
+		&model.AttemptStarted{Attempt: "two"},
+		&model.AttemptFinished{Attempt: "one", Outcome: model.OutcomeDone, Result: dg("a")},
+		&model.AttemptFinished{Attempt: "two", Outcome: model.OutcomeDone, Result: dg("b")},
+		&model.IntegrationApplied{Tasks: []model.TaskID{"a", "b"}},
+	)
+	want, wantSources := milestones(events)
+	for i := range len(events) {
+		var h milestoneLog
+		before, beforeSources := h.advance(events[:i])
+		got, sources := h.advance(events[i:])
+		if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(sources, wantSources) {
+			t.Fatalf("history at split %d differs from replay: %+v, %+v", i, got, sources)
+		}
+		rows, src := milestones(events[:i])
+		if !reflect.DeepEqual(before, rows) || !reflect.DeepEqual(beforeSources, src) {
+			t.Fatalf("published history mutated after split %d", i)
+		}
+	}
+}
+
 func TestMilestonesHandoff(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("alpha", nodeInfo(1, 8, 16384, 8))

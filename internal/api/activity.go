@@ -28,15 +28,8 @@ func OpenQuestionTargets(run *model.Run, id model.TaskID) (toLead bool, peer str
 	if t == nil || t.State.Terminal() {
 		return false, ""
 	}
-	answered := make(map[string]bool)
-	for _, m := range run.Messages {
-		if m.Kind == model.MsgAnswer {
-			answered[m.ReplyTo] = true
-		}
-	}
-	for i := range run.Messages {
-		m := &run.Messages[i]
-		if m.Kind != model.MsgQuestion || answered[m.ID] || m.From != string(id) {
+	for m := range run.QuestionsFrom(id) {
+		if run.Answered(m.ID) {
 			continue
 		}
 		for _, to := range m.Recipients {
