@@ -1,9 +1,11 @@
 name: CI
 
-# Automatic GitHub Actions triggers are disabled to conserve private-repo
-# minutes; invoke manually via Actions -> Run workflow (or migrate to Buildkite).
 on:
+  pull_request:
+  push:
+    branches: [master]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,21 +16,28 @@ concurrency:
 
 jobs:
   check:
+    # Save private-repo minutes until publication. Always verify release tags.
+    if: github.event.repository.private == false || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: test -z "$(gofmt -l .)"
+      - run: make vet
       - run: CGO_ENABLED=1 go test -short -race ./...
-      - run: CGO_ENABLED=0 go build -trimpath -o bin/swarm ./cmd/swarm
+      - run: make build
 
   sandbox-smoke:
+    # Save private-repo minutes until publication. Always verify release tags.
+    if: github.event.repository.private == false || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -40,14 +49,19 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - name: Run real bwrap/pasta sandbox tests
+        shell: bash
         run: |
           bwrap --version
           pasta --version
           command -v aa-status >/dev/null && sudo aa-status --enabled 2>&1 || true
-          go test -v ./internal/runtime -run '^TestSandbox'
+          go test -count=1 -v ./internal/runtime -run '^TestSandbox' | tee "$RUNNER_TEMP/sandbox.log"
+          grep -q '^--- PASS: TestSandboxStdio ' "$RUNNER_TEMP/sandbox.log"
+          if grep -q '^--- SKIP: TestSandbox' "$RUNNER_TEMP/sandbox.log"; then
+            exit 1
+          fi
       - name: Build and verify doctor JSON output
         run: |
-          CGO_ENABLED=0 go build -trimpath -o bin/swarm ./cmd/swarm
+          make build
           ./bin/swarm version
           ./bin/swarm doctor --json > /tmp/doctor.json || true
           python3 -c 'import json; d=json.load(open("/tmp/doctor.json")); assert "host" in d and "harnesses" in d, d.keys()'
