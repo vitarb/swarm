@@ -6,10 +6,12 @@
 
 Specifically:
 
-- **Workspace isolation:** Every worker gets a private copy of your repository. Your checkout is modified only when you (or your Lead) explicitly run `swarm apply <id> <sha>` or `apply_patch`. Workers spawned with `read_only: true` mount `/workspace` read-only (`--ro-bind`).
+- **Workspace isolation:** Every worker gets a private copy of your repository. Your checkout is modified only when you (or your Lead) explicitly run `swarm apply <id> <sha>` or `apply_patch`. The CLI also supports [batch application](docs/operations.md#applying-more-than-one-patch), including automatic patch selection with `--all-settled`. Workers spawned with `read_only: true` mount `/workspace` read-only (`--ro-bind`).
 - **Resource caps:** Transient `systemd --user` units enforce `MemoryMax`, `CPUQuota`, `TasksMax`, and wall-clock timeouts.
-- **Network namespace:** Workers run inside `pasta` with inbound/outbound host loopback closed (`-T none`) by default, forwarding only explicitly detected local LLM ports for Pi providers.
+- **Network namespace:** Workers run inside `pasta` with inbound/outbound host loopback closed (`-T none`) by default, forwarding local model ports detected for Pi and any ports the operator adds to `[node] loopback_ports`. Workers normally have outbound network access.
 - **Credential handling:** Harness login copies are written `0600` inside each attempt's private home with OAuth refresh tokens stripped so parallel workers cannot race host token rotation. Secret values and known token patterns are scrubbed from worker logs by `internal/scrub`.
+
+**Trust the checkout before launching work.** Project configuration can run setup and check commands. Workers see tracked edits, non-ignored untracked files and any machine-configured read-only mounts. Package caches are shared and writable by default. Treat snapshots, diffs, published artifacts and state backups as private project data. Log scrubbing does not sanitize those files.
 
 ## Remote nodes and transport security
 

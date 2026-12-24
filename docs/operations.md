@@ -1,7 +1,7 @@
 # Operating swarm
 
 > [!NOTE]
-> **WIP / Pre-Release (`< v1.0`):** Swarm is actively evolving prior to `v1.0`. Wire protocols (currently protocol v5), event logs, CLI JSON shapes, MCP tool schemas, and config keys may change freely. Older runs in `events.db` that predate protocol v5 fold rules are skipped on startup (or remove `server/events.db` when starting clean).
+> **Pre-release.** Run `swarm version --json` to see the binary version and wire protocol. Read [Upgrades and recovery](#upgrades-and-recovery) before changing a running installation.
 
 Everything in swarm ships in **one static binary** (`bin/swarm`, linked on `PATH` at `~/.local/bin/swarm`). This guide is the operator's map of every running process, config layer, installed harness file, state directory, and day-to-day maintenance command.
 
@@ -81,6 +81,17 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 | `node-token` (`0600`) | Scoped per-node worker token (`swn_...`) written by `swarm node join --ticket` so joining never overwrites a local server's operator `token`. | Managed by `node join` / `node leave`. |
 | `server.log` | Structured log for `swarm server` and its embedded node. | Safe to truncate or rotate. |
 
+### Upgrades and recovery
+
+Pre-release builds can change both the network protocol and the rules for replaying stored events. The protocol number tells you whether a worker can connect. It does not guarantee that a new server can read every previous run.
+
+1. Finish or stop active work and save any deliverables you need outside Swarm. Record `swarm version --json` and the replay coverage from `swarm insights --json`.
+2. Quit clients that could restart the server. Stop the service with `systemctl --user stop swarm.service` if you installed it, or run `swarm server stop` for an on-demand server. Keep a private backup of the **whole state directory** above, the machine configuration and the working binary. The event database, Git objects and artifacts belong together.
+3. Install the new binary. Restart the service if applicable, then check `swarm nodes` and `swarm insights --json`. Compare `replay_coverage` with your baseline. Refresh harness integrations with `swarm install` and restart coding sessions that use MCP.
+4. If runs are missing, check `server.log` or `journalctl --user -u swarm.service` for the run IDs and replay errors. Preserve the current state separately before restoring the matching backup and binary with the server stopped. Restoring an older backup loses newer writes, including node enrollment and revocation changes. Recheck worker access before reconnecting the fleet.
+
+Skipped runs stay on disk outside automatic retention. They are absent from the run list and statistics. If the server can decode the events but cannot replay them, it protects the artifacts and commits they reference while expiring other runs. If even one event log cannot be read or decoded, the server suspends deletion of closed runs until it starts with readable logs. Monitor disk use while resolving the error.
+
 ### Cache directory
 `$XDG_CACHE_HOME/swarm/snapshots`, else `~/.cache/swarm/snapshots`:
 - Per-checkout bare Git snapshot caches (and `_empty.git` for `workspace: "none"` scratch runs) used to build base trees quickly without touching your `.git`. Safe to delete anytime; rebuilt automatically on next spawn.
@@ -91,7 +102,7 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 
 - **Host stack:** Linux (`x86_64` or `arm64`), `systemd --user` with cgroup v2 (`memory` and `pids` controllers delegated; `cpu` recommended), `git` >= 2.40, `bubblewrap` (`bwrap`), `passt` (`pasta`), and at least one logged-in harness CLI.
 - **Whole-host telemetry:** Each online node reads `/proc/stat`, `/proc/meminfo`, and `/proc/loadavg` on every poll so `swarm nodes`, `swarm top`, and the dashboard's Cluster card / Nodes view show total physical CPU and RAM utilization alongside swarm reservations and live cgroup memory. Scheduling remains strictly reservation-based and never overcommits memory.
-- **Local Pi providers (e.g. local `llama-server` / `vLLM` / `SGLang` / `Ollama`):** Workers run inside a `pasta` network namespace where host loopback is closed by default (`-T none`). For Pi workers whose selected provider `baseUrl` in `models.json` points to loopback (`127.0.0.1` / `localhost`), swarm automatically forwards **only that TCP port** outbound via `pasta -T <port>`.
+- **Local Pi providers (e.g. local `llama-server` / `vLLM` / `SGLang` / `Ollama`):** Workers run inside a `pasta` network namespace where host loopback is closed by default (`-T none`). For Pi workers whose selected provider `baseUrl` in `models.json` points to loopback (`127.0.0.1` / `localhost`), swarm forwards that TCP port outbound via `pasta -T <port>`. The machine setting `[node] loopback_ports` can expose additional host services to workers. Review it alongside `ro_mounts` and the shared package caches.
 - **Node-owned model aliases (`[node.harness.<h>.aliases]`):** Map logical single-segment model names (e.g. `fast = "local/fast-coder-fp8"` on a primary workstation, `fast = "local/fast-coder-q4"` on a secondary GPU, or `fast = "vllm/org/model-name"` on a cloud GPU) in each machine's `~/.config/swarm/swarm.toml`. Project roles and `spawn_flow` stay machine-agnostic (`model = "fast"`), while the server resolves and records each attempt's concrete model on `attempt.placed` for accurate concurrency caps, inference slot matching, and `swarm runs --stats`.
 - **Node scheduling priority (`[node] priority`):** Set an integer preference weight in `~/.config/swarm/swarm.toml` (or via `swarm nodes add <host> --priority N` / `swarm node join --priority N`; default `0`). Within the same inference residency tier, higher priority packs faster/free primary GPUs first before overflowing to secondary or cloud burst nodes; equal priorities preserve even load spreading.
 - **Per-model concurrency limits (`[node.model."..."]`):** Set `[node.model."<exact-selector>"] max_concurrent = N` (or key by a configured alias name) in `~/.config/swarm/swarm.toml` to cap how many active attempts of a heavy model run simultaneously on a node (e.g. `1` for DDR5-spilled experts, `4` for GPU-resident models). Waiting managers release model slots just like node and harness slots. `swarm doctor` warns if an alias target or `node.model` cap does not match any advertised local model.
@@ -130,11 +141,17 @@ swarm runs close <run-id> --force --reason "superseded"
 swarm ui
 swarm top
 
-# Upgrade a CLI linked to this checkout and refresh installed skills
-make build && ./bin/swarm install
-swarm server stop   # the next call starts the new server; connected remote nodes soft-drain and self-update automatically when idle
+```
 
-# Add, drain, revoke, or remove a remote machine
+### Applying more than one patch
+
+For each patch, inspect the diff and checks before running `swarm apply ID SHA`. When you supply several `ID:SHA` pairs, Swarm applies them in order. Each successful patch stays in the checkout if a later one fails. With `--skip-conflicts`, it reports conflicting paths and continues. A batch `--dry-run` checks each patch against the current checkout independently, so two successful previews can still conflict with each other.
+
+`swarm apply --all-settled` selects eligible patches and their hashes automatically, omitting ancestors included in a downstream result. This bypasses the manual hash selection step. To verify a combined tree as a unit, give an integration task the upstream IDs in `from`, wait for its checks, then review and apply its single patch.
+
+### Add, drain, revoke, or remove a remote machine
+
+```sh
 swarm nodes add <user@host>                      # one-command SSH push (streams server-matched binary + single-use ticket over stdin)
 swarm nodes add --listen <vpn-ip>:8743           # pull mode (prints a short-lived ticket command for NAT/cloud-init/no-SSH)
 swarm nodes add --url https://swarm.example.com  # pull mode behind Caddy / Tailscale Serve / Nginx HTTPS proxy
@@ -147,8 +164,6 @@ swarm node leave                                 # on the idle extra host, remov
 Join tickets (`swj_...`) live in server memory only and are invalidated when `swarm server` restarts. Existing node IDs cannot be silently overwritten during enrollment unless `--replace` is set on the ticket; `swarm nodes revoke <node>` revokes per-node scoped tokens (`swn_...`) and refuses shared-token or embedded nodes rather than reporting misleading success.
 
 For heterogeneous fleets (e.g., an `arm64` worker joining an `amd64` server), place cross-built binaries at `$XDG_STATE_HOME/swarm/server/binaries/swarm-<os>-<arch>` on the server (Go buildinfo `cmd/swarm` package/OS/arch/VCS metadata is verified before serving; when VCS metadata is absent, accompany it with a SHA-bound `.version` sidecar containing `<version> <sha256>`). `GET /v1/binary?os=&arch=` serves them automatically for both onboarding and self-updates. Set `[node] auto_update = false` on any node that should stay pinned: it never self-updates (even across protocol changes), shows as `outdated` in `swarm nodes` and Fleet while online on the same protocol, and logs manual upgrade guidance (appearing offline) if the server advances to a newer protocol.
-
-**Downgrading / rolling back:** Per-node credentials live in `server/node_tokens.json` rather than `events.db`, so rolling back the executable preserves run history. Before rolling back to a release that predates this schema, remove explicit `[server] require_auth` and `[node] auto_update` keys from `~/.config/swarm/swarm.toml`, switch any `https://` `[client] server` URLs back to `http://` over a VPN/LAN listener, disable forwarded ingress to loopback, and re-enroll ticket-joined workers with the cluster token if needed.
 
 A join timeout exits nonzero. The installed service keeps trying, so check
 `swarm nodes` and `journalctl --user -u swarm-node.service`. Known nodes and

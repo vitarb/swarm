@@ -1,7 +1,7 @@
 # swarm architecture
 
 > [!NOTE]
-> **WIP / Pre-Release (`< v1.0`):** Swarm is actively evolving prior to `v1.0`. Wire protocols (currently protocol v6), event fold rules, CLI JSON, MCP schemas, and config keys may change freely.
+> **WIP / Pre-Release (`< v1.0`):** Swarm is actively evolving prior to `v1.0`. Wire protocols (see `swarm version --json`), event fold rules, CLI JSON, MCP schemas, and config keys may change freely.
 
 This document describes the design implemented in this repository. Change the document and the code together.
 
@@ -302,8 +302,8 @@ are for observation only. Scheduling still uses reservations.
 - **Capacity.** Respect per-node `max_tasks`, per-run `max_parallel`, global `[server.harness.<h>] max_concurrent`, per-node `[node.harness.<h>] max_concurrent`, and per-node resolved-model `[node.model."<m>"] max_concurrent` (`NodeInfo.ModelLimits`). All caps default to `0` (unlimited). Waiting attempts hold only memory and release node, harness, and model slots. Active attempts are charged against `t.SpecAt(a.SpecRev)` and `a.ResolvedModel(spec)`.
 - **Retries go elsewhere.** A retry is not placed on a node where the task was already lost or failed for the node's own reasons while another node could take it; it waits for that node, even a busy one. Only when every such node has failed it may it go back.
 - **Rank:** prefer inference residency tier (`ready` with free slot > resident/loading/unprobed > `sleeping`), then `[node] priority` (higher first, default `0`), then `from` locality, lowest load, and node ID.
-- **Fairness:** first-declared first, per-run cap, backfill. A task that fits nowhere shows its reason, and a declaration that no registered machine could take even when idle (harness not ready anywhere, a label nobody has, more CPU or memory than the largest machine) is refused at once with the reason and what would work. A machine that is offline for the moment still counts, and while no machine is online at all the task is accepted and waits.
-- **Reconciler rules:** start tasks whose dependencies are done; run every check of the run after each successful agent task (`required` only decides whether a failure blocks applying); retry automatically only on `lost` or infrastructure failure, within a budget; a harness that cannot be prepared on a node (an expired login, say) is retried only when another node could take the task, so on one machine it fails once with the reason; cancel sibling attempts when one finishes `done`.
+- **Fairness:** Older declarations take priority. Among tasks declared at the same time, those with more unfinished downstream dependents go first. The scheduler respects per-run limits and backfills spare capacity. A task that fits nowhere shows its reason, and a declaration that no registered machine could take even when idle (harness not ready anywhere, a label nobody has, more CPU or memory than the largest machine) is refused at once with the reason and what would work. A machine that is offline for the moment still counts, and while no machine is online at all the task is accepted and waits.
+- **Reconciler rules:** start tasks whose dependencies are done; run configured checks after successful writable repository tasks unless `skip_checks` is set (`required` only decides whether a failure blocks applying); retry automatically only on `lost` or infrastructure failure, within a budget; a harness that cannot be prepared on a node (an expired login, say) is retried only when another node could take the task, so on one machine it fails once with the reason; cancel sibling attempts when one finishes `done`.
 - **Several results.** Results stack: each apply is a 3-way merge against the run base, so they are applied one after another. An agent started `from` others carries their work in its tree, so applying it lands theirs too and records them as applied; its checks ran on exactly that combined tree. That is how a combination is verified and approved with one hash, with no further mechanism.
 
 ### Server internals
@@ -314,7 +314,7 @@ are for observation only. Scheduling still uses reservations.
 
 1. *Close.* In a closed run, cancel every non-terminal task.
 2. *Cascade.* For every terminal task, cancel its non-terminal descendants. For every cancelled task, cancel the non-terminal tasks that name it in `from` or `ref`: they could never start. A task whose dependency merely failed stays blocked, because the dependency can be retried.
-3. *Checks.* For every `done` agent task and every check of the run, declare a run-owned check task (`from = [task]`, no parent) unless it exists. Ids are `check.<name>.<task>`, shortened with a hash when too long.
+3. *Checks.* For each eligible `done` agent task and each check of the run, declare a run-owned check task (`from = [task]`, no parent) unless it exists. Ids are `check.<name>.<task>`, shortened with a hash when too long.
 4. *Lost.* Mark an attempt lost when its node has not acknowledged the assignment within 3 min, when its node's lease has been expired for 10 min, or when its node no longer reports it (after acknowledging it, or after coming back with a new epoch). A lost attempt holds capacity only while a live node reports it. Only the current, uncancelled attempt can direct children or send messages. A lost attempt that cannot be replaced, because the task has used `policy.max_attempts`, is finished as `failed` with error code `lost`, so whoever waits for the task gets an answer.
 5. *Not needed.* Finish as `stopped` ("never started") a `created` attempt whose task is no longer pending: it was cancelled while waiting, or another attempt won. Otherwise the run could never close.
 6. *Unschedulable.* Finish a `created` attempt as `failed`/`unschedulable` when it has been starved for `policy.pending_timeout_seconds` without a break: no attempt that is actually running (not waiting) holds capacity on any node that could take it. A busy cluster never times a task out, and neither does a node that drops out for a moment; a cluster where nothing can ever free up does. The clock is kept in memory and starts again after a server restart.
@@ -349,7 +349,7 @@ telemetry gives no preference. Inventory still determines eligibility.
 
 **Access.** Direct loopback calls from the same machine need no token by default (`[server] require_auth = false`), guarded against cross-site browser requests and bypassed whenever `Forwarded`/`X-Forwarded-*` proxy headers are present or a credential is explicitly presented. Any presented bearer token or cookie is evaluated strictly with no loopback fallback. Remote operator clients and dashboards present the server's operator token (`<state>/token`). Remote workers enroll via short-lived in-memory join tickets (`swj_...`) exchanged at `POST /v1/join` for per-node scoped tokens (`swn_...`, stored in `<state>/node-token` on the worker and hashed in `server/node_tokens.json` on the server) restricted strictly to that node's own node and attempt routes. Attempt-scoped calls (`Swarm-Attempt`) are centrally denied on operator-only routes and dashboard endpoints regardless of the underlying credential. Set `[server] require_auth = true` when exposing loopback over `ssh -R` tunnels or header-stripping proxies.
 
-**Restart.** The server folds every run from the store; a run that no longer folds is logged and skipped, its events left in place, so one bad run never keeps the server down. Nodes re-register and report what they hold. For skipped runs the server preserves node spools and asks uploads to retry. Missing reports for loaded runs follow the lost rule.
+**Restart.** The server folds every run from the store; a run that no longer folds is logged and skipped, its events left in place, so one bad run never keeps the server down. Nodes re-register and report what they hold. For skipped runs the server preserves node spools and asks uploads to retry. Retention protects shared objects named by decoded events. Unreadable logs suspend closed-run deletion until a clean restart. See [upgrades and recovery](operations.md#upgrades-and-recovery). Missing reports for loaded runs follow the lost rule.
 
 ## Configuration
 
@@ -385,19 +385,19 @@ Where behaviour is a pure function of inputs (stream drivers, scrubber vectors, 
 - TLS and per-user auth, more than one server, a second node daemon, microVM or container runtimes, an external database or message broker, a plugin API, a workflow DSL, server-side hook execution, SSH dispatch.
 - Message channels and per-task read or message scopes: budgets cover the real risk, which is cost.
 - An in-sandbox MCP mode: the CLI over the socket works in every harness today; MCP can point at the same socket later.
-- Children building on a parent's unfinished workspace, `diff --live`, run-wide live `/share`, `copy` dependency mode.
-- A separate combined apply of several results: results stack, and an agent started `from` several already gives one verified result.
+- Children building on a parent's unfinished workspace, run-wide live `/share`, `copy` dependency mode.
+- Atomic transactions over several independent patches. [Batch apply](operations.md#applying-more-than-one-patch) processes them sequentially.
 
 ## Known caveats
 
 - **Organizations multiply spend.** Delegation is off unless a spawn grants it (`max_children`); the default `max_depth = 3` supports root → sub-lead → leaf organizations inside one Run bounded by `1 + k + k^2 <= max_tasks` (`max_tasks = 64` by default). Depth-3 leaves see `effective_child_allowance = 0` and receive no delegation instructions.
 - **Harness logins are per node.** AgY needs systemd ≥ 256 on each node; whether subscription logins may be used on several machines is a vendor-terms question for the operator.
 
-## Protocol v5 Summary: Peer Co-Leads on Shared Repo Runs
+## Peer leads on shared repository runs
 
-Multiple interactive sessions working on concurrent features in the same repository coordinate inside one shared Run instead of spawning competing mini-swarms. Protocol v5 makes this the natural model:
+Multiple interactive sessions can coordinate work in one shared run across worktrees of the same repository.
 
 1. **Peer members, no authz wall.** Every verified joined member (`actor = "lead:<name>"`) can direct the run: declare and update tasks, release gates, message, and apply patches. `Member.Status` is informational only — `active` (default) or `planning`, the latter identifying peers whose ready held gates can wake active members. Attempt-token authorization, member identity binding, revision checks (`expected_rev`, cross-member releases via `Task.UpdatedBy`), and checkout-scoped patch receipts remain enforced; there is no planner role or promotion ceremony.
 2. **Proposed gates.** A ready gate carries `proposed_by` naming its declaring actor when that differs from the primary, so releases attribute authorship; inspecting `prompt` and passing `expected_rev` still guard cross-member releases.
-3. **Per-turn delta hooks.** `swarm install` registers state-delta hooks at turn boundaries — AgY `PreInvocation`, Claude Code `UserPromptSubmit`, Pi `before_agent_start` — so active-run context (open runs, members with status/scope, overlaps, peer updates) stays fresh without a daemon or manual polling.
+3. **Per-turn delta hooks.** `swarm install` registers state-delta hooks at turn boundaries — AgY `PreInvocation`, Claude Code and Codex `UserPromptSubmit`, Pi `before_agent_start` — so active-run context (open runs, members with status/scope, overlaps, peer updates) stays fresh without a daemon or manual polling.
 4. **Natural `RepoKey` auto-attach.** Joining is lazy and optional: a spawn whose `RepoKey` matches exactly one open run attaches to it (uploading a checkpoint when the tree diverges) and returns overlap warnings; multiple open matches require an explicit run or `new_run: true` for an independent run. Explicit `join_run(focus, scope, status?)` / `swarm join` remains for surfacing plans with zero workers spawned.
