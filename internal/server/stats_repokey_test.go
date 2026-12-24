@@ -113,3 +113,61 @@ func TestStatsCanonicalRepoKeyGroupingAndAliasResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestStatsFilteredByRunEconomicsAndTiming(t *testing.T) {
+	h := newHarness(t)
+	info := nodeInfo(1, 8, 16384, 8)
+	info.Harnesses["pi"] = api.HarnessStatus{Installed: true, Ready: true, Models: []string{"muse-local/muse"}}
+	info.Harnesses["codex"] = api.HarnessStatus{Installed: true, Ready: true, Models: []string{"gpt-6.2-sol"}}
+	n := h.node("n1", info)
+
+	spec := testSpec()
+	spec.Repo = "turbogoat"
+	runID := h.run(spec)
+	artReq := agentReq("art")
+	artReq.Harness = "pi"
+	artReq.Model = "muse-local/muse"
+	simReq := agentReq("sim")
+	simReq.Harness = "codex"
+	simReq.Model = "gpt-6.2-sol"
+	h.declare(runID, Caller{}, artReq, simReq)
+
+	// Simulate 10s queue wait before start.
+	h.advance(10 * time.Second)
+	artAtt := h.attempt(runID, "art")
+	simAtt := h.attempt(runID, "sim")
+	n.start(artAtt.ID)
+	n.start(simAtt.ID)
+
+	h.advance(30 * time.Second)
+	inArt, inSim := int64(300_000), int64(200_000)
+	n.finish(artAtt.ID, model.AttemptFinished{
+		Outcome: model.OutcomeDone,
+		Metrics: model.Metrics{DurationMS: 30_000},
+		Usage:   model.Usage{InputTokens: &inArt},
+	})
+	n.finish(simAtt.ID, model.AttemptFinished{
+		Outcome: model.OutcomeDone,
+		Metrics: model.Metrics{DurationMS: 30_000},
+		Usage:   model.Usage{InputTokens: &inSim},
+	})
+
+	// Simulate 20s lead integration tail before closing the run.
+	h.advance(20 * time.Second)
+	if _, err := h.e.CloseRun(runID, Caller{}, api.CloseRunRequest{Reason: "done"}); err != nil {
+		t.Fatal(err)
+	}
+
+	st := h.e.StatsFiltered("", string(runID), time.Time{})
+	sm := st.Summary
+	if st.Run != string(runID) || sm.Runs != 1 || sm.LocalAttempts != 1 || sm.LocalTokens != 300_000 ||
+		sm.CloudAttempts != 1 || sm.CloudTokens != 200_000 {
+		t.Fatalf("unexpected economics summary: %+v", sm)
+	}
+	if sm.QueueWaitMedSeconds != 10 || sm.QueueWaitMaxSeconds != 10 || sm.QueueWaitSumSeconds != 20 {
+		t.Fatalf("unexpected queue waits: med=%.1f max=%.1f sum=%.1f", sm.QueueWaitMedSeconds, sm.QueueWaitMaxSeconds, sm.QueueWaitSumSeconds)
+	}
+	if sm.WorkerSpanSeconds != 40 || sm.WallSeconds != 60 || sm.LeadTailSeconds != 20 {
+		t.Fatalf("unexpected wall/worker/tail: wall=%.1f workers=%.1f tail=%.1f", sm.WallSeconds, sm.WorkerSpanSeconds, sm.LeadTailSeconds)
+	}
+}

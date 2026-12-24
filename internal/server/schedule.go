@@ -406,9 +406,16 @@ func classifyCandidateAvailability(c candidate, w Want, ld *load) (avail, why st
 	return "busy", "capacity full"
 }
 
-// older orders wants by task declaration, the fairness rule across runs.
+// older orders wants by task declaration (the fairness rule across runs),
+// prioritizing critical-path tasks with more downstream dependents ahead of
+// leaf tasks within the same declaration timestamp, then declaration order.
 func older(a, b Want) int {
-	return cmp.Or(a.Declared.Compare(b.Declared), cmp.Compare(a.Run, b.Run), cmp.Compare(a.Order, b.Order))
+	return cmp.Or(
+		a.Declared.Compare(b.Declared),
+		cmp.Compare(b.Dependents, a.Dependents),
+		cmp.Compare(a.Run, b.Run),
+		cmp.Compare(a.Order, b.Order),
+	)
 }
 
 // untried returns the feasible nodes where no earlier attempt of the task was

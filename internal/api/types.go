@@ -781,7 +781,8 @@ type StatsRow struct {
 	TokensReported int     `json:"tokens_reported"`
 }
 
-// StatsSummary holds run-level topology, recovery, and Run Blackboard metrics.
+// StatsSummary holds run-level topology, recovery, economics, timing, and Run
+// Blackboard metrics.
 type StatsSummary struct {
 	Runs                  int            `json:"runs"`
 	Agents                int            `json:"agents"`
@@ -792,6 +793,17 @@ type StatsSummary struct {
 	Gates                 int            `json:"gates"`
 	AcceptedPartial       int            `json:"accepted_partial"`
 	Demotions             int            `json:"demotions"`
+	AppliedTasks          int            `json:"applied_tasks,omitempty"`
+	LocalAttempts         int            `json:"local_attempts,omitempty"`
+	LocalTokens           int64          `json:"local_tokens,omitempty"`
+	CloudAttempts         int            `json:"cloud_attempts,omitempty"`
+	CloudTokens           int64          `json:"cloud_tokens,omitempty"`
+	QueueWaitMedSeconds   float64        `json:"queue_wait_med_seconds,omitempty"`
+	QueueWaitMaxSeconds   float64        `json:"queue_wait_max_seconds,omitempty"`
+	QueueWaitSumSeconds   float64        `json:"queue_wait_sum_seconds,omitempty"`
+	WallSeconds           float64        `json:"wall_seconds,omitempty"`
+	WorkerSpanSeconds     float64        `json:"worker_span_seconds,omitempty"`
+	LeadTailSeconds       float64        `json:"lead_tail_seconds,omitempty"`
 	BoardPosts            int            `json:"board_posts,omitempty"`
 	BoardWarnings         int            `json:"board_warnings,omitempty"`
 	BoardDecisions        int            `json:"board_decisions,omitempty"`
@@ -810,6 +822,7 @@ type StatsSummary struct {
 
 // StatsResponse is returned by GET /v1/stats.
 type StatsResponse struct {
+	Run     string       `json:"run,omitempty"`
 	Repo    string       `json:"repo,omitempty"`
 	Since   time.Time    `json:"since,omitzero"`
 	Summary StatsSummary `json:"summary"`

@@ -450,3 +450,44 @@ func TestWarmPreferenceAccountsForBatchAndExistingAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestCriticalPathDependentsPrioritizedWithinBatch(t *testing.T) {
+	// Within the same declaration batch (same Declared timestamp), tasks with
+	// more downstream dependents must place ahead of earlier-ordered leaf tasks.
+	leaf := wantWith("leaf", func(w *Want) { w.Order = 0; w.Dependents = 0 })
+	mid := wantWith("mid", func(w *Want) { w.Order = 1; w.Dependents = 1 })
+	crit := wantWith("crit", func(w *Want) { w.Order = 2; w.Dependents = 3 })
+	p := Place([]Want{leaf, mid, crit}, nil, []Offer{offer("n1", 4, 8192, 2)}, nil)
+	if len(p.Placed) != 2 || p.Placed[0].Attempt != "crit" || p.Placed[1].Attempt != "mid" {
+		t.Fatalf("expected critical-path tasks placed first, got %+v", p.Placed)
+	}
+	if _, ok := p.Missed["leaf"]; !ok {
+		t.Fatalf("expected leaf task to wait when slots are full, missed=%+v", p.Missed)
+	}
+
+	// Cross-run fairness: an older declaration still beats a newer high-dependent task.
+	oldRunLeaf := wantWith("old-leaf", func(w *Want) { w.Run = "r1"; w.Declared = t0; w.Dependents = 0 })
+	newRunCrit := wantWith("new-crit", func(w *Want) { w.Run = "r2"; w.Declared = t0.Add(time.Second); w.Dependents = 5 })
+	p2 := Place([]Want{newRunCrit, oldRunLeaf}, nil, []Offer{offer("n1", 4, 8192, 1)}, nil)
+	if len(p2.Placed) != 1 || p2.Placed[0].Attempt != "old-leaf" {
+		t.Fatalf("older run must retain cross-run fairness, got %+v", p2.Placed)
+	}
+
+	// Verify downstreamDependentCounts computes transitive non-terminal dependents.
+	run := &model.Run{
+		ID:     "r1",
+		Status: model.StatusOpen,
+		Order:  []model.TaskID{"leaf", "core", "mid", "final", "done-dep"},
+		Tasks: map[model.TaskID]*model.Task{
+			"leaf":     {Spec: model.TaskSpec{ID: "leaf"}, State: model.StatePending},
+			"core":     {Spec: model.TaskSpec{ID: "core"}, State: model.StatePending},
+			"mid":      {Spec: model.TaskSpec{ID: "mid", From: []model.TaskID{"core"}}, State: model.StateBlocked},
+			"final":    {Spec: model.TaskSpec{ID: "final", Ref: []model.TaskID{"mid"}}, State: model.StateBlocked},
+			"done-dep": {Spec: model.TaskSpec{ID: "done-dep", From: []model.TaskID{"leaf"}}, State: model.StateDone},
+		},
+	}
+	deps := downstreamDependentCounts(run)
+	if deps["core"] != 2 || deps["mid"] != 1 || deps["leaf"] != 0 {
+		t.Fatalf("downstreamDependentCounts = %+v, want core=2 mid=1 leaf=0", deps)
+	}
+}

@@ -4,6 +4,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
 )
 
 func TestSpawnFlowResourcesPrecedenceAndStructuralAcceptPrompt(t *testing.T) {
@@ -232,5 +235,98 @@ func TestFormatDiffStat(t *testing.T) {
 	partial := formatDiffStat(patch, true, 9999)
 	if !strings.Contains(partial, "(partial: computed from truncated live diff,") || !strings.Contains(partial, "of 9999 bytes)") {
 		t.Fatalf("partial live diffstat missing truncation caveat:\n%s", partial)
+	}
+}
+
+func TestBatchCapacityWarnings(t *testing.T) {
+	free4 := 4
+	busy0 := 0
+	nodes := []api.NodeView{{
+		ID:    "anton",
+		State: api.NodeReady,
+		Info: api.NodeInfo{
+			Harnesses:     map[string]api.HarnessStatus{"pi": {Installed: true, Ready: true, Models: []string{"muse-local/muse"}}},
+			ModelTopology: map[string]api.ModelTopology{"muse-local/muse": {Slots: []string{"0"}}},
+		},
+	}}
+	econ := &api.EconomicsResponse{
+		Candidates: []api.CandidateEconomics{{
+			Node:     "anton",
+			Harness:  "pi",
+			Model:    "muse-local/muse",
+			Locality: "local",
+			Capacity: api.CandidateCapacity{
+				InferenceState:     api.ModelReady,
+				InferenceSlots:     4,
+				InferenceBusy:      &busy0,
+				EffectiveFreeSlots: &free4,
+			},
+		}},
+	}
+	specs := make([]model.TaskSpec, 6)
+	for i := range specs {
+		specs[i] = model.TaskSpec{
+			ID:      model.TaskID("art" + string(rune('a'+i))),
+			Kind:    model.KindAgent,
+			Harness: "pi",
+			Model:   "muse-local/muse",
+		}
+	}
+	// Hold one and make one dependent -> only 4 concurrent ready root tasks, fitting 4 slots.
+	specs[4].Hold = true
+	specs[5].From = []model.TaskID{"arta"}
+	if got := batchCapacityWarnings(specs, nodes, econ); len(got) != 0 {
+		t.Fatalf("4 ready tasks on 4 free slots should not warn, got %v", got)
+	}
+	// Make all 6 concurrent ready root tasks -> exceeds 4 free slots (~2 waves).
+	specs[4].Hold = false
+	specs[5].From = nil
+	got := batchCapacityWarnings(specs, nodes, econ)
+	if len(got) != 1 || !strings.Contains(got[0], "6 concurrent ready task(s) exceed 4 bounded warm local free slot(s)") || !strings.Contains(got[0], "~2 waves") {
+		t.Fatalf("unexpected batchCapacityWarnings: %v", got)
+	}
+}
+
+func TestApplyBatchAllSettledDedupAndSkipConflicts(t *testing.T) {
+	e := newEnv(t, map[string]string{"shared.txt": "base\n"})
+	e.startNode("n1")
+	lead := openWorktree(e, e.repo, "lead-batch-apply")
+
+	batch, err := lead.SpawnBatch(e.ctx, SpawnBatchRequest{
+		Tasks: []BatchTaskSpec{
+			{ID: "a1", Harness: "fake", Task: "FAKE_WRITE:a.txt:from-a1\nFAKE_RESULT:ok"},
+			{ID: "a2", Harness: "fake", From: []string{"a1"}, Task: "FAKE_WRITE:b.txt:from-a2\nFAKE_RESULT:ok"},
+			{ID: "c1", Harness: "fake", Task: "FAKE_WRITE:shared.txt:branch-1\nFAKE_RESULT:ok"},
+			{ID: "c2", Harness: "fake", Task: "FAKE_WRITE:shared.txt:branch-2\nFAKE_RESULT:ok"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SpawnBatch: %v", err)
+	}
+	if w, err := lead.Wait(e.ctx, WaitRequest{All: true, TimeoutSeconds: 30}); err != nil || w.TimedOut {
+		t.Fatalf("Wait: %+v (%v)", w, err)
+	}
+
+	// AllSettled with SkipConflicts:
+	// - a1 is superseded by a2 (From: ["a1"]) and skipped from direct apply (landed via a2.Includes)
+	// - c1 lands cleanly on shared.txt
+	// - c2 conflicts on shared.txt and is recorded in Skipped instead of aborting!
+	res, err := lead.ApplyBatch(e.ctx, ApplyBatchRequest{
+		Run:           batch.Run,
+		AllSettled:    true,
+		SkipConflicts: true,
+	})
+	if err != nil {
+		t.Fatalf("ApplyBatch: %v", err)
+	}
+	if len(res.Applied) != 2 || len(res.Skipped) != 1 {
+		t.Fatalf("ApplyBatch = applied %d skipped %d, want 2 applied (a2, c1) and 1 skipped (c2): %+v",
+			len(res.Applied), len(res.Skipped), res)
+	}
+	if res.Applied[0].ID != "a2" || len(res.Applied[0].Result.Includes) != 1 || res.Applied[0].Result.Includes[0] != "a1" {
+		t.Fatalf("expected a2 to include a1, got %+v", res.Applied[0])
+	}
+	if res.Applied[1].ID != "c1" || res.Skipped[0].ID != "c2" {
+		t.Fatalf("expected c1 applied and c2 skipped, got applied=%+v skipped=%+v", res.Applied, res.Skipped)
 	}
 }

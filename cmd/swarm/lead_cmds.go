@@ -1272,9 +1272,90 @@ func runApply(c *cli, args []string) int {
 	runID := fs.String("run", "", "target run id (disambiguate an agent id across runs)")
 	fs.BoolVar(&r.DryRun, "dry-run", false, "say what would change; write nothing")
 	fs.BoolVar(&r.Force, "force", false, "bypass pending/failing required checks or apply a reviewed partial patch from a terminal non-done agent")
-	pos, code, ok := c.parseMixed(fs, args, 1, 2)
+	allSettled := fs.Bool("all-settled", false, "apply every unapplied settled agent patch in the run (skipping ancestors covered by downstream merges)")
+	skipConflicts := fs.Bool("skip-conflicts", false, "with --all-settled or ID:SHA batch args: skip conflicting patches and continue applying remaining clean ones")
+	pos, code, ok := c.parseMixed(fs, args, 0, -1)
 	if !ok {
 		return code
+	}
+
+	isBatchPairs := len(pos) > 0
+	for _, p := range pos {
+		if !strings.Contains(p, ":") {
+			isBatchPairs = false
+			break
+		}
+	}
+
+	if *allSettled || isBatchPairs {
+		if *allSettled && len(pos) > 0 {
+			fmt.Fprintln(c.stderr, "swarm apply: --all-settled does not take positional arguments")
+			return exitUsage
+		}
+		breq := client.ApplyBatchRequest{
+			Run:           *runID,
+			AllSettled:    *allSettled,
+			DryRun:        r.DryRun,
+			Force:         r.Force,
+			SkipConflicts: *skipConflicts,
+		}
+		if isBatchPairs {
+			for _, p := range pos {
+				id, sha, ok := strings.Cut(p, ":")
+				if !ok || strings.TrimSpace(id) == "" || strings.TrimSpace(sha) == "" {
+					fmt.Fprintf(c.stderr, "swarm apply: invalid batch target %q; use ID:SHA\n", p)
+					return exitUsage
+				}
+				breq.Targets = append(breq.Targets, client.ApplyTarget{ID: id, ExpectedSHA: sha})
+			}
+		}
+		ctx, s, done, err := c.lead(lf)
+		if err != nil {
+			return c.fail(err)
+		}
+		defer done()
+		bres, err := s.ApplyBatch(ctx, breq)
+		if err != nil {
+			return c.fail(err)
+		}
+		if lf.json {
+			return c.emit(bres)
+		}
+		verb := "applied"
+		if bres.DryRun {
+			verb = "would apply"
+		}
+		if len(bres.Applied) == 0 && len(bres.Skipped) == 0 {
+			fmt.Fprintln(c.stdout, "no unapplied settled patches")
+			return exitOK
+		}
+		for _, item := range bres.Applied {
+			if item.Result.Note != "" {
+				fmt.Fprintf(c.stdout, "%s %s (sha %s): %s\n", verb, item.ID, short(item.Result.SHA), item.Result.Note)
+			} else {
+				fmt.Fprintf(c.stdout, "%s %s (sha %s): %s\n", verb, item.ID, short(item.Result.SHA), plural(len(item.Result.Paths), "path"))
+			}
+			for _, p := range item.Result.Paths {
+				fmt.Fprintln(c.stdout, "  "+p)
+			}
+			if len(item.Result.Includes) > 0 {
+				fmt.Fprintf(c.stdout, "  with: %s\n", strings.Join(item.Result.Includes, ", "))
+			}
+		}
+		for _, sk := range bres.Skipped {
+			fmt.Fprintf(c.stdout, "skipped conflict %s (sha %s): %s\n", sk.ID, short(sk.SHA), strings.Join(sk.Paths, ", "))
+		}
+		fmt.Fprintf(c.stdout, "summary: %s %d patch(es), skipped %d conflict(s)\n", verb, len(bres.Applied), len(bres.Skipped))
+		return exitOK
+	}
+
+	if *skipConflicts {
+		fmt.Fprintln(c.stderr, "swarm apply: --skip-conflicts requires --all-settled or ID:SHA batch arguments")
+		return exitUsage
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		fmt.Fprintln(c.stderr, "swarm apply: give ID [SHA], ID:SHA..., or --all-settled")
+		return exitUsage
 	}
 	targetID, err := client.TargetID(pos[0], *runID)
 	if err != nil {

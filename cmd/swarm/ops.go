@@ -25,12 +25,13 @@ func runRuns(c *cli, args []string) int {
 	all := fs.Bool("all", false, "every run on the server, not only this session's")
 	stats := fs.Bool("stats", false, "show attempt-attributed reliability, duration and token telemetry")
 	repoFilter := fs.String("repo", "", "filter --stats to one repo (canonical key, display label, or worktree name)")
+	runFilter := fs.String("run", "", "filter --stats to one run id")
 	sinceFlag := fs.String("since", "", "filter --stats to runs created since a duration (e.g. 7d, 24h) or RFC3339/YYYY-MM-DD date")
 	if _, code, ok := c.parseMixed(fs, args, 0, 0); !ok {
 		return code
 	}
-	if !*stats && (*repoFilter != "" || *sinceFlag != "") {
-		fmt.Fprintln(c.stderr, "swarm runs: --repo and --since require --stats")
+	if !*stats && (*repoFilter != "" || *runFilter != "" || *sinceFlag != "") {
+		fmt.Fprintln(c.stderr, "swarm runs: --repo, --run, and --since require --stats")
 		return exitUsage
 	}
 	ctx, s, done, err := c.lead(lf)
@@ -48,7 +49,7 @@ func runRuns(c *cli, args []string) int {
 				return exitUsage
 			}
 		}
-		resp, err := s.API().Stats(ctx, *repoFilter, since)
+		resp, err := s.API().StatsFiltered(ctx, *repoFilter, *runFilter, since)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -167,6 +168,12 @@ func writeStatsTable(w io.Writer, resp *api.StatsResponse) {
 	sm := resp.Summary
 	fmt.Fprintf(w, "runs: %d  agents: %d (avg %.1f/run)  attempts: %d  retries: %d (%d won)  gates: %d  accepted: %d  demotions: %d\n",
 		sm.Runs, sm.Agents, sm.AvgAgents, sm.Attempts, sm.Retries, sm.RetryWins, sm.Gates, sm.AcceptedPartial, sm.Demotions)
+	if line := formatStatsEconomicsLine(sm); line != "" {
+		fmt.Fprintln(w, line)
+	}
+	if line := formatStatsTimingLine(sm); line != "" {
+		fmt.Fprintln(w, line)
+	}
 	if line := formatStatsBoardLine(sm); line != "" {
 		fmt.Fprintln(w, line)
 	}
@@ -205,6 +212,74 @@ func writeStatsTable(w io.Writer, resp *api.StatsResponse) {
 			r.MedianSeconds, r.P90Seconds, tok)
 	}
 	tw.Flush()
+}
+
+func formatStatsEconomicsLine(sm api.StatsSummary) string {
+	if sm.LocalAttempts == 0 && sm.CloudAttempts == 0 && sm.AppliedTasks == 0 {
+		return ""
+	}
+	totalTok := sm.LocalTokens + sm.CloudTokens
+	var parts []string
+	if sm.LocalAttempts > 0 || sm.LocalTokens > 0 {
+		if totalTok > 0 {
+			pct := float64(sm.LocalTokens) * 100 / float64(totalTok)
+			parts = append(parts, fmt.Sprintf("local %d att (%s tok, %.0f%%)", sm.LocalAttempts, formatCompactTokens(sm.LocalTokens), pct))
+		} else {
+			parts = append(parts, fmt.Sprintf("local %d att", sm.LocalAttempts))
+		}
+	}
+	if sm.CloudAttempts > 0 || sm.CloudTokens > 0 {
+		if totalTok > 0 {
+			pct := float64(sm.CloudTokens) * 100 / float64(totalTok)
+			parts = append(parts, fmt.Sprintf("cloud %d att (%s tok, %.0f%%)", sm.CloudAttempts, formatCompactTokens(sm.CloudTokens), pct))
+		} else {
+			parts = append(parts, fmt.Sprintf("cloud %d att", sm.CloudAttempts))
+		}
+	}
+	if sm.AppliedTasks > 0 && sm.Agents > 0 {
+		parts = append(parts, fmt.Sprintf("applied %d/%d", sm.AppliedTasks, sm.Agents))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "economics: " + strings.Join(parts, "  ")
+}
+
+func formatStatsTimingLine(sm api.StatsSummary) string {
+	var parts []string
+	if sm.WallSeconds > 0 {
+		parts = append(parts, fmt.Sprintf("wall %.0fs", sm.WallSeconds))
+	}
+	if sm.WorkerSpanSeconds > 0 {
+		parts = append(parts, fmt.Sprintf("workers %.0fs", sm.WorkerSpanSeconds))
+	}
+	if sm.LeadTailSeconds > 0 {
+		if sm.WallSeconds > 0 {
+			pct := sm.LeadTailSeconds * 100 / sm.WallSeconds
+			parts = append(parts, fmt.Sprintf("lead_tail %.0fs (%.0f%%)", sm.LeadTailSeconds, pct))
+		} else {
+			parts = append(parts, fmt.Sprintf("lead_tail %.0fs", sm.LeadTailSeconds))
+		}
+	}
+	if sm.QueueWaitMaxSeconds > 0 {
+		parts = append(parts, fmt.Sprintf("queue med %.0fs max %.0fs sum %.0fs",
+			sm.QueueWaitMedSeconds, sm.QueueWaitMaxSeconds, sm.QueueWaitSumSeconds))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "timing: " + strings.Join(parts, "  ")
+}
+
+func formatCompactTokens(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fK", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
 }
 
 func formatStatsBoardLine(sm api.StatsSummary) string {

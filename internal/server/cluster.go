@@ -136,6 +136,7 @@ type Want struct {
 	Near          model.NodeID          // node of the first from predecessor's winning attempt
 	Avoid         map[model.NodeID]bool // nodes where an earlier attempt was lost or failed with infra error; used only when no other node could take it
 	MaxParallel   int                   // the run's policy.max_parallel
+	Dependents    int                   // count of non-terminal tasks in the same run that transitively depend on this task
 	WorkloadClass string                // pre-scheduling workload class (code_leaf, review_ro, accept, ...)
 	TimeoutClass  string                // pre-scheduling timeout bucket (short, medium, long, extended)
 }
@@ -188,6 +189,7 @@ func wants(run *model.Run) []Want {
 	if run.Status != model.StatusOpen {
 		return nil
 	}
+	deps := downstreamDependentCounts(run)
 	var out []Want
 	for i, id := range run.Order {
 		t := run.Tasks[id]
@@ -195,9 +197,52 @@ func wants(run *model.Run) []Want {
 		if t.State != model.StatePending || a == nil || a.Phase != model.PhaseCreated {
 			continue
 		}
-		out = append(out, wantFor(run, t, i, a.ID))
+		w := wantFor(run, t, i, a.ID)
+		w.Dependents = deps[id]
+		out = append(out, w)
 	}
 	return out
+}
+
+// downstreamDependentCounts counts, for each task in run, how many distinct
+// non-terminal tasks in the same run transitively depend on it via From, Ref,
+// or OptionalRef. Ready tasks with more downstream dependents are placed ahead
+// of leaf tasks within the same declaration batch to protect the critical path.
+func downstreamDependentCounts(run *model.Run) map[model.TaskID]int {
+	rev := map[model.TaskID][]model.TaskID{}
+	for _, id := range run.Order {
+		t := run.Tasks[id]
+		if t == nil || t.State.Terminal() {
+			continue
+		}
+		seenEdge := map[model.TaskID]bool{}
+		for _, up := range slices.Concat(t.Spec.From, t.Spec.Ref, t.Spec.OptionalRef) {
+			if up == id || seenEdge[up] {
+				continue
+			}
+			seenEdge[up] = true
+			rev[up] = append(rev[up], id)
+		}
+	}
+	if len(rev) == 0 {
+		return nil
+	}
+	counts := make(map[model.TaskID]int, len(rev))
+	for root := range rev {
+		visited := map[model.TaskID]bool{}
+		stack := slices.Clone(rev[root])
+		for len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if visited[cur] {
+				continue
+			}
+			visited[cur] = true
+			stack = append(stack, rev[cur]...)
+		}
+		counts[root] = len(visited)
+	}
+	return counts
 }
 
 func wantFor(run *model.Run, t *model.Task, order int, attempt model.AttemptID) Want {

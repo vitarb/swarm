@@ -25,14 +25,20 @@ type statsBucket struct {
 // Stats aggregates attempt-attributed reliability, duration, and token metrics
 // across runs, grouped by canonical RepoKey (tagged distinctly from legacy or
 // scratch Repo names) and optionally filtered by repo (canonical key, display
-// label, or worktree basename alias) and run creation time. Each finished agent
-// attempt is attributed to t.SpecAt(a.SpecRev) so retried role or model
-// overrides are never conflated.
+// label, or worktree basename alias) and run creation time.
 func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
+	return e.StatsFiltered(repo, "", since)
+}
+
+// StatsFiltered aggregates reliability, duration, token, economics, timing,
+// and Run Blackboard metrics, optionally scoped to one repo, one run ID,
+// and/or runs created at or after since.
+func (e *Engine) StatsFiltered(repo, runID string, since time.Time) api.StatsResponse {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	resp := api.StatsResponse{Repo: repo, Since: since, Rows: []api.StatsRow{}}
+	runFilter := strings.TrimSpace(runID)
+	resp := api.StatsResponse{Run: runFilter, Repo: repo, Since: since, Rows: []api.StatsRow{}}
 
 	// Resolve --repo filters to canonical RepoIdentity values BEFORE
 	// aggregation so filtering by one worktree basename includes all worktrees
@@ -84,9 +90,18 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 		return b
 	}
 
-	var boardTotalBytes int
+	var (
+		boardTotalBytes int
+		queueWaits      []float64
+		queueWaitSum    float64
+		singleRun       *model.Run
+		singleLastEnd   time.Time
+	)
 	for _, rs := range e.order {
 		r := rs.run
+		if runFilter != "" && string(r.ID) != runFilter {
+			continue
+		}
 		repoID := api.RepoIdentityOf(r.Spec.Repo, r.Spec.RepoKey, r.Spec.Workspace.Scratch)
 		if matchedRepoIDs != nil && !matchedRepoIDs[repoID] {
 			continue
@@ -95,6 +110,11 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 			continue
 		}
 		resp.Summary.Runs++
+		if resp.Summary.Runs == 1 {
+			singleRun = r
+		} else {
+			singleRun = nil
+		}
 		for _, be := range r.BoardEntries() {
 			resp.Summary.BoardPosts++
 			if be.Kind == model.MsgWarning {
@@ -123,6 +143,9 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 			}
 			if t.Accepted != nil {
 				resp.Summary.AcceptedPartial++
+			}
+			if t.Applied {
+				resp.Summary.AppliedTasks++
 			}
 			execN := 0
 			for _, a := range t.Attempts {
@@ -201,9 +224,33 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 				if dur := attemptDurationSeconds(a); dur >= 0 {
 					b.durations = append(b.durations, dur)
 				}
+				if !a.Created.IsZero() {
+					start := a.Started
+					if start.IsZero() {
+						start = a.Placed
+					}
+					if !start.IsZero() {
+						q := max(0.0, start.Sub(a.Created).Seconds())
+						queueWaits = append(queueWaits, q)
+						queueWaitSum += q
+					}
+				}
+				if singleRun != nil && !a.Finished.IsZero() && a.Finished.After(singleLastEnd) {
+					singleLastEnd = a.Finished
+				}
+				var tokTotal int64
 				if u, _, ok := api.NormalizeUsage(spec.Harness, a.Result.Usage); ok {
 					b.row.TokensReported++
-					b.tokens = append(b.tokens, u.Total())
+					tokTotal = u.Total()
+					b.tokens = append(b.tokens, tokTotal)
+				}
+				switch b.row.Tier {
+				case "local":
+					resp.Summary.LocalAttempts++
+					resp.Summary.LocalTokens += tokTotal
+				case "cloud":
+					resp.Summary.CloudAttempts++
+					resp.Summary.CloudTokens += tokTotal
 				}
 			}
 		}
@@ -211,6 +258,23 @@ func (e *Engine) Stats(repo string, since time.Time) api.StatsResponse {
 
 	if resp.Summary.Runs > 0 {
 		resp.Summary.AvgAgents = round2(float64(resp.Summary.Agents) / float64(resp.Summary.Runs))
+	}
+	if len(queueWaits) > 0 {
+		slices.Sort(queueWaits)
+		resp.Summary.QueueWaitMedSeconds = round2(percentileFloat(queueWaits, 0.50))
+		resp.Summary.QueueWaitMaxSeconds = round2(queueWaits[len(queueWaits)-1])
+		resp.Summary.QueueWaitSumSeconds = round2(queueWaitSum)
+	}
+	if singleRun != nil && !singleRun.Created.IsZero() {
+		if !singleLastEnd.IsZero() && singleLastEnd.After(singleRun.Created) {
+			resp.Summary.WorkerSpanSeconds = round2(singleLastEnd.Sub(singleRun.Created).Seconds())
+		}
+		if singleRun.Closed != nil && !singleRun.Closed.Time.IsZero() && singleRun.Closed.Time.After(singleRun.Created) {
+			resp.Summary.WallSeconds = round2(singleRun.Closed.Time.Sub(singleRun.Created).Seconds())
+			if !singleLastEnd.IsZero() && singleRun.Closed.Time.After(singleLastEnd) {
+				resp.Summary.LeadTailSeconds = round2(singleRun.Closed.Time.Sub(singleLastEnd).Seconds())
+			}
+		}
 	}
 	if resp.Summary.BoardExposedAttempts > 0 {
 		resp.Summary.BoardMeanBytes = boardTotalBytes / resp.Summary.BoardExposedAttempts

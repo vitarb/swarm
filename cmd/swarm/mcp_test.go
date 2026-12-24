@@ -464,3 +464,88 @@ func TestMCPEphemeralExitCleansMemberAndAllowsCloseRun(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPLazyLeadRefreshesAfterGitInit(t *testing.T) {
+	home := t.TempDir()
+	project := filepath.Join(home, "turbogoat")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{
+		"HOME":               home,
+		"XDG_STATE_HOME":     filepath.Join(home, "state"),
+		"XDG_CONFIG_HOME":    filepath.Join(home, "config"),
+		"XDG_CACHE_HOME":     filepath.Join(home, "cache"),
+		"SWARM_CONFIG":       filepath.Join(home, "machine.toml"),
+		"SWARM_NO_AUTOSTART": "1",
+		"SWARM_AGENT_SOCKET": "off",
+	}
+	for k, v := range vars {
+		t.Setenv(k, v)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	env := func(k string) string { return vars[k] }
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case api.RouteHealth.Path:
+			_ = json.NewEncoder(w).Encode(api.Health{OK: true, Protocol: api.ProtocolVersion, Version: version})
+		case api.RouteRuns.Path:
+			_ = json.NewEncoder(w).Encode([]api.RunSummary{})
+		case api.RouteNodes.Path:
+			_ = json.NewEncoder(w).Encode([]api.NodeView{})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	if err := os.WriteFile(vars["SWARM_CONFIG"], fmt.Appendf(nil, "[client]\nserver = %q\n", srv.URL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lead := &lazyLead{
+		opts: client.Options{
+			Dir:    home,
+			Getenv: env,
+			Stderr: io.Discard,
+			Hints:  client.HintsMCP,
+		},
+	}
+	defer lead.close()
+
+	ctx := context.Background()
+	// 1. Open before git init (e.g. initial swarm_status on a brand-new folder).
+	s1, err := lead.open(ctx, project, "")
+	if err != nil {
+		t.Fatalf("open before git init: %v", err)
+	}
+	if s1.RepoRoot() != "" {
+		t.Fatalf("RepoRoot before git init = %q, want empty", s1.RepoRoot())
+	}
+
+	// 2. Initialize git repository in that exact directory.
+	for _, gargs := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "t@test"},
+		{"config", "user.name", "t"},
+	} {
+		cmd := exec.Command("git", gargs...)
+		cmd.Dir = project
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", gargs, err, out)
+		}
+	}
+
+	// 3. Subsequent MCP call with the same dir must evict the stale non-repo session.
+	s2, err := lead.open(ctx, project, "")
+	if err != nil {
+		t.Fatalf("open after git init: %v", err)
+	}
+	if s2 == s1 {
+		t.Fatalf("lazyLead returned stale cached non-repo session after git init")
+	}
+	if s2.RepoRoot() != project {
+		t.Fatalf("RepoRoot after git init = %q, want %q", s2.RepoRoot(), project)
+	}
+}

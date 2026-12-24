@@ -192,9 +192,16 @@ func (c *Client) LeaveMember(ctx context.Context, run model.RunID, member string
 }
 
 func (c *Client) Stats(ctx context.Context, repo string, since time.Time) (*StatsResponse, error) {
+	return c.StatsFiltered(ctx, repo, "", since)
+}
+
+func (c *Client) StatsFiltered(ctx context.Context, repo, run string, since time.Time) (*StatsResponse, error) {
 	q := url.Values{}
 	if repo != "" {
 		q.Set(ParamRepo, repo)
+	}
+	if run != "" {
+		q.Set(ParamRun, run)
 	}
 	if !since.IsZero() {
 		q.Set(ParamSince, since.UTC().Format(time.RFC3339))

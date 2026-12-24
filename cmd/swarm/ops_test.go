@@ -132,10 +132,21 @@ func TestWriteStatsTableBoardAndSummaryFunnel(t *testing.T) {
 		var buf bytes.Buffer
 		writeStatsTable(&buf, &api.StatsResponse{
 			Summary: api.StatsSummary{
-				Runs:                  5,
-				Agents:                12,
-				AvgAgents:             2.4,
-				Attempts:              14,
+				Runs:                  1,
+				Agents:                20,
+				AvgAgents:             20.0,
+				Attempts:              20,
+				AppliedTasks:          20,
+				LocalAttempts:         15,
+				LocalTokens:           2_100_000,
+				CloudAttempts:         5,
+				CloudTokens:           1_900_000,
+				QueueWaitMedSeconds:   0,
+				QueueWaitMaxSeconds:   146,
+				QueueWaitSumSeconds:   646,
+				WallSeconds:           726,
+				WorkerSpanSeconds:     411,
+				LeadTailSeconds:       315,
 				BoardPosts:            6,
 				BoardWarnings:         2,
 				BoardDecisions:        1,
@@ -162,6 +173,8 @@ func TestWriteStatsTableBoardAndSummaryFunnel(t *testing.T) {
 		})
 		out := buf.String()
 		for _, want := range []string{
+			"economics: local 15 att (2.1M tok, 52%)  cloud 5 att (1.9M tok, 48%)  applied 20/20",
+			"timing: wall 726s  workers 411s  lead_tail 315s (43%)  queue med 0s max 146s sum 646s",
 			"board: posts 6 (warn 2, dec 1, inv 1)",
 			"exposed 4/10 att (mean 748B, omitted 2)",
 			"reads 3/4 (75%, unknown 1)",
@@ -179,5 +192,13 @@ func TestInspectStatFlagRequiresDiffView(t *testing.T) {
 	code := run([]string{"inspect", "t1", "result", "--stat"}, &stdout, &stderr, func(string) string { return "" }, t.TempDir())
 	if code != exitUsage || !strings.Contains(stderr.String(), "--stat requires the diff view") {
 		t.Fatalf("inspect --stat on result view = code %d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestApplySkipConflictsRequiresBatchMode(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"apply", "t1", "abcdef12", "--skip-conflicts"}, &stdout, &stderr, func(string) string { return "" }, t.TempDir())
+	if code != exitUsage || !strings.Contains(stderr.String(), "--skip-conflicts requires") {
+		t.Fatalf("apply --skip-conflicts single = code %d stderr=%q", code, stderr.String())
 	}
 }

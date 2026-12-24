@@ -279,6 +279,16 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 	if err != nil {
 		return nil, err
 	}
+	var capWarnings []string
+	if s.attempt == nil && len(r.Tasks) >= 2 {
+		advCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		if nodes, nerr := s.api.Nodes(advCtx); nerr == nil && len(nodes) > 0 {
+			if econ, eerr := s.api.Economics(advCtx, v.Run.ID, s.repoKey); eerr == nil && econ != nil {
+				capWarnings = batchCapacityWarnings(resolveFlowSpecs(&v.Run.Spec, r.Tasks), nodes, econ)
+			}
+		}
+		cancel()
+	}
 	key, err := s.declarationKey(op, r.Key)
 	if err != nil {
 		return nil, err
@@ -352,10 +362,12 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 	for pos, idx := range order {
 		agents[idx] = projectAgent(nv, nv.Run.Tasks[declared.Tasks[pos]], answers, op.actor, s.checkoutID, now, s.hints)
 	}
+	warnings := append(s.spawnWarnings(nv, op, selection.autoAttach), declared.Warnings...)
+	warnings = append(warnings, capWarnings...)
 	return &SpawnBatchResult{
 		Run:      string(nv.Run.ID),
 		Agents:   agents,
-		Warnings: append(s.spawnWarnings(nv, op, selection.autoAttach), declared.Warnings...),
+		Warnings: warnings,
 	}, nil
 }
 

@@ -119,7 +119,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		}
 		since = parsed
 	}
-	reply(w, s.eng.Stats(q.Get(api.ParamRepo), since))
+	reply(w, s.eng.StatsFiltered(q.Get(api.ParamRepo), q.Get(api.ParamRun), since))
 }
 
 // longPoll reads the after and wait parameters of a run read and checks

@@ -385,5 +385,154 @@ func shaMatches(expected, actual string) bool {
 			return false
 		}
 	}
-	return strings.HasPrefix(actual, expected)
+	if !strings.HasPrefix(actual, expected) {
+		return false
+	}
+	return true
+}
+
+// ApplyBatch merges multiple settled patches sequentially into the Lead's
+// checkout. When AllSettled is true, it discovers every settled unapplied agent
+// with a non-empty patch in the target run and skips ancestors already covered
+// by a downstream task's Includes. When SkipConflicts is true, conflicting
+// patches are recorded in Skipped instead of aborting the batch.
+func (s *Session) ApplyBatch(ctx context.Context, r ApplyBatchRequest) (*ApplyBatchResult, error) {
+	if s.attempt != nil {
+		return nil, errors.New("an agent cannot apply to the Lead's checkout; `swarm pull <id>` merges a child's result into your workspace")
+	}
+	if s.root == "" {
+		return nil, s.hints.noRepo()
+	}
+	if r.AllSettled && len(r.Targets) > 0 {
+		return nil, errors.New("cannot combine all_settled with explicit targets")
+	}
+	if !r.AllSettled && len(r.Targets) == 0 {
+		return nil, errors.New("no patches specified to apply")
+	}
+
+	res := &ApplyBatchResult{
+		Run:     r.Run,
+		DryRun:  r.DryRun,
+		Applied: []ApplyBatchItem{},
+	}
+	targets := r.Targets
+	if r.AllSettled {
+		views, err := s.refreshAllowEmpty(ctx)
+		if err != nil {
+			return nil, s.serverErr(err)
+		}
+		v, err := s.resolveBatchApplyRun(ctx, views, r.Run)
+		if err != nil {
+			return nil, err
+		}
+		res.Run = string(v.Run.ID)
+
+		type cand struct {
+			task *model.Task
+			sha  string
+		}
+		var cands []cand
+		for _, id := range v.Run.Order {
+			t := v.Run.Tasks[id]
+			if t == nil || t.Spec.Kind != model.KindAgent {
+				continue
+			}
+			f := found{view: v, task: t}
+			ag := s.agentOf(ctx, f)
+			_, patch, _, err := applicable(f, ag, s.checkoutID, s.hints, r.Force)
+			if err != nil {
+				continue
+			}
+			cands = append(cands, cand{task: t, sha: string(patch.Digest)})
+		}
+		// Skip ancestors already carried inside a downstream candidate's merged tree.
+		superseded := map[string]bool{}
+		for _, c := range cands {
+			for _, inc := range builtOn(v.Run, c.task, s.checkoutID) {
+				superseded[inc] = true
+			}
+		}
+		targets = make([]ApplyTarget, 0, len(cands))
+		for _, c := range cands {
+			if superseded[string(c.task.Spec.ID)] {
+				continue
+			}
+			targets = append(targets, ApplyTarget{
+				ID:          string(c.task.Spec.ID),
+				ExpectedSHA: c.sha,
+			})
+		}
+		if len(targets) == 0 {
+			return res, nil
+		}
+	}
+
+	runScope := res.Run
+	for _, tgt := range targets {
+		one, err := s.Apply(ctx, ApplyRequest{
+			Run:         runScope,
+			ID:          tgt.ID,
+			ExpectedSHA: tgt.ExpectedSHA,
+			DryRun:      r.DryRun,
+			Force:       r.Force,
+		})
+		if err != nil {
+			var ce *ConflictError
+			if r.SkipConflicts && errors.As(err, &ce) {
+				res.Skipped = append(res.Skipped, ApplyBatchSkipped{
+					ID:     tgt.ID,
+					SHA:    tgt.ExpectedSHA,
+					Reason: ce.Error(),
+					Paths:  ce.Paths,
+				})
+				continue
+			}
+			if len(res.Applied) > 0 {
+				return res, fmt.Errorf("applied %d patch(es) before failing on %s: %w", len(res.Applied), tgt.ID, err)
+			}
+			return nil, err
+		}
+		res.Applied = append(res.Applied, ApplyBatchItem{ID: tgt.ID, Result: *one})
+	}
+	return res, nil
+}
+
+func (s *Session) resolveBatchApplyRun(ctx context.Context, views []*api.RunView, explicitRun string) (*api.RunView, error) {
+	if explicitRun != "" {
+		return s.findRun(ctx, views, model.RunID(explicitRun))
+	}
+	cur := s.loadSessionCursors()
+	if cur.JoinedRun != "" {
+		for _, v := range views {
+			if v.Run.ID == cur.JoinedRun {
+				return v, nil
+			}
+		}
+		return s.findRun(ctx, views, cur.JoinedRun)
+	}
+	if cur.ActiveRun != "" {
+		for _, v := range views {
+			if v.Run.ID == cur.ActiveRun && v.Run.Status == model.StatusOpen {
+				return v, nil
+			}
+		}
+	}
+	var open []*api.RunView
+	for _, v := range views {
+		if v.Run.Status == model.StatusOpen {
+			open = append(open, v)
+		}
+	}
+	switch len(open) {
+	case 0:
+		return nil, errors.New("no open run to apply from; pass --run ID")
+	case 1:
+		return open[0], nil
+	default:
+		ids := make([]string, len(open))
+		for i, v := range open {
+			ids[i] = string(v.Run.ID)
+		}
+		return nil, fmt.Errorf("multiple open runs (%s); pass --run ID", strings.Join(ids, ", "))
+	}
 }

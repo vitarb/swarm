@@ -176,7 +176,20 @@ func (l *lazyLead) open(ctx context.Context, dir, session string) (*client.Sessi
 		l.sessions = map[sessionKey]*client.Session{}
 	}
 	if s := l.sessions[key]; s != nil {
-		return s, nil
+		// Re-probe if the directory was not a git repo when cached (for
+		// example, swarm_status was called before `git init`), or if its
+		// repository marker disappeared.
+		stale := false
+		if s.RepoRoot() == "" {
+			stale = client.RepoRoot(ctx, key.dir) != ""
+		} else if _, err := os.Stat(filepath.Join(s.RepoRoot(), ".git")); err != nil {
+			stale = client.RepoRoot(ctx, key.dir) != s.RepoRoot()
+		}
+		if !stale {
+			return s, nil
+		}
+		delete(l.sessions, key)
+		s.Close()
 	}
 	opts := l.opts
 	opts.Dir = key.dir

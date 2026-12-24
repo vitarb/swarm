@@ -336,7 +336,12 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	if err != nil {
 		return nil, err
 	}
-	allWarnings := append(warnings, batchRes.Warnings...)
+	allWarnings := append([]string{}, warnings...)
+	for _, w := range batchRes.Warnings {
+		if !slices.Contains(allWarnings, w) {
+			allWarnings = append(allWarnings, w)
+		}
+	}
 	rem := remainingBudget
 	if nv := s.view(model.RunID(batchRes.Run)); nv != nil {
 		rem = nv.Run.RemainingRunBudget()
@@ -1153,8 +1158,85 @@ func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ 
 		}
 	}
 	cands := resolveFlowTaskCandidates(first, nodes)
-	if len(cands) == 0 {
+	totalFree, ok := localModelWarmFreeSlots(cands, nodes, econ)
+	if !ok {
 		return nil
+	}
+	if len(builds) > totalFree {
+		return []string{fmt.Sprintf(
+			"capacity advice: %d parallel build slices exceed %d bounded warm local free slot(s) for %s (subject to CPU/memory and max_parallel caps); excess slices will queue",
+			len(builds), totalFree, cohortKey,
+		)}
+	}
+	return nil
+}
+
+// batchCapacityWarnings emits bounded warm-slot oversubscription advice when a
+// batch declares multiple concurrent ready local Pi tasks targeting the same
+// model/placement cohort and exceeding bounded warm free slots.
+func batchCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ *api.EconomicsResponse) []string {
+	if econ == nil || len(econ.Candidates) == 0 || len(nodes) == 0 {
+		return nil
+	}
+	type cohortID struct {
+		modelKey string
+		node     model.NodeID
+		labels   string
+	}
+	cohorts := map[cohortID][]model.TaskSpec{}
+	var order []cohortID
+	for _, sp := range specs {
+		if sp.Kind != model.KindAgent || sp.Hold || len(sp.From) > 0 || len(sp.Ref) > 0 || sp.Harness != "pi" {
+			continue
+		}
+		mk := sp.Model
+		if len(sp.Models) > 0 {
+			mk = strings.Join(sp.Models, ",")
+		}
+		if mk == "" || strings.Contains(mk, "*") {
+			continue
+		}
+		var lparts []string
+		for k, v := range sp.Placement.Labels {
+			lparts = append(lparts, k+"="+v)
+		}
+		slices.Sort(lparts)
+		cid := cohortID{modelKey: mk, node: sp.Placement.Node, labels: strings.Join(lparts, ",")}
+		if _, exists := cohorts[cid]; !exists {
+			order = append(order, cid)
+		}
+		cohorts[cid] = append(cohorts[cid], sp)
+	}
+	var out []string
+	for _, cid := range order {
+		group := cohorts[cid]
+		if len(group) < 2 {
+			continue
+		}
+		cands := resolveFlowTaskCandidates(group[0], nodes)
+		totalFree, ok := localModelWarmFreeSlots(cands, nodes, econ)
+		if !ok || len(group) <= totalFree {
+			continue
+		}
+		if totalFree > 0 {
+			waves := (len(group) + totalFree - 1) / totalFree
+			out = append(out, fmt.Sprintf(
+				"capacity advice: %d concurrent ready task(s) exceed %d bounded warm local free slot(s) for %s (~%d waves; excess tasks will queue)",
+				len(group), totalFree, cid.modelKey, waves,
+			))
+		} else {
+			out = append(out, fmt.Sprintf(
+				"capacity advice: %d concurrent ready task(s) for %s have 0 bounded warm local free slots right now (excess tasks will queue)",
+				len(group), cid.modelKey,
+			))
+		}
+	}
+	return out
+}
+
+func localModelWarmFreeSlots(cands []flowCandidate, nodes []api.NodeView, econ *api.EconomicsResponse) (int, bool) {
+	if len(cands) == 0 || econ == nil || len(econ.Candidates) == 0 {
+		return 0, false
 	}
 	type nodeModelKey struct {
 		node  string
@@ -1185,7 +1267,7 @@ func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ 
 			continue
 		}
 		if (capInfo.InferenceBusy != nil && *capInfo.InferenceBusy == -1) || capInfo.InferenceQueued > 0 || capInfo.EffectiveFreeSlots == nil {
-			return nil
+			return 0, false
 		}
 		free := max(0, *capInfo.EffectiveFreeSlots)
 		if capInfo.InferenceSlots > 0 && capInfo.InferenceBusy != nil {
@@ -1203,7 +1285,7 @@ func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ 
 		matchedReady++
 	}
 	if matchedReady == 0 {
-		return nil
+		return 0, false
 	}
 	totalFree := 0
 	for n, f := range perNodeFree {
@@ -1212,13 +1294,7 @@ func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ 
 		}
 		totalFree += f
 	}
-	if len(builds) > totalFree {
-		return []string{fmt.Sprintf(
-			"capacity advice: %d parallel build slices exceed %d bounded warm local free slot(s) for %s (subject to CPU/memory and max_parallel caps); excess slices will queue",
-			len(builds), totalFree, cohortKey,
-		)}
-	}
-	return nil
+	return totalFree, true
 }
 
 func resolveFlowTaskCandidates(sp model.TaskSpec, nodes []api.NodeView) []flowCandidate {

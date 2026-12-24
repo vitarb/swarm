@@ -215,6 +215,10 @@ func (s *Session) rootOrDir() string {
 	return s.dir
 }
 
+// RepoRoot returns the git repository root detected when this session opened,
+// or "" if Dir was outside a git repository.
+func (s *Session) RepoRoot() string { return s.root }
+
 // currentConfig returns the last loaded config safely under s.mu.
 func (s *Session) currentConfig() *config.Config {
 	s.mu.Lock()

@@ -955,6 +955,48 @@ type ApplyResult struct {
 	Note           string   `json:"note,omitempty"` // when nothing changed: why
 }
 
+// ApplyTarget pairs one agent ID with its reviewed patch SHA for batch apply.
+type ApplyTarget struct {
+	ID          string `json:"id"`
+	ExpectedSHA string `json:"expected_sha"`
+}
+
+// ApplyBatchRequest applies multiple settled patches sequentially into the
+// Lead's checkout. Either Targets or AllSettled must be set.
+type ApplyBatchRequest struct {
+	Dir           string        `json:"dir,omitempty"`
+	Session       string        `json:"session,omitempty"`
+	Run           string        `json:"run,omitempty"`
+	Targets       []ApplyTarget `json:"targets,omitempty"`
+	AllSettled    bool          `json:"all_settled,omitempty"`
+	DryRun        bool          `json:"dry_run,omitempty"`
+	Force         bool          `json:"force,omitempty"`
+	SkipConflicts bool          `json:"skip_conflicts,omitempty"`
+}
+
+// ApplyBatchItem records one patch that succeeded in an ApplyBatch call.
+type ApplyBatchItem struct {
+	ID     string      `json:"id"`
+	Result ApplyResult `json:"result"`
+}
+
+// ApplyBatchSkipped records one patch skipped due to a merge conflict when
+// SkipConflicts is enabled.
+type ApplyBatchSkipped struct {
+	ID     string   `json:"id"`
+	SHA    string   `json:"sha,omitempty"`
+	Reason string   `json:"reason"`
+	Paths  []string `json:"paths,omitempty"`
+}
+
+// ApplyBatchResult summarizes a multi-patch apply pass.
+type ApplyBatchResult struct {
+	Run     string              `json:"run,omitempty"`
+	DryRun  bool                `json:"dry_run,omitempty"`
+	Applied []ApplyBatchItem    `json:"applied"`
+	Skipped []ApplyBatchSkipped `json:"skipped,omitempty"`
+}
+
 // ConflictError refuses an apply that does not merge cleanly. Nothing was
 // written.
 type ConflictError struct {
