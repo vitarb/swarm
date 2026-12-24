@@ -1,5 +1,4 @@
-// Package mcp is swarm's Model Context Protocol server: client.Lead offered
-// to an agent CLI as fourteen single-verb tools over stdio.
+// Package mcp exposes client.Lead over stdio using the Model Context Protocol.
 //
 // The protocol is newline-delimited JSON-RPC 2.0. Tool calls run
 // concurrently, because wait_agents may block for minutes while the Lead

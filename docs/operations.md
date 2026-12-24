@@ -1,13 +1,11 @@
-# Operating swarm
+# Operating Swarm
 
-> [!NOTE]
-> **Pre-release.** Run `swarm version --json` to see the binary version and wire protocol. Read [Upgrades and recovery](#upgrades-and-recovery) before changing a running installation.
+[Setup](../README.md#quick-start) · [Configuration](#2-configuration-layers) · [CLI and MCP](#cli-and-mcp-commands) · [Upgrades](#upgrades-and-recovery) · [Remote nodes](#add-drain-revoke-or-remove-a-remote-machine) · [Terminal](#terminal-monitor) · [Browser](#web-console)
 
-Everything in swarm ships in **one static binary** (`bin/swarm`, linked on `PATH` at `~/.local/bin/swarm`). This guide is the operator's map of every running process, config layer, installed harness file, state directory, and day-to-day maintenance command.
+Swarm ships as one executable. `make build` writes `bin/swarm` in a source checkout. Keep the binary on your `PATH` and at a stable location if you register it with an assistant or a user service. Run `swarm version --json` to see the version and wire protocol.
 
-For the internal design (event log, scheduler, wire protocol), see [architecture.md](architecture.md). For multi-agent playbooks and role/model tuning, see [patterns.md](patterns.md).
-
----
+> [!IMPORTANT]
+> Before upgrading a running installation, read [upgrades and recovery](#upgrades-and-recovery). This preview requires a fresh state directory for unversioned databases.
 
 ## 1. Runtime processes & systemd units
 
@@ -15,7 +13,7 @@ For the internal design (event log, scheduler, wire protocol), see [architecture
 |---|---|---|
 | **Server + UI + local Node** (`swarm server`) | One process listening on `http://127.0.0.1:8743` by default. | Auto-started on demand by the first CLI/MCP call (or kept up from login with `swarm install --service`, which installs `~/.config/systemd/user/swarm.service`). Serves the HTTP API, the embedded web dashboard (`swarm ui`), and this machine's embedded node (`--no-node` gives a server-only hub). `swarm server stop` stops it gracefully while running workers keep executing and reconnect when the server restarts. |
 | **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. |
-| **MCP bridge** (`swarm mcp`) | Spawned over stdio by each Lead harness session. | Exposes the 15 single-verb Lead tools (`swarm_status`, `join_run`, `spawn_flow`, `spawn_agent`, `spawn_agents`, `wait_agents`, `message_agent`, `inspect_agent`, `update_agent`, `retry_agent`, `accept_agent`, `interrupt_agent`, `cancel_agent`, `apply_patch`, `close_run`) and proxies to `[client] server`. Reloads project and machine `swarm.toml` automatically when starting runs or serving `swarm_status`. **Note:** open Lead sessions keep the `swarm mcp` process they started with; restart those sessions after upgrading the binary or MCP schema. |
+| **MCP bridge** (`swarm mcp`) | The coding assistant starts the bridge over stdio. | Provides the [Lead tools](#cli-and-mcp-commands) for directing runs. |
 | **AgY auth sidecar** (`swarm-agy-auth.service`) | Transient `systemd --user` unit running `swarm _agy-serve`. | Hosts a private `dbus-daemon` + `gnome-keyring-daemon` under `$XDG_RUNTIME_DIR/swarm-agy/` so AgY workers get isolated credentials. Enrolled per machine via `swarm login agy`. Claude, Codex, and Pi do not use a sidecar; their tokens are projected per attempt. |
 | **Remote node** (`swarm node`) | Persistent user service `swarm-node.service` on extra machines. | Installed by `swarm nodes add <ssh-host>` or `swarm node join` (from the short-lived ticket command printed by `swarm nodes add`), removed by `swarm node leave`. Automatically fetches the server binary when its SHA-256 changes (idle-safe soft drain, `[node] auto_update = true`) or on a protocol mismatch. |
 
@@ -42,9 +40,9 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 
 ---
 
-## 3. Harness integration (Skill, MCP & delta hooks)
+## 3. Harness integration
 
-`swarm install` installs the MCP server entry, the Lead skill (`SKILL.md`), and lightweight read-only per-turn state-delta hooks (`swarm hook` / Pi `before_agent_start`, opt-out via `--no-hooks`) for every detected harness, editing native config files in place so `swarm uninstall` cleanly restores them:
+The CLI works on its own. To let an assistant direct runs, preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. Use `--harness codex` to target one integration. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
 
 | Harness | Config root (env override) | MCP config | Skill file | Delta hook |
 |---|---|---|---|---|
@@ -54,9 +52,42 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 | **Pi** | `~/.pi/agent` (`$PI_CODING_AGENT_DIR`) | `<root>/mcp.json` | `<root>/skills/swarm/SKILL.md` | `<root>/extensions/swarm-context.js` (`before_agent_start`) |
 | **OpenCode** *(Lead only)* | `~/.config/opencode` (`$OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode`) | `<root>/opencode.json` (`mcp.servers.swarm`) | `<root>/skills/swarm/SKILL.md` | — |
 
-- `swarm install --dry-run` previews every change without writing.
 - `swarm install --no-hooks` skips installing or removing discovery hooks.
 - `swarm install --service` additionally installs and enables `~/.config/systemd/user/swarm.service`.
+
+### CLI and MCP commands
+
+The CLI and the Lead tools operate on the same runs. Use `swarm status` to find a run and `swarm inspect ID diff` to check a result. When multiple runs reuse an agent ID, qualify the ID as `RUN/ID`.
+
+| CLI | MCP tool | Purpose |
+|---|---|---|
+| `swarm status` | `swarm_status` | Show active work, peer sessions, available roles, flows and node capacity. |
+| `swarm join` / `swarm leave` | `join_run` | Join a shared run, update your focus or leave it. |
+| `swarm flow` | `spawn_flow` | Expand a [built-in recipe](patterns.md#3-built-in-recipes) or preset. Preview with `--dry-run` or `preview: true`. |
+| `swarm spawn` | `spawn_agent` | Start one task. Choose a role, stage, track and inputs. |
+| `swarm plan` | `spawn_agents` | Declare a batch of tasks with dependencies and optional approval gates. |
+| `swarm wait` | `wait_agents` | Wait for results, ready gates, stalls, peer updates or messages. |
+| `swarm message` | `message_agent` | Send a note or answer a worker's question. |
+| `swarm inspect` | `inspect_agent` | Read status, prompt, diff, result, log, checks, published files or history. |
+| `swarm update` | `update_agent` | Revise an unstarted task or release a held task. |
+| `swarm retry` | `retry_agent` | Start another attempt with optional overrides. |
+| `swarm accept` | `accept_agent` | Let downstream tasks use reviewed partial output from an unsuccessful attempt. |
+| `swarm interrupt` | `interrupt_agent` | Interrupt the current tool while the worker continues. |
+| `swarm cancel` | `cancel_agent` | Stop an agent and its children. |
+| `swarm apply` | `apply_patch` | Merge a reviewed patch into this checkout by SHA. Batch application is CLI-only. |
+| `swarm runs close` | `close_run` | Close a settled run. Only the CLI supports forced closure. |
+
+### Sharing a run
+
+A new task joins the sole compatible open run for its repository automatically. Select a run explicitly when there are several, or use `--new-run` to start independently. Swarm takes a new snapshot when the checkout changes. Each worktree records its own patch receipts. See [how sessions share a run](patterns.md#4-share-a-repository-run-across-sessions).
+
+Pass `from` to build on another worker's patch or `ref` to make the result available for inspection. Set `hold` to require release after dependencies settle. To release another member's gate, inspect the prompt and supply its current revision as `expected_rev`. See [workflow examples](patterns.md).
+
+For [scratch work](patterns.md#scratch-work-outside-git) use `swarm spawn --workspace none` or a plan with `"workspace": "none"`. Built-in flows require a repository.
+
+### Uninstalling
+
+Finish outstanding work and close clients that might restart the server. For an on-demand server, run `swarm server stop` first. If you installed integrations, run `swarm uninstall` while the executable is still available. It stops and removes the managed user service if present and can remove the managed symlink in `~/.local/bin`. Remove the executable separately. Configuration and [state](#state-directory) remain on disk.
 
 ---
 
@@ -160,6 +191,8 @@ A real batch keeps successful writes if a later patch fails. On failure, the com
 `swarm apply --all-settled` selects eligible patches and their hashes automatically, omitting ancestors included in a downstream result. This bypasses the manual hash selection step. To verify a combined tree as a unit, give an integration task the upstream IDs in `from`, wait for its checks, then review and apply its single patch.
 
 ### Add, drain, revoke, or remove a remote machine
+
+Use a private network or an HTTPS proxy. The server uses plaintext HTTP by default. Review [transport security](../SECURITY.md#remote-nodes-and-transport-security) before changing the listen address. If a project uses local bind directories such as `node_modules` or `.venv`, tasks stay on that machine. Set `workspace.deps` to `"none"` or use `"setup"` with `[workspace.setup]` for work that can run remotely.
 
 ```sh
 swarm nodes add <user@host>                      # one-command SSH push (streams server-matched binary + single-use ticket over stdin)
@@ -272,6 +305,16 @@ observation per run every 20 seconds. Browsing Runs and inspecting history
 do not request observations.
 
 ### Navigating large runs
+
+A run allows **64 agent tasks** by default, including delegated work. Checks do not count toward that budget. To support a larger team, set the budget in the project’s `swarm.toml` before starting a new run. For example, this configuration allows 200 agents over the life of a run while retaining the default concurrency.
+
+```toml
+[policy]
+max_tasks = 200
+max_parallel = 4
+```
+
+`policy.max_parallel` limits concurrent attempts for one run. The machine setting `node.max_tasks` defaults to four slots across runs, including checks. CPU, memory and any harness or model limits also affect placement. Increasing the task budget alone does not add parallel capacity. Use `swarm config check` to validate settings and `swarm nodes` to check available capacity.
 
 Above 64 agents, the timeline groups work by track and manager. Independent agents without either appear under their current state. Group totals include nested teams. Press **z** to switch between grouped and flat views. Search and state filters work across the run, including collapsed groups. The selection follows the agent ID through updates. A retry has a new attempt and a separate log.
 

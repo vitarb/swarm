@@ -1,19 +1,18 @@
-# swarm architecture
+# Swarm architecture
 
-> [!NOTE]
-> **WIP / Pre-Release (`< v1.0`):** Swarm is actively evolving prior to `v1.0`. Wire protocols (see `swarm version --json`), event fold rules, CLI JSON, MCP schemas, and config keys may change freely.
+The CLI and coding assistants direct runs through a local server. The server assigns work to nodes, records progress in an event log and makes results available for inspection. Each worker gets a private workspace. The Lead applies a reviewed patch to a checkout by SHA.
 
-This document describes the design implemented in this repository. Change the document and the code together.
+[Concepts](#the-six-concepts) · [Components](#architecture) · [API](#api) · [Monitoring](#live-monitors) · [Scheduling](#scheduler-and-reconciler) · [Storage](#server-internals)
 
 ## Overview
 
-**North Star.** swarm is a self-hosted control plane for coding agents. A Lead session declares tasks; swarm places them on machines you control, runs Claude Code, Codex, AgY and Pi under resource caps in private workspaces, lets agents delegate and message within budgets, records one event log, returns every result as a content-addressed patch with check evidence, and changes your repository only when you approve a patch by hash. One static binary, Linux only, not a security sandbox.
+Swarm assumes one operator running trusted projects on Linux. See the [trust model](../SECURITY.md) and [upgrade notes](operations.md#upgrades-and-recovery) for the boundaries of this preview.
 
 ## Foundations
 
-**Language: Go.** One static binary (`CGO_ENABLED=0`, enforced in the build) serves as server, node agent, CLI, MCP server and in-sandbox helper, so installing a node is copying a file and the worker sandbox has no runtime dependencies. `net/http`, goroutines and `context` give long-polling, streaming and cancellation from the standard library; `go test -race` checks the concurrent parts. The binary uses `github.com/BurntSushi/toml` for configuration and `go.etcd.io/bbolt` for storage. The terminal monitor uses `golang.org/x/sys/unix` for terminal control and `github.com/clipperhouse/displaywidth` for Unicode cell widths.
+A single static Go binary (`CGO_ENABLED=0`) provides the CLI, server, node, MCP bridge and worker helper. It uses `net/http` for the API, `github.com/BurntSushi/toml` for configuration and `go.etcd.io/bbolt` for storage. The terminal monitor uses `golang.org/x/sys/unix` for terminal control and `github.com/clipperhouse/displaywidth` for Unicode cell widths.
 
-**Operating model: as light as it can be.** One binary, one process per machine, and nothing to start, stop or clean up by hand: the first call starts the server, the server runs the local node, idle runs close and old ones are pruned on their own. No required configuration, no accounts, no token on the same machine. Every setting has a default and every refusal says what to do next. Where less to operate and more protection pull apart, less to operate wins.
+The first local request that needs the server starts it on demand. The server normally runs a local node. Additional machines run `swarm node`. Each attempt runs in a transient user service. The server closes inactive runs and prunes old results according to its retention policy.
 
 ## The six concepts
 
@@ -43,11 +42,22 @@ A test over `go list -deps` enforces the rules. `cmd/swarm` wires the roles as s
 
 - **Server (`swarm server`)** — the only writer. Event log, artifact and object stores, node registry, reconciler, scheduler, message routing, API, dashboard. By default it also runs this machine's node in the same process, so a workstation has one service to install, start and diagnose. The two halves still talk over loopback HTTP with the protocol a remote node uses, and the packages never import each other. `--no-node` gives a server-only hub.
 - **Node (`swarm node`)** — for every further machine. `swarm nodes add` on a machine that already uses the server prints one line (the first time with `--listen ADDR`, which opens the server to other machines); pasted on the new machine, it fetches the server's own binary (so the versions match), points the machine at the server (`swarm node join`: token, `[client] server`, a user service) and reports which harnesses are usable there. `swarm node leave` undoes it. Discovery, lease, assignment pull, local git and artifact cache, spool shipping, and a thin `Runtime` interface (launch a unit, stop it, ask whether it is active) with two implementations: systemd + bubblewrap + pasta, and a fake for tests.
-- **Lead session** — CLI and stdio MCP server (fifteen single-verb Lead tools), on the machine with the repository (or outside git for `workspace: "none"` scratch runs). It snapshots working trees under a canonical per-worktree lock (`<git-dir>/swarm-checkout.lock`), discovers and joins shared repo runs (`RepoKey`) as equal peer members (optional informational `status: active | planning`), auto-attaches a spawn to the sole open run matching the repo key, expands built-in DAG flows (`spawn_flow`), computes immutable `diff_base` diffs, and applies approved patches with checkout-scoped receipts. Fast read-only hooks (`swarm hook <harness>` / `swarm context`) surface active repo runs without starting a daemon; per-turn delta hooks keep that context fresh. The dashboard and `swarm top` TUI project the same run views.
+- **Lead session** — CLI and stdio MCP server, on the machine with the repository (or outside git for `workspace: "none"` scratch runs). It snapshots working trees under a canonical per-worktree lock (`<git-dir>/swarm-checkout.lock`), discovers and joins shared repo runs (`RepoKey`) as equal peer members (optional informational `status: active | planning`), auto-attaches a spawn to the sole open run matching the repo key, expands built-in DAG flows (`spawn_flow`), computes immutable `diff_base` diffs, and applies approved patches with checkout-scoped receipts. Fast read-only hooks (`swarm hook <harness>` / `swarm context`) surface active repo runs without starting a daemon; per-turn delta hooks keep that context fresh. The dashboard and `swarm top` TUI project the same run views.
 
 **Connectivity.** Nodes and clients long-poll the server over HTTP+JSON (or HTTPS through an operator-managed reverse proxy such as Tailscale Serve, Caddy, or Nginx; `HTTP_PROXY`/`HTTPS_PROXY` are honored for non-loopback remotes). The server never connects to a node. The default listener is `127.0.0.1:8743`. For remote nodes, `swarm nodes add --listen ADDR` binds a private VPN/LAN address, `swarm nodes add --url https://...` advertises a reverse proxy, and `[server] require_auth = true` enforces authentication on loopback listeners behind `ssh -R` tunnels or header-stripping proxies (see [SECURITY.md](../SECURITY.md)).
 
 **Storage.** The server uses bbolt through a small `Store` interface with an in-memory twin. Each run has an event log in `events.db`. A separate `_nodes` bucket preserves registrations, epochs and drain flags. After a restart, a known node can still be named in a declaration but cannot take work until it registers again. SHA-256 hashes of per-node bearer tokens are persisted separately in `server/node_tokens.json` (`0600`) so binary rollbacks never collide with `events.db` buckets. Artifacts and per-attempt logs are files.
+
+### What an agent gets
+
+| In the sandbox | Purpose |
+|---|---|
+| `/workspace` | Private copy of the repository (or an empty scratch dir for `--workspace none`) |
+| `/inputs/<agent>/` | Upstream reports, published files, and `diff.patch` for `ref` or demoted `from` inputs |
+| `/inputs/_diff/` | Immutable `diff.patch` and `changed_files.txt` when declared with `diff_base` |
+| `/publish/` | Extra artifacts to return alongside the git patch |
+| `/inbox/messages.md` | Message inbox delivered on node polls (active notices in Pi, AgY and Codex, passive in Claude; `swarm ask` blocks when an answer is required) |
+| `swarm` | `swarm ask`, `swarm status --json`, and (`max_children > 0`) `spawn`, `wait`, `pull` |
 
 ### Three classes of data
 
@@ -94,7 +104,9 @@ An attempt is placed once. If it does not start in time the server marks it lost
 
 `task.cancelled` is rejected for a task that is already `done`, `accepted`, or `cancelled`. `integration.applied` accepts `done` tasks, accepted tasks with patches (as cumulative ancestors), or a direct partial-patch salvage matching `b.Patch`.
 
-### API (L = long-poll)
+### API
+
+An **L** marks a long-polling endpoint.
 
 | Group | Routes |
 |---|---|
@@ -210,7 +222,7 @@ Using swarm from a Lead should cost no more than using a native subagent: no set
 - **No daemon management.** When the configured server is local and not running, the client starts it. Nothing has to be installed as a service. A local server left over from an older binary is restarted by the next call (agents keep running in their units and are picked up again); `swarm server stop` stops it. A wait that outlives a stop starts the local server again and carries on; a server that stays unreachable is reported, not waited out.
 - **Unified runs & scratch runs.** Spawns stay inside the instance's active open run across `apply_patch` and local edits by attaching a per-task checkpoint `TaskSpec.Base` whenever the working tree diverges from `run.Base.Tree`, rotating only on `new_run: true`, `close_run`, or incompatible config/workspace changes. Per-instance cursor files (`active_run`, `reported`, `reported_state`, `reported_gates`, `seen`, `spawned`) are serialized via `flock`, and long-lived sessions (`swarm mcp`) reload machine+project `swarm.toml` automatically. Explicit `workspace: "none"` creates a repo-less scratch run backed by git's canonical empty tree (`4b825dc642cb6eb9a060e54bf8d69288fbee4904`) that disables checks and refuses `apply_patch`.
 - **No cleanup.** Workspaces are deleted on the node once their result is captured. The server closes a run that has been idle for the retention period and prunes it (with inflight refcount pinning + `FilterUnreferenced` recheck preventing upload-vs-prune races).
-- **Fifteen single-verb tools** in the MCP lead role (`swarm_status`, `join_run`, `spawn_flow`, `spawn_agent`, `spawn_agents`, `wait_agents`, `message_agent`, `inspect_agent` including `history` and `prompt`, `update_agent`, `retry_agent`, `accept_agent`, `interrupt_agent`, `cancel_agent`, `apply_patch`, `close_run`), with matching flat CLI subcommands (`swarm join`, `swarm leave`, `swarm flow`, `swarm context`, `swarm hook`, `swarm plan`, `swarm update`, `swarm retry`, `swarm accept`, `swarm runs close`, `swarm runs --stats`). `wait_agents` surfaces ready gates (including upstream gates and member-proposed gates with `proposed_by`), peer updates (`peer_updates`), and peer messages (even when idle via `wait_messages: true`), wakes once per `GateReadySeq`, and re-arms reported blocked tasks if their failed upstream is retried or accepted.
+- **[CLI and MCP commands](operations.md#cli-and-mcp-commands).** `wait_agents` surfaces ready gates (including upstream gates and member-proposed gates with `proposed_by`), peer updates (`peer_updates`), and peer messages (even when idle via `wait_messages: true`), wakes once per `GateReadySeq`, and re-arms reported blocked tasks if their failed upstream is retried or accepted.
 - **Exact provenance.** `builtOn()` (`Includes`) and `LeadAttention` walk actual `From` pins excluding `AttemptStarted.Demoted`, so inputs demoted by `from_conflict: "ref"` are never falsely marked applied. `Patch.Paths` surfaces changed paths directly on status/wait views. `AppliedIn` records checkout-scoped apply receipts (`applied_here` vs `applied` elsewhere), serialized per repository via `<gitDir>/swarm-checkout.lock`. `StatusResult.OpenRuns`, `RepoRuns`, and `Cluster` surface open runs in the current session, shared repo runs across worktrees/hosts, and cluster activity.
 
 - **Progress heartbeats.** `wait_agents` emits periodic MCP `notifications/progress` messages while blocked so clients with idle tool-call timeouts stay alive.
@@ -305,7 +317,7 @@ are for observation only. Scheduling still uses reservations.
 
 - **Filter.** The node must be live, healthy and accepting placements. Check pins, harness readiness, model availability (resolving per-node `[node.harness.<h>.aliases]` against advertised inventory), labels and resource requests.
 - **Offline model gating.** Nodes whose probed local inference status reports the resolved Pi model `offline` (`ECONNREFUSED` or unloaded) are skipped during placement rather than burning attempts on a closed port; pending work resumes automatically if the local model comes online, or times out as starved if offline everywhere.
-- **Capacity.** Respect per-node `max_tasks`, per-run `max_parallel`, global `[server.harness.<h>] max_concurrent`, per-node `[node.harness.<h>] max_concurrent`, and per-node resolved-model `[node.model."<m>"] max_concurrent` (`NodeInfo.ModelLimits`). All caps default to `0` (unlimited). Waiting attempts hold only memory and release node, harness, and model slots. Active attempts are charged against `t.SpecAt(a.SpecRev)` and `a.ResolvedModel(spec)`.
+- **Capacity.** Each run defaults to 64 agent tasks over its lifetime (`policy.max_tasks`) and four concurrent attempts (`policy.max_parallel`). Each node defaults to four slots across runs (`node.max_tasks`). Optional `max_concurrent` limits apply to server-wide harnesses, node harnesses and resolved models on each node. These optional limits default to zero, meaning unlimited. Waiting attempts retain memory while releasing node, harness and model slots. Active attempts are charged against `t.SpecAt(a.SpecRev)` and `a.ResolvedModel(spec)`.
 - **Retries go elsewhere.** A retry is not placed on a node where the task was already lost or failed for the node's own reasons while another node could take it; it waits for that node, even a busy one. Only when every such node has failed it may it go back.
 - **Rank:** prefer inference residency tier (`ready` with free slot > resident/loading/unprobed > `sleeping`), then `[node] priority` (higher first, default `0`), then `from` locality, lowest load, and node ID.
 - **Fairness:** Older declarations take priority. Among tasks declared at the same time, those with more unfinished downstream dependents go first. The scheduler respects per-run limits and backfills spare capacity. A task that fits nowhere shows its reason, and a declaration that no registered machine could take even when idle (harness not ready anywhere, a label nobody has, more CPU or memory than the largest machine) is refused at once with the reason and what would work. A machine that is offline for the moment still counts, and while no machine is online at all the task is accepted and waits.
@@ -367,7 +379,7 @@ telemetry gives no preference. Inventory still determines eligibility.
 | Call | CLI flags, MCP arguments | Per-run and per-task overrides |
 
 - Every layer is optional. With no file anywhere, one machine works: the server listens on loopback, runs the local node, and a Lead session finds it.
-- The effective spec is resolved once and stored in `run.created` and `task.declared`. Model, effort and limits live in the spec, never in node config.
+- The effective spec is resolved once and stored in `run.created` and `task.declared`. The spec records task requirements. Node configuration controls local capacity and how model names resolve.
 - Strict schema: unknown keys and wrong types are errors; each file's problems are reported together, with a suggestion for a key that is close. `swarm config show --origin`, `swarm config check`.
 - Configuration is what an operator has a reason to change; implementation limits stay constants, one file per package.
 - Dependencies, `[workspace] deps`: the built-in default resolves to `none` when all `bind_dirs` are absent. Explicit `bind` always pins the run to its origin node and mounts dependency directories read-only. `none` uses only the base tree. `setup` makes the run portable with a command (`[workspace.setup] command`) that runs in the workspace before every agent and check, inside the same unit and under the same limits, and always online, even before an offline check. There is no cache of its own to key, fill or evict: the shared package caches make it fast, and its output lands in ignored directories, so it never enters a patch. A failing setup ends the attempt as `failed` with code `setup`.
@@ -403,7 +415,7 @@ Where behaviour is a pure function of inputs (stream drivers, scrubber vectors, 
 
 Multiple interactive sessions can coordinate work in one shared run across worktrees of the same repository.
 
-1. **Peer members, no authz wall.** Every verified joined member (`actor = "lead:<name>"`) can direct the run: declare and update tasks, release gates, message, and apply patches. `Member.Status` is informational only — `active` (default) or `planning`, the latter identifying peers whose ready held gates can wake active members. Attempt-token authorization, member identity binding, revision checks (`expected_rev`, cross-member releases via `Task.UpdatedBy`), and checkout-scoped patch receipts remain enforced; there is no planner role or promotion ceremony.
+1. **Peer authority.** Every verified joined member (`actor = "lead:<name>"`) can direct the run: declare and update tasks, release gates, message, and apply patches. `Member.Status` is informational only — `active` (default) or `planning`, the latter identifying peers whose ready held gates can wake active members. Attempt-token authorization, member identity binding, revision checks (`expected_rev`, cross-member releases via `Task.UpdatedBy`), and checkout-scoped patch receipts remain enforced; members do not need a separate planner role.
 2. **Proposed gates.** A ready gate carries `proposed_by` naming its declaring actor when that differs from the primary, so releases attribute authorship; inspecting `prompt` and passing `expected_rev` still guard cross-member releases.
 3. **Per-turn delta hooks.** `swarm install` registers state-delta hooks at turn boundaries — AgY `PreInvocation`, Claude Code and Codex `UserPromptSubmit`, Pi `before_agent_start` — so active-run context (open runs, members with status/scope, overlaps, peer updates) stays fresh without a daemon or manual polling.
 4. **Natural `RepoKey` auto-attach.** Joining is lazy and optional: a spawn whose `RepoKey` matches exactly one open run attaches to it (uploading a checkpoint when the tree diverges) and returns overlap warnings; multiple open matches require an explicit run or `new_run: true` for an independent run. Explicit `join_run(focus, scope, status?)` / `swarm join` remains for surfacing plans with zero workers spawned.

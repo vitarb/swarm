@@ -1,17 +1,14 @@
-# Multi-Agent Playbooks & Role Tuning
-
-> [!NOTE]
-> **WIP / Pre-Release (`< v1.0`):** Swarm is under active pre-release iteration. Wire protocols, event schemas, CLI JSON, MCP tool schemas, and config keys may change freely prior to `v1.0`.
+# Multi-agent workflows
 
 Start with a [built-in recipe](#3-built-in-recipes) for implementation and review. For custom workflows, use the same dependencies and gates directly with `swarm plan` or `spawn_agents`.
 
-The first three playbooks use the [sample roles](#2-roles-and-model-limits). Configure them before creating the run. Each run keeps the roles it started with. To try the scratch example you only need a working default harness.
+The first three workflows use the [sample roles](#2-roles-and-model-limits). Configure them before creating the run. Each run keeps the roles it started with. To try the scratch example you only need a working default harness.
 
 ---
 
-## 1. Five Playbooks
+## 1. Five workflows
 
-### Playbook 1: Scout → Gate → Parallel Build
+### Map the code before parallel changes
 
 Have a read-only scout map the code before either worker starts. Use the map to refine the assignments and release each worker when ready.
 
@@ -51,7 +48,7 @@ Have a read-only scout map the code before either worker starts. Use the map to 
 
 ---
 
-### Playbook 2: Gated Architect Review Before Implementation
+### Approve a design before implementation
 
 Ask the architect for a design and hold both workers until you approve it. Override the architect’s write access on this task.
 
@@ -62,7 +59,7 @@ Ask the architect for a design and hold both workers until you approve it. Overr
 
 ---
 
-### Playbook 3: Independent Diff Review Across Waves (`diff_base`)
+### Review changes across several patches
 
 A reviewer started after you apply patches sees a snapshot of your current checkout. Its own `git diff HEAD` starts empty. To review all changes since the run began, use `--diff-base run_base` in that run. To compare against a Git revision instead, pass a ref such as `HEAD~1`.
 
@@ -75,7 +72,7 @@ Swarm computes a byte-preserving diff against that immutable tree and mounts `/i
 
 ---
 
-### Playbook 4: Conflict-Resilient Fan-In & Partial Salvage
+### Resolve conflicts and reuse partial results
 
 - **Merge overlapping changes.** Give an integrator `from: ["w1", "w2", "w3"]` and `from_conflict: "ref"`. Non-conflicting inputs merge into `/workspace`. The integrator must review the entire `/inputs/<id>/diff.patch` for each conflicting input, including any files that merged cleanly on their own.
 - **Retry a task in place.** Use `retry_agent` to change resources, model or instructions. The new attempt starts clean. Look for the previous attempt’s partial patch in `/inputs/_prev/diff.patch`, its report in `/inputs/_prev/result.md`, and its published files under `/inputs/_prev/published/`. Follow the worker brief before applying a partial diff.
@@ -83,7 +80,7 @@ Swarm computes a byte-preserving diff against that immutable tree and mounts `/i
 
 ---
 
-### Playbook 5: Non-Repo Scratch Pipelines (`workspace: "none"`)
+### Scratch work outside Git
 
 Compare two independent designs outside Git. The judge can read both proposals through the explicit references.
 
@@ -163,6 +160,8 @@ Choose a recipe based on who splits the work. Both use `spawn_flow` or `swarm fl
 
 Preview the expanded tasks, roles, budget, and placement advice with `swarm flow implement-accept "Add retry backoff" --dry-run` or `preview: true` over MCP. With one default model you may see a warning that implementation and review share a model family. To use independent models, configure different families for `worker` and `architect`.
 
+Built-in recipes require a Git checkout. Use [scratch tasks](#scratch-work-outside-git) for work outside a repository.
+
 For custom delegation, use `swarm spawn --max-children 2 --child-role worker "Implement retries and update the docs"`. The child role is a default that children may override. The default `policy.max_depth = 3` allows a worker to delegate to a second level that can itself start leaf workers. All levels count toward `policy.max_tasks`.
 
 The following preset uses the sample roles above. Add it to the same file and run `swarm flow thorough "Add retry backoff" --dry-run` to see the held acceptance task.
@@ -180,7 +179,7 @@ accept = "architect"
 
 ---
 
-## 4. Multi-Session Repo Coordination: Peer Co-Leads
+## 4. Share a repository run across sessions
 
 Sessions in sibling Git worktrees can coordinate in one shared run.
 

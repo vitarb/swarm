@@ -1,6 +1,6 @@
-# Contributing to swarm
+# Contributing to Swarm
 
-Thanks for your interest in contributing.
+You can build Swarm and run the tests without a model account or an existing Swarm installation. For a first change, work on a branch from `master`, test the affected package and run `make check` before opening a pull request.
 
 ## Prerequisites
 
@@ -17,13 +17,14 @@ go test -short -race ./...
 make check
 ```
 
-For a focused end-to-end test with a scripted worker and real Linux sandbox, run `go test -v ./internal/client -run ^TestTeamSystemd$ -count=1`. This needs no model login. Check that the test ran on your host.
+For a focused end-to-end test with a scripted worker and real Linux sandbox, run `go test -v ./internal/client -run ^TestTeamSystemd$ -count=1`. This needs no model login. Check the verbose output for a pass or a skip on your host.
 
-Update golden files only when output changes are intentional and review the resulting diff.
+Update golden files only for intentional output changes. Run the command for the affected package and review the diff.
 
 ```sh
 go test ./internal/install -update
 go test ./internal/mcp -run ^TestToolsList$ -update
+go test ./internal/ui -run ^TestProjectGolden$ -update
 ```
 
 Keep `internal/model/testdata/preview.jsonl` fixed. It exercises replay of a previously written log. For incompatible event semantics or layouts, bump `formatVersion` in `internal/store/bolt.go`, replace the fixture deliberately and update the [upgrade notes](docs/operations.md#upgrades-and-recovery).
@@ -39,6 +40,8 @@ go test ./internal/ui -run '^$' -bench '^BenchmarkProject$' -benchmem
 GOMAXPROCS=4 go test ./internal/server -run '^$' -bench '^BenchmarkPublish$' -benchtime=100x -count=5
 go test -v -count=1 -timeout=15m ./internal/server/httpapi -run '^TestMonitorLoad$/^1x2000$' -args -scale-soak=10m
 ```
+
+To capture the grouped dashboard shown in the README, set `UI_BROWSER_SHOTS_DIR` to an empty temporary directory and run `go test -count=1 ./internal/ui -run '^TestWebScale$/^1x2000$'`. Review `swarm-scale.png` before replacing the checked-in image.
 
 The projection benchmark covers 20, 200, 2,000 and 5,000 agents. Publication measures time under the engine lock, excluding first-reader JSON encoding. The Linux PTY test measures key input through terminal output. The headless browser checks navigation and the number of mounted rows. Repeat timing runs without the race detector on an idle host.
 

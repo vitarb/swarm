@@ -67,7 +67,7 @@ func flowSliceParams() []param {
 	}
 }
 
-// The lead role: fifteen single-verb tools, each a thin mapping onto client.Lead.
+// Each Lead tool maps to one operation on client.Lead.
 // Param names match the request types' JSON tags.
 func leadTools(l client.Lead) []*tool {
 	return []*tool{
