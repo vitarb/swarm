@@ -127,4 +127,27 @@ func TestDriverEditPathsAndBoardReadTelemetry(t *testing.T) {
 			t.Fatalf("empty stream BoardRead = %v, want nil (unknown)", *out.BoardRead)
 		}
 	})
+
+	t.Run("batched_codex_shell_board_reads_and_false_positive_guards", func(t *testing.T) {
+		cases := []struct {
+			cmd  string
+			want bool
+		}{
+			{`ls -la /inputs /publish; cat /inputs/_index.json /inputs/_board.md /inputs/_diff/changed_files.txt; wc -l /inputs/_diff/diff.patch`, true},
+			{`for f in /inputs/_index.json /inputs/_board.md /workspace/AGENTS.md; do if test -f "$f"; then cat "$f"; fi; done`, true},
+			{`if test -f /inputs/_board.md; then head -n 80 /inputs/_board.md; fi`, true},
+			{`bash -lc 'cat /inputs/_board.md | head -n 40'`, true},
+			// Strict false-positive rejections:
+			{`ls -la /inputs/_board.md`, false},
+			{`if test -f /inputs/_board.md; then echo exists; fi`, false},
+			{`for f in /inputs/_board.md; do ls -l "$f"; done`, false},
+			{`echo "cat /inputs/_board.md"`, false},
+			{`cat /inputs/_board.md > /tmp/out.txt`, false},
+		}
+		for _, tc := range cases {
+			if got := shellReadsBoard(tc.cmd); got != tc.want {
+				t.Errorf("shellReadsBoard(%q) = %v, want %v", tc.cmd, got, tc.want)
+			}
+		}
+	})
 }

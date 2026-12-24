@@ -237,49 +237,170 @@ var boardReadCommands = map[string]bool{
 }
 
 // shellReadsBoard conservatively detects direct shell reads of
-// /inputs/_board.md (such as `cat /inputs/_board.md`, `head -n 20
-// /inputs/_board.md`, `sed -n '1,80p' /inputs/_board.md`). It rejects mere
-// mentions, existence tests (test/[ /ls/stat), echoed paths, redirections,
-// and ambiguous compound scripts.
+// /inputs/_board.md across both standalone commands (`cat /inputs/_board.md`,
+// `head -n 20 /inputs/_board.md`, `sed -n '1,80p' /inputs/_board.md`) and
+// common batched orientation statements used by Codex/shell harnesses
+// (`ls /inputs; cat /inputs/_index.json /inputs/_board.md`,
+// `if test -f /inputs/_board.md; then cat /inputs/_board.md; fi`,
+// `for f in /inputs/_index.json /inputs/_board.md; do if test -f "$f"; then cat "$f"; fi; done`).
+// It still rejects mere mentions, existence tests without a read command
+// (`test`/`[`/`ls`/`stat`), echoed commands, redirections, and failed calls.
 func shellReadsBoard(command string) bool {
 	command = strings.TrimSpace(unwrapShellCommand(command))
 	if command == "" || !strings.Contains(command, "_board.md") {
 		return false
 	}
-	// Reject multiline scripts, command substitution, chaining, or redirections.
-	if strings.ContainsAny(command, "\n\r;>`$") || strings.Contains(command, "||") {
+	// Reject command substitution (`$(...)` / backticks) or output redirections.
+	if strings.ContainsAny(command, "`>") || strings.Contains(command, "$(") {
 		return false
 	}
-	toks, err := shlexSplit(command)
-	if err != nil || len(toks) < 2 {
-		return false
-	}
-	// Allow optional single leading `cd <dir> && `.
-	if len(toks) >= 4 && toks[0] == "cd" && toks[2] == "&&" {
-		toks = toks[3:]
-	}
-	// Reject remaining compound chains.
-	if slices.Contains(toks, "&&") {
-		return false
-	}
-	// Only inspect the first pipeline stage (e.g. `cat /inputs/_board.md | head -n 40`).
-	if pipeIdx := slices.Index(toks, "|"); pipeIdx >= 0 {
-		toks = toks[:pipeIdx]
-	}
-	if len(toks) < 2 {
-		return false
-	}
-	cmd := path.Base(toks[0])
-	if !boardReadCommands[cmd] {
-		return false
-	}
-	for _, arg := range toks[1:] {
-		if strings.HasPrefix(arg, "-") {
+	stmts := splitShellStatements(command)
+	loopVars := map[string]bool{}
+	for _, stmt := range stmts {
+		// Strip trailing pipeline stages so only the producer command is checked.
+		if pipeIdx := indexUnquoted(stmt, '|'); pipeIdx >= 0 {
+			stmt = stmt[:pipeIdx]
+		}
+		toks, err := shlexSplit(stmt)
+		if err != nil || len(toks) == 0 {
 			continue
 		}
-		if isBoardPath(arg) {
-			return true
+		// Peel leading shell control-flow keywords (e.g. `if`, `then`, `do`, `elif`, `else`).
+		for len(toks) > 0 {
+			switch toks[0] {
+			case "if", "then", "elif", "else", "do":
+				toks = toks[1:]
+			case "fi", "done":
+				if toks[0] == "done" {
+					clear(loopVars)
+				}
+				toks = toks[1:]
+			default:
+				goto parsed
+			}
+		}
+	parsed:
+		if len(toks) == 0 {
+			continue
+		}
+		// Track `for <var> in ... /inputs/_board.md ...` loop headers.
+		if toks[0] == "for" && len(toks) >= 4 && toks[2] == "in" {
+			varName := toks[1]
+			for _, w := range toks[3:] {
+				if isBoardPath(w) {
+					loopVars[varName] = true
+					break
+				}
+			}
+			continue
+		}
+		if len(toks) < 2 {
+			continue
+		}
+		cmd := path.Base(toks[0])
+		if !boardReadCommands[cmd] {
+			continue
+		}
+		for _, arg := range toks[1:] {
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+			if isBoardPath(arg) || isLoopBoardVar(arg, loopVars) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func isLoopBoardVar(arg string, loopVars map[string]bool) bool {
+	if len(loopVars) == 0 || !strings.HasPrefix(arg, "$") {
+		return false
+	}
+	name := strings.TrimPrefix(arg, "$")
+	if strings.HasPrefix(name, "{") && strings.HasSuffix(name, "}") {
+		name = name[1 : len(name)-1]
+	}
+	return loopVars[name]
+}
+
+// splitShellStatements splits a shell command on unquoted `;`, `&&`, `||`, and
+// newlines so individual commands in a batched orientation line can be parsed.
+func splitShellStatements(s string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	flush := func() {
+		if part := strings.TrimSpace(cur.String()); part != "" {
+			out = append(out, part)
+		}
+		cur.Reset()
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			cur.WriteByte(ch)
+			if ch == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			quote = ch
+			cur.WriteByte(ch)
+		case '\\':
+			cur.WriteByte(ch)
+			if i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+			}
+		case ';', '\n', '\r':
+			flush()
+		case '&':
+			if i+1 < len(s) && s[i+1] == '&' {
+				flush()
+				i++
+			} else {
+				cur.WriteByte(ch)
+			}
+		case '|':
+			if i+1 < len(s) && s[i+1] == '|' {
+				flush()
+				i++
+			} else {
+				cur.WriteByte(ch)
+			}
+		default:
+			cur.WriteByte(ch)
+		}
+	}
+	flush()
+	return out
+}
+
+func indexUnquoted(s string, target byte) int {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = ch
+		} else if ch == '\\' && i+1 < len(s) {
+			i++
+		} else if ch == target {
+			return i
+		}
+	}
+	return -1
 }
