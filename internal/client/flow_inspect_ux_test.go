@@ -1,7 +1,10 @@
 package client
 
 import (
+	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -303,8 +306,45 @@ func TestApplyBatchAllSettledDedupAndSkipConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SpawnBatch: %v", err)
 	}
-	if w, err := lead.Wait(e.ctx, WaitRequest{All: true, TimeoutSeconds: 30}); err != nil || w.TimedOut {
+	w, err := lead.Wait(e.ctx, WaitRequest{All: true, TimeoutSeconds: 30})
+	if err != nil || w.TimedOut {
 		t.Fatalf("Wait: %+v (%v)", w, err)
+	}
+
+	// Preview receipts behave like real ones, including implicit inputs.
+	targets := map[string]ApplyTarget{}
+	for _, ag := range w.Settled {
+		if ag.Patch != nil {
+			targets[ag.ID] = ApplyTarget{ID: ag.ID, ExpectedSHA: ag.Patch.SHA}
+		}
+	}
+	for _, ids := range [][]string{{"a1", "a2", "a1"}, {"a2", "a1"}} {
+		req := ApplyBatchRequest{Run: batch.Run, DryRun: true}
+		for _, id := range ids {
+			req.Targets = append(req.Targets, targets[id])
+		}
+		partial, err := lead.ApplyBatch(e.ctx, req)
+		if err == nil || partial == nil || len(partial.Applied) != len(ids)-1 || partial.Failed == nil || partial.Failed.ID != "a1" || !strings.Contains(partial.Failed.Reason, "already applied") {
+			t.Fatalf("preview %v: %+v %v", ids, partial, err)
+		}
+		if len(ids) == 3 {
+			r := partial.Applied[1].Result
+			if len(r.Includes) != 0 || !slices.Equal(r.Paths, []string{"b.txt"}) {
+				t.Fatalf("preview repeated earlier input: %+v", r)
+			}
+		}
+	}
+
+	// c1 and c2 each merge cleanly into the original checkout. A preview
+	// must see the conflict in sequence, even when we skip it and continue.
+	dry, err := lead.ApplyBatch(e.ctx, ApplyBatchRequest{
+		Run: batch.Run, AllSettled: true, SkipConflicts: true, DryRun: true,
+	})
+	if err != nil || len(dry.Applied) != 2 || len(dry.Skipped) != 1 || dry.Skipped[0].ID != "c2" {
+		t.Fatalf("preview: %+v %v", dry, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(e.repo, "shared.txt")); err != nil || string(b) != "base\n" {
+		t.Fatalf("preview changed shared.txt: %q %v", b, err)
 	}
 
 	// AllSettled with SkipConflicts:
@@ -328,5 +368,12 @@ func TestApplyBatchAllSettledDedupAndSkipConflicts(t *testing.T) {
 	}
 	if res.Applied[1].ID != "c1" || res.Skipped[0].ID != "c2" {
 		t.Fatalf("expected c1 applied and c2 skipped, got applied=%+v skipped=%+v", res.Applied, res.Skipped)
+	}
+	dry.DryRun = false
+	for i := range dry.Applied {
+		dry.Applied[i].Result.DryRun = false
+	}
+	if !reflect.DeepEqual(dry, res) {
+		t.Fatalf("preview %+v differs from execution %+v", dry, res)
 	}
 }

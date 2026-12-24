@@ -381,6 +381,15 @@ func TestApplyUnrecordedErrorPreservesPathsAndIdempotentRecovery(t *testing.T) {
 		t.Fatalf("UnrecordedApplyError missing context: %+v (%s)", ue, ue.Error())
 	}
 
+	writeFile(t, filepath.Join(e.repo, "app.txt"), "base\n")
+	batch, err := lead.ApplyBatch(e.ctx, ApplyBatchRequest{Targets: []ApplyTarget{{ID: seed.ID, ExpectedSHA: sha}}})
+	if batch == nil || len(batch.Applied) != 0 || batch.Failed == nil || batch.Failed.Written == nil || batch.Failed.Written.SHA != sha || !slices.Equal(batch.Failed.Written.Paths, []string{"app.txt"}) {
+		t.Fatalf("receipt failure lost batch write details: %+v (%v)", batch, err)
+	}
+	if !errors.As(err, &ue) {
+		t.Fatalf("batch lost receipt error: %v", err)
+	}
+
 	// Re-enabling receipt recording and re-running Apply records idempotently.
 	blockApplied.Store(false)
 	lead.api = origAPI

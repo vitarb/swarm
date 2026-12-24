@@ -1315,37 +1315,18 @@ func runApply(c *cli, args []string) int {
 		}
 		defer done()
 		bres, err := s.ApplyBatch(ctx, breq)
+		if bres != nil {
+			if lf.json {
+				if code := c.emit(bres); code != exitOK {
+					return code
+				}
+			} else {
+				printApplyBatch(c.stdout, bres)
+			}
+		}
 		if err != nil {
 			return c.fail(err)
 		}
-		if lf.json {
-			return c.emit(bres)
-		}
-		verb := "applied"
-		if bres.DryRun {
-			verb = "would apply"
-		}
-		if len(bres.Applied) == 0 && len(bres.Skipped) == 0 {
-			fmt.Fprintln(c.stdout, "no unapplied settled patches")
-			return exitOK
-		}
-		for _, item := range bres.Applied {
-			if item.Result.Note != "" {
-				fmt.Fprintf(c.stdout, "%s %s (sha %s): %s\n", verb, item.ID, short(item.Result.SHA), item.Result.Note)
-			} else {
-				fmt.Fprintf(c.stdout, "%s %s (sha %s): %s\n", verb, item.ID, short(item.Result.SHA), plural(len(item.Result.Paths), "path"))
-			}
-			for _, p := range item.Result.Paths {
-				fmt.Fprintln(c.stdout, "  "+p)
-			}
-			if len(item.Result.Includes) > 0 {
-				fmt.Fprintf(c.stdout, "  with: %s\n", strings.Join(item.Result.Includes, ", "))
-			}
-		}
-		for _, sk := range bres.Skipped {
-			fmt.Fprintf(c.stdout, "skipped conflict %s (sha %s): %s\n", sk.ID, short(sk.SHA), strings.Join(sk.Paths, ", "))
-		}
-		fmt.Fprintf(c.stdout, "summary: %s %d patch(es), skipped %d conflict(s)\n", verb, len(bres.Applied), len(bres.Skipped))
 		return exitOK
 	}
 
@@ -1381,26 +1362,55 @@ func runApply(c *cli, args []string) int {
 	if lf.json {
 		return c.emit(res)
 	}
+	printApply(c.stdout, r.ID, res)
+	return exitOK
+}
+
+func printApplyBatch(out io.Writer, batch *client.ApplyBatchResult) {
+	if len(batch.Applied) == 0 && len(batch.Skipped) == 0 && batch.Failed == nil {
+		fmt.Fprintln(out, "no unapplied settled patches")
+		return
+	}
+	for _, item := range batch.Applied {
+		printApply(out, item.ID, &item.Result)
+	}
+	for _, sk := range batch.Skipped {
+		fmt.Fprintf(out, "skipped conflict %s (sha %s): %s\n", sk.ID, short(sk.SHA), strings.Join(sk.Paths, ", "))
+	}
+	verb := "applied"
+	if batch.DryRun {
+		verb = "would apply"
+	}
+	fmt.Fprintf(out, "summary: %s %d patch(es), skipped %d conflict(s)", verb, len(batch.Applied), len(batch.Skipped))
+	if failure := batch.Failed; failure != nil {
+		fmt.Fprintf(out, ", stopped at %s (sha %s)", failure.ID, short(failure.SHA))
+		if failure.Written != nil {
+			fmt.Fprint(out, " (patch landed without receipt)")
+		}
+	}
+	fmt.Fprintln(out)
+}
+
+func printApply(out io.Writer, id string, res *client.ApplyResult) {
 	verb := "applied"
 	if res.DryRun {
 		verb = "would apply"
 	}
 	if res.Note != "" {
-		fmt.Fprintf(c.stdout, "%s %s (sha %s): %s\n", verb, r.ID, short(res.SHA), res.Note)
+		fmt.Fprintf(out, "%s %s (sha %s): %s\n", verb, id, short(res.SHA), res.Note)
 	} else {
-		fmt.Fprintf(c.stdout, "%s %s (sha %s): %s\n", verb, r.ID, short(res.SHA), plural(len(res.Paths), "path"))
+		fmt.Fprintf(out, "%s %s (sha %s): %s\n", verb, id, short(res.SHA), plural(len(res.Paths), "path"))
 	}
 	for _, p := range res.Paths {
-		fmt.Fprintln(c.stdout, "  "+p)
+		fmt.Fprintln(out, "  "+p)
 	}
 	if len(res.Includes) > 0 {
-		fmt.Fprintf(c.stdout, "with the work it was started from: %s\n", strings.Join(res.Includes, ", "))
+		fmt.Fprintf(out, "with the work it was started from: %s\n", strings.Join(res.Includes, ", "))
 	}
 	if len(res.BypassedChecks) > 0 {
-		fmt.Fprintf(c.stdout, "bypassed required checks: %s\n", strings.Join(res.BypassedChecks, ", "))
+		fmt.Fprintf(out, "bypassed required checks: %s\n", strings.Join(res.BypassedChecks, ", "))
 	}
 	if !res.Exact {
-		fmt.Fprintln(c.stdout, "note: the checkout had other changes, which were kept; the result is not exactly the tree the agent and its checks saw")
+		fmt.Fprintln(out, "note: the checkout had other changes, which were kept; the result is not exactly the tree the agent and its checks saw")
 	}
-	return exitOK
 }

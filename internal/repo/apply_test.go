@@ -287,3 +287,43 @@ func TestApplyDryRun(t *testing.T) {
 		t.Fatalf("applied %+v", real)
 	}
 }
+
+func TestApplyPreviewCumulativeDiskGuards(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t)
+	dir, base := userCheckout(t, s)
+	writeFiles(t, dir, map[string]string{"build/local.o": "unseen\n"})
+	first := task(t, s, base, func(ws string) {
+		if err := os.Remove(filepath.Join(ws, "b.txt")); err != nil {
+			t.Fatal(err)
+		}
+		writeFiles(t, ws, map[string]string{"b.txt/inner": "now a directory\n"})
+	})
+	conflict := task(t, s, base, edit(t, map[string]string{".gitignore": "\n", "build": "a file\n"}))
+	next := task(t, s, first.Commit, edit(t, map[string]string{"b.txt/sub/later": "new\n"}))
+	before := fingerprint(t, dir)
+	preview, err := s.BeginPreview(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer preview.Close()
+	if _, err := preview.Apply(ctx, base, first.Commit); err != nil {
+		t.Fatal(err)
+	}
+	var ce *ConflictError
+	if _, err := preview.Apply(ctx, base, conflict.Commit); !errors.As(err, &ce) || !slices.Equal(ce.Paths, []string{"build"}) {
+		t.Fatalf("expected ignored directory conflict, got %v", err)
+	}
+	got, err := preview.Apply(ctx, first.Commit, next.Commit)
+	if err != nil || !slices.Equal(got.Paths, []string{"b.txt/sub/later"}) || !got.Exact {
+		t.Fatalf("cumulative preview: %+v %v", got, err)
+	}
+	if fingerprint(t, dir) != before {
+		t.Fatal("preview touched the checkout")
+	}
+	applyResult(t, s, dir, base, first.Commit)
+	real := applyResult(t, s, dir, first.Commit, next.Commit)
+	if got.Tree != real.Tree || !slices.Equal(got.Paths, real.Paths) || got.Exact != real.Exact {
+		t.Fatalf("preview %+v, real %+v", got, real)
+	}
+}

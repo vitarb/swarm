@@ -32,7 +32,7 @@ func (s *Store) Apply(ctx context.Context, checkout string, base, result model.G
 		return Applied{}, err
 	}
 	defer s.dropHold(ours)
-	plan, err := s.planMerge(ctx, checkout, ours, set, base, result, true)
+	plan, err := s.planMerge(ctx, checkout, ours, set, ours.Tree, base, result, true)
 	if err != nil {
 		return Applied{}, err
 	}
@@ -41,4 +41,43 @@ func (s *Store) Apply(ctx context.Context, checkout string, base, result model.G
 		return a, nil
 	}
 	return a, s.write(ctx, plan)
+}
+
+// ApplyPreview simulates sequential applies to one checkout. Only a clean
+// merge advances its tree. The caller must close the preview after the batch.
+type ApplyPreview struct {
+	store *Store
+	root  string
+	disk  Snapshot
+	files *fileset
+	tree  model.GitHash
+}
+
+func (s *Store) BeginPreview(ctx context.Context, checkout string) (*ApplyPreview, error) {
+	disk, files, err := s.snapshotCheckout(ctx, checkout, nil, nil, false)
+	if err != nil {
+		return nil, err
+	}
+	return &ApplyPreview{store: s, root: checkout, disk: disk, files: files, tree: disk.Tree}, nil
+}
+
+func (p *ApplyPreview) Close() {
+	p.store.dropHold(p.disk)
+}
+
+func (p *ApplyPreview) Apply(ctx context.Context, base, result model.GitHash) (Applied, error) {
+	plan, err := p.store.planMerge(ctx, p.root, p.disk, p.files, p.tree, base, result, true)
+	if err != nil {
+		return Applied{}, err
+	}
+	// The merge plan checks every proposed write against the original disk
+	// but the operator needs the paths changed by this step alone.
+	if p.tree != p.disk.Tree && plan.merged != p.tree {
+		plan.changes, err = p.store.treeChanges(ctx, p.tree, plan.merged)
+		if err != nil {
+			return Applied{}, err
+		}
+	}
+	p.tree = plan.merged
+	return plan.applied(), nil
 }

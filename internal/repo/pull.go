@@ -19,7 +19,7 @@ func (s *Store) Pull(ctx context.Context, ws Workspace, base, result model.GitHa
 		return Applied{}, err
 	}
 	defer s.dropHold(ours)
-	plan, err := s.planMerge(ctx, ws.Dir, ours, set, base, result, false)
+	plan, err := s.planMerge(ctx, ws.Dir, ours, set, ours.Tree, base, result, false)
 	if err != nil {
 		return Applied{}, err
 	}

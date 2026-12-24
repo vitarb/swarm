@@ -570,3 +570,41 @@ func TestScopedGateAndUsageDetails(t *testing.T) {
 		t.Errorf("missing reported zero in %s", detail.String())
 	}
 }
+
+func TestBatchApplyReportsPartialResults(t *testing.T) {
+	e := newLeadEnv(t)
+	e.must("spawn", "--harness", "fake", "--id", "one", "FAKE_WRITE:README:first")
+	e.must("spawn", "--harness", "fake", "--id", "two", "FAKE_WRITE:README:second")
+	e.must("spawn", "--harness", "fake", "--id", "extra", "FAKE_WRITE:extra:last")
+	e.must("wait", "--all", "--timeout", "60")
+
+	code, out, stderr := e.swarm("apply", "--all-settled", "--dry-run")
+	if code != exitConflict || !strings.Contains(out, "would apply one") || !strings.Contains(out, "stopped at two") ||
+		!strings.Contains(stderr, "conflicts") || strings.Contains(out, "would apply extra") {
+		t.Fatalf("dry-run: %d %q %q", code, out, stderr)
+	}
+	for _, preview := range []bool{true, false} {
+		args := []string{"apply", "--all-settled", "--json"}
+		if preview {
+			args = append(args, "--dry-run")
+		}
+		code, out, stderr = e.swarm(args...)
+		var res client.ApplyBatchResult
+		if err := json.Unmarshal([]byte(out), &res); err != nil || code != exitConflict ||
+			res.DryRun != preview || len(res.Applied) != 1 || res.Applied[0].ID != "one" ||
+			res.Failed == nil || res.Failed.ID != "two" || res.Failed.SHA == "" ||
+			len(res.Failed.Paths) != 1 || res.Failed.Paths[0] != "README" || res.Failed.Written != nil {
+			t.Fatalf("preview=%t: %d %q %q", preview, code, out, stderr)
+		}
+		want := "first\n"
+		if preview {
+			want = "readme\n"
+		}
+		if b, err := os.ReadFile(filepath.Join(e.repo, "README")); err != nil || string(b) != want {
+			t.Fatalf("README: %q %v", b, err)
+		}
+		if _, err := os.Stat(filepath.Join(e.repo, "extra")); !os.IsNotExist(err) {
+			t.Fatalf("batch continued after error: %v", err)
+		}
+	}
+}

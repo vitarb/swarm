@@ -43,28 +43,30 @@ func (p *mergePlan) applied() Applied {
 	return out
 }
 
-// planMerge merges result's tree into the directory snapshotted as ours,
-// 3-way against base's tree, and checks the writes. strict (Apply) makes
+// planMerge merges result into ours, 3-way against base. For a preview,
+// ours can include previous successful steps. Always check the cumulative
+// change against disk, so file/directory swaps and ignored files are
+// judged against the paths that actually exist. strict (Apply) makes
 // anything on disk that the snapshot did not see a conflict when a write
 // would replace it; otherwise (Pull) unseen files are replaced. Conflicts of
 // either kind are a *ConflictError naming result.
-func (s *Store) planMerge(ctx context.Context, root string, ours Snapshot, oursSet *fileset, base, result model.GitHash, strict bool) (*mergePlan, error) {
+func (s *Store) planMerge(ctx context.Context, root string, disk Snapshot, diskSet *fileset, ours, base, result model.GitHash, strict bool) (*mergePlan, error) {
 	trees, err := s.trees(ctx, base, result)
 	if err != nil {
 		return nil, err
 	}
-	p := &mergePlan{root: filepath.Clean(root), oursSet: oursSet, resultTree: trees[1]}
-	if p.merged, err = s.mergeTrees(ctx, trees[0], ours.Tree, trees[1]); err != nil {
+	p := &mergePlan{root: filepath.Clean(root), oursSet: diskSet, resultTree: trees[1]}
+	if p.merged, err = s.mergeTrees(ctx, trees[0], ours, trees[1]); err != nil {
 		var ce *ConflictError
 		if errors.As(err, &ce) {
 			ce.Commit = result
 		}
 		return nil, err
 	}
-	if p.merged == ours.Tree {
+	if p.merged == ours {
 		return p, nil
 	}
-	if p.changes, err = s.treeChanges(ctx, ours.Tree, p.merged); err != nil {
+	if p.changes, err = s.treeChanges(ctx, disk.Tree, p.merged); err != nil {
 		return nil, err
 	}
 	if err := s.checkLinks(ctx, p); err != nil {
@@ -149,12 +151,9 @@ func (p *mergePlan) checkDisk(strict bool) ([]string, error) {
 		if c.del {
 			continue
 		}
-		bad, err := p.checkParents(c.path, deleted, dirOK)
+		bad, err := p.checkDestination(c.path, deleted, dirOK, strict)
 		if err != nil {
 			return nil, err
-		}
-		if bad == "" {
-			bad = p.checkLeaf(c.path, deleted, strict)
 		}
 		if bad != "" {
 			conflicts = append(conflicts, bad)
@@ -163,22 +162,26 @@ func (p *mergePlan) checkDisk(strict bool) ([]string, error) {
 	return slices.Compact(slices.Sorted(slices.Values(conflicts))), nil
 }
 
-// checkParents verifies that every parent of path is a real directory, is
-// absent, or is a file the merge deletes. A symlink in the way is refused:
-// writing through it could land outside the directory.
-func (p *mergePlan) checkParents(rel string, deleted, ok map[string]bool) (string, error) {
+// checkDestination checks parents before probing the leaf. A symlink in
+// the way is refused: writing through it could land outside the directory.
+func (p *mergePlan) checkDestination(rel string, deleted, ok map[string]bool, strict bool) (string, error) {
 	var parents []string
 	for d := path.Dir(rel); d != "."; d = path.Dir(d) {
 		parents = append(parents, d)
 	}
 	slices.Reverse(parents) // from the root down: Lstat follows symlinks above its last element
 	for _, d := range parents {
+		if deleted[d] {
+			// A file or symlink becomes a new directory. Nothing underneath
+			// it exists yet, and probing deeper could follow the old link.
+			return "", nil
+		}
 		if ok[d] {
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(p.root, d))
 		switch {
-		case errors.Is(err, fs.ErrNotExist), err == nil && info.IsDir(), deleted[d]:
+		case errors.Is(err, fs.ErrNotExist), err == nil && info.IsDir():
 			ok[d] = true
 		case err != nil:
 			return "", err
@@ -188,7 +191,7 @@ func (p *mergePlan) checkParents(rel string, deleted, ok map[string]bool) (strin
 			return d, nil // an unseen file where a directory must go
 		}
 	}
-	return "", nil
+	return p.checkLeaf(rel, deleted, strict), nil
 }
 
 // checkLeaf returns rel if writing it would destroy something the merge did

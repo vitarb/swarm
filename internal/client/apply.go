@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
@@ -54,6 +55,17 @@ func (e *UnrecordedApplyError) Unwrap() error { return e.Cause }
 // records a checkout-scoped receipt. It is the only call that changes the
 // repository. A conflict writes nothing and returns *ConflictError.
 func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, error) {
+	return s.applyOne(ctx, r, nil)
+}
+
+// A dry-run batch advances the Git tree and checkout-scoped receipts together.
+// Explicit targets may refer to several runs that reuse the same task IDs.
+type batchPreview struct {
+	workspace *repo.ApplyPreview
+	receipts  map[model.RunID]map[string]bool
+}
+
+func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPreview) (*ApplyResult, error) {
 	if s.attempt != nil {
 		return nil, errors.New("an agent cannot apply to the Lead's checkout; `swarm pull <id>` merges a child's result into your workspace")
 	}
@@ -65,6 +77,9 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 	f, _, err := s.lookup(ctx, r.ID)
 	if err != nil {
 		return nil, err
+	}
+	if preview != nil && preview.receipts[f.view.Run.ID][string(f.task.Spec.ID)] {
+		return nil, fmt.Errorf("%s is already applied", f.task.Spec.ID)
 	}
 	if f.view.Run.Spec.Workspace.Scratch {
 		return nil, fmt.Errorf("%s belongs to a scratch run (workspace: \"none\") and cannot be applied to a checkout; read its output with %s",
@@ -87,7 +102,7 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 			f.view.Run.ID, f.view.Run.Spec.RepoKey, s.repoKey)
 	}
 
-	ag := s.agentOf(ctx, f)
+	ag := projectAgent(f.view, f.task, nil, op.actor, s.checkoutID, s.now(), s.hints)
 	deciding, patch, bypassedChecks, err := applicable(f, ag, s.checkoutID, s.hints, r.Force)
 	if err != nil {
 		return nil, err
@@ -153,7 +168,7 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 			return fmt.Errorf("task %s no longer exists in run %s", r.ID, op.run)
 		}
 		freshFound := found{view: fresh, task: freshTask}
-		freshAg := s.agentOf(ctx, freshFound)
+		freshAg := projectAgent(fresh, freshTask, nil, op.actor, s.checkoutID, s.now(), s.hints)
 		freshDeciding, freshPatch, freshBypassed, err := applicable(freshFound, freshAg, s.checkoutID, s.hints, r.Force)
 		if err != nil {
 			return err
@@ -167,6 +182,30 @@ func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, erro
 				r.ID, freshDeciding.ID, shortSHA, s.hints.inspect(r.ID, ViewDiff))
 		}
 		deciding, patch, bypassedChecks, ag = freshDeciding, freshPatch, freshBypassed, freshAg
+
+		if preview != nil {
+			if preview.workspace == nil {
+				preview.workspace, err = st.BeginPreview(ctx, s.root)
+				if err != nil {
+					return err
+				}
+			}
+			applied, err = preview.workspace.Apply(ctx, patchBase, patch.Commit)
+			if err != nil {
+				return err
+			}
+			seen := preview.receipts[op.run]
+			if seen == nil {
+				seen = map[string]bool{}
+				preview.receipts[op.run] = seen
+			}
+			ag.Includes = slices.DeleteFunc(ag.Includes, func(id string) bool { return seen[id] })
+			seen[ag.ID] = true
+			for _, id := range ag.Includes {
+				seen[id] = true
+			}
+			return nil
+		}
 
 		var applyErr error
 		applied, applyErr = st.Apply(ctx, s.root, patchBase, patch.Commit, repo.ApplyOptions{DryRun: r.DryRun})
@@ -395,7 +434,9 @@ func shaMatches(expected, actual string) bool {
 // checkout. When AllSettled is true, it discovers every settled unapplied agent
 // with a non-empty patch in the target run and skips ancestors already covered
 // by a downstream task's Includes. When SkipConflicts is true, conflicting
-// patches are recorded in Skipped instead of aborting the batch.
+// patches are recorded in Skipped instead of aborting the batch. A dry run
+// advances a virtual tree after each clean merge. If a target fails, the
+// result includes the successful prefix and the failure alongside the error.
 func (s *Session) ApplyBatch(ctx context.Context, r ApplyBatchRequest) (*ApplyBatchResult, error) {
 	if s.attempt != nil {
 		return nil, errors.New("an agent cannot apply to the Lead's checkout; `swarm pull <id>` merges a child's result into your workspace")
@@ -427,72 +468,68 @@ func (s *Session) ApplyBatch(ctx context.Context, r ApplyBatchRequest) (*ApplyBa
 		}
 		res.Run = string(v.Run.ID)
 
-		type cand struct {
-			task *model.Task
-			sha  string
-		}
-		var cands []cand
+		// Eligibility needs the checks and merged inputs, never the answer
+		// blobs. Project once per task without fetching the run's answers.
+		me := s.readOpContext(v, nil).actor
+		superseded := map[string]bool{}
 		for _, id := range v.Run.Order {
 			t := v.Run.Tasks[id]
 			if t == nil || t.Spec.Kind != model.KindAgent {
 				continue
 			}
-			f := found{view: v, task: t}
-			ag := s.agentOf(ctx, f)
-			_, patch, _, err := applicable(f, ag, s.checkoutID, s.hints, r.Force)
+			ag := projectAgent(v, t, nil, me, s.checkoutID, s.now(), s.hints)
+			_, patch, _, err := applicable(found{view: v, task: t}, ag, s.checkoutID, s.hints, r.Force)
 			if err != nil {
 				continue
 			}
-			cands = append(cands, cand{task: t, sha: string(patch.Digest)})
-		}
-		// Skip ancestors already carried inside a downstream candidate's merged tree.
-		superseded := map[string]bool{}
-		for _, c := range cands {
-			for _, inc := range builtOn(v.Run, c.task, s.checkoutID) {
+			targets = append(targets, ApplyTarget{ID: ag.ID, ExpectedSHA: string(patch.Digest)})
+			for _, inc := range ag.Includes {
 				superseded[inc] = true
 			}
 		}
-		targets = make([]ApplyTarget, 0, len(cands))
-		for _, c := range cands {
-			if superseded[string(c.task.Spec.ID)] {
-				continue
-			}
-			targets = append(targets, ApplyTarget{
-				ID:          string(c.task.Spec.ID),
-				ExpectedSHA: c.sha,
-			})
-		}
+		targets = slices.DeleteFunc(targets, func(target ApplyTarget) bool { return superseded[target.ID] })
 		if len(targets) == 0 {
 			return res, nil
 		}
 	}
 
-	runScope := res.Run
+	var preview *batchPreview
+	if r.DryRun {
+		preview = &batchPreview{receipts: make(map[model.RunID]map[string]bool)}
+		defer func() {
+			if preview.workspace != nil {
+				preview.workspace.Close()
+			}
+		}()
+	}
 	for _, tgt := range targets {
-		one, err := s.Apply(ctx, ApplyRequest{
-			Run:         runScope,
+		one, err := s.applyOne(ctx, ApplyRequest{
+			Run:         res.Run,
 			ID:          tgt.ID,
 			ExpectedSHA: tgt.ExpectedSHA,
 			DryRun:      r.DryRun,
 			Force:       r.Force,
-		})
-		if err != nil {
-			var ce *ConflictError
-			if r.SkipConflicts && errors.As(err, &ce) {
-				res.Skipped = append(res.Skipped, ApplyBatchSkipped{
-					ID:     tgt.ID,
-					SHA:    tgt.ExpectedSHA,
-					Reason: ce.Error(),
-					Paths:  ce.Paths,
-				})
+		}, preview)
+		if err == nil {
+			res.Applied = append(res.Applied, ApplyBatchItem{ID: tgt.ID, Result: *one})
+			continue
+		}
+		problem := ApplyBatchIssue{ID: tgt.ID, SHA: tgt.ExpectedSHA, Reason: err.Error()}
+		var ce *ConflictError
+		if errors.As(err, &ce) {
+			problem.Paths = ce.Paths
+			if r.SkipConflicts {
+				res.Skipped = append(res.Skipped, problem)
 				continue
 			}
-			if len(res.Applied) > 0 {
-				return res, fmt.Errorf("applied %d patch(es) before failing on %s: %w", len(res.Applied), tgt.ID, err)
-			}
-			return nil, err
 		}
-		res.Applied = append(res.Applied, ApplyBatchItem{ID: tgt.ID, Result: *one})
+		// A failed receipt happens after disk was changed. Preserve the
+		// complete write result so callers know which files actually landed.
+		if one != nil {
+			problem.Written = one
+		}
+		res.Failed = &problem
+		return res, fmt.Errorf("batch stopped at %s: %w", tgt.ID, err)
 	}
 	return res, nil
 }

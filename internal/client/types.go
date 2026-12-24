@@ -980,21 +980,22 @@ type ApplyBatchItem struct {
 	Result ApplyResult `json:"result"`
 }
 
-// ApplyBatchSkipped records one patch skipped due to a merge conflict when
-// SkipConflicts is enabled.
-type ApplyBatchSkipped struct {
-	ID     string   `json:"id"`
-	SHA    string   `json:"sha,omitempty"`
-	Reason string   `json:"reason"`
-	Paths  []string `json:"paths,omitempty"`
+// ApplyBatchIssue identifies a skipped conflict or the patch that stopped a batch.
+type ApplyBatchIssue struct {
+	ID      string       `json:"id"`
+	SHA     string       `json:"sha,omitempty"`
+	Reason  string       `json:"reason"`
+	Paths   []string     `json:"paths,omitempty"`
+	Written *ApplyResult `json:"written,omitempty"` // patch landed but receipt failed
 }
 
 // ApplyBatchResult summarizes a multi-patch apply pass.
 type ApplyBatchResult struct {
-	Run     string              `json:"run,omitempty"`
-	DryRun  bool                `json:"dry_run,omitempty"`
-	Applied []ApplyBatchItem    `json:"applied"`
-	Skipped []ApplyBatchSkipped `json:"skipped,omitempty"`
+	Run     string            `json:"run,omitempty"`
+	DryRun  bool              `json:"dry_run,omitempty"`
+	Applied []ApplyBatchItem  `json:"applied"`
+	Skipped []ApplyBatchIssue `json:"skipped,omitempty"`
+	Failed  *ApplyBatchIssue  `json:"failed,omitempty"`
 }
 
 // ConflictError refuses an apply that does not merge cleanly. Nothing was
@@ -1006,7 +1007,7 @@ type ConflictError struct {
 }
 
 func (e *ConflictError) Error() string {
-	msg := fmt.Sprintf("the patch of %s conflicts with the checkout in %s; nothing was changed. "+
+	msg := fmt.Sprintf("the patch of %s conflicts with the checkout in %s; nothing was changed by this patch. "+
 		"Start an agent from the current tree to redo it, or resolve by hand", e.ID, strings.Join(e.Paths, ", "))
 	if e.byHand != "" {
 		msg += ": " + e.byHand
