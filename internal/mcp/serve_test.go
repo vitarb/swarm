@@ -194,6 +194,8 @@ func TestLeadToolsMapArguments(t *testing.T) {
 		{"apply_patch", `{"id":"a1","expected_sha":"abc","dry_run":true}`,
 			`Apply {"id":"a1","expected_sha":"abc","dry_run":true}`,
 			`{"sha":"abc","paths":["a.go"],"exact":true}`},
+		{"inspect_agent", `{"run":"r1","id":"a1","view":"handoff"}`,
+			`Inspect {"run":"r1","id":"a1","view":"handoff"}`, `text of handoff`},
 		{"inspect_agent", `{"run":"r1","id":"a1","view":"prompt"}`,
 			`Inspect {"run":"r1","id":"a1","view":"prompt"}`, `text of prompt`},
 		{"inspect_agent", `{"id":"a1","view":"log","attempt":2,"max_bytes":100}`,
@@ -286,7 +288,7 @@ func TestBadArguments(t *testing.T) {
 		{"wait_agents", map[string]any{"timeout_seconds": "30"}, `argument "timeout_seconds" must be an integer, got a string`},
 		{"wait_agents", map[string]any{"timeout_seconds": 1.5}, `argument "timeout_seconds" must be an integer, got the number 1.5`},
 		{"wait_agents", map[string]any{"all": "yes"}, `argument "all" must be true or false, got a string`},
-		{"inspect_agent", map[string]any{"id": "a1", "view": "patch"}, `argument "view" must be one of status, prompt, diff, result, log, checks, files, history, got "patch"`},
+		{"inspect_agent", map[string]any{"id": "a1", "view": "patch"}, `argument "view" must be one of status, prompt, diff, result, log, checks, files, history, handoff, got "patch"`},
 		{"apply_patch", map[string]any{"id": "a1"}, `missing required argument "expected_sha"`},
 		{"cancel_agent", []string{"a1"}, `arguments must be a JSON object`},
 	}

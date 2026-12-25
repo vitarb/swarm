@@ -281,6 +281,10 @@ func TestRequiredCheckBlocksApply(t *testing.T) {
 	if !strings.Contains(in.Text, "== test: failed (exit 3)") || !strings.Contains(in.Text, "no good.txt") {
 		t.Errorf("checks view:\n%s", in.Text)
 	}
+	in, err = s.Inspect(e.ctx, InspectRequest{ID: "bad", View: ViewHandoff})
+	if err != nil || !strings.Contains(in.Text, "1 required, 0 advisory") || strings.Contains(in.Text, "no good.txt") {
+		t.Errorf("expected failed check count without log in handoff: %+v, %v", in, err)
+	}
 }
 
 func TestInspectViews(t *testing.T) {
@@ -307,6 +311,18 @@ func TestInspectViews(t *testing.T) {
 	}
 	if in := view("a1", "", "", 0); in.Agent == nil || in.Agent.ID != "a1" || len(in.Attempts) != 1 || in.Attempts[0].Outcome != "done" || in.Attempts[0].Node != "n1" {
 		t.Errorf("status: %+v", in)
+	}
+	handoff := view("a1", ViewHandoff, "", 0)
+	for _, want := range []string{"a1  done", "files=1 +1 -0", "out.txt", "notes.md", "checks  none", "long answer"} {
+		if !strings.Contains(handoff.Text, want) {
+			t.Errorf("handoff missing %q in %q", want, handoff.Text)
+		}
+	}
+	if strings.Contains(handoff.Text, "+hello") || strings.Contains(handoff.Text, "published note") {
+		t.Errorf("handoff expanded patch or artifact bodies: %q", handoff.Text)
+	}
+	if cut := view("a1", ViewHandoff, "", 16); !cut.Truncated || len(cut.Text) != 16 || cut.Bytes != int64(len(handoff.Text)) {
+		t.Errorf("handoff cut: %+v", cut)
 	}
 	if in := view("a1", ViewDiff, "", 0); !strings.Contains(in.Text, "+hello") {
 		t.Errorf("diff: %q", in.Text)
@@ -717,6 +733,11 @@ func TestReadOnlyPublishedAndTruncatedSummary(t *testing.T) {
 	}
 	if !strings.Contains(got.Summary, "[truncated: showing ") || !strings.Contains(got.Summary, "`inspect_agent(audit, \"result\")`") {
 		t.Errorf("summary missing truncation hint: %q", got.Summary[max(0, len(got.Summary)-180):])
+	}
+
+	brief, err := s.Inspect(e.ctx, InspectRequest{ID: "audit", View: ViewHandoff})
+	if err != nil || !strings.Contains(brief.Text, "audit.md") || !strings.Contains(brief.Text, "[see result]") || len(brief.Text) > 1500 {
+		t.Errorf("expected bounded answer plus report name: %+v, %v", brief, err)
 	}
 
 	// Apply refuses a read-only agent clearly.

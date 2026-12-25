@@ -826,11 +826,12 @@ const (
 	ViewLog     = "log"     // what it did, step by step, and its stderr if it failed
 	ViewChecks  = "checks"  // the output of its checks, failed ones first
 	ViewFiles   = "files"   // what it published; with Path, one file's content
+	ViewHandoff = "handoff" // selected attempt, checks, patch and published path samples, and a short report
 	ViewHistory = "history" // current waits, actions and milestones in its run
 )
 
 // Views lists the views in the order help shows them.
-var Views = []string{ViewStatus, ViewPrompt, ViewDiff, ViewResult, ViewLog, ViewChecks, ViewFiles, ViewHistory}
+var Views = []string{ViewStatus, ViewPrompt, ViewDiff, ViewResult, ViewLog, ViewChecks, ViewFiles, ViewHistory, ViewHandoff}
 
 type InspectRequest struct {
 	Dir     string `json:"dir,omitempty"`

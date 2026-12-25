@@ -194,7 +194,8 @@ func init() {
 // helpExtra is what a command's -h says besides its line and flags.
 var helpExtra = map[string]string{
 	"inspect": "views: " + strings.Join(client.Views, ", ") + "\n" +
-		"Defaults to status. Use files with a PATH to read that file.\n" +
+		"Defaults to status. Use handoff for the outcome, patch stats, checks, published paths and a short report.\n" +
+		"Use files with a PATH to read that file.\n" +
 		"Use history to see current waits, items needing attention and recent milestones in the agent's run.",
 	"top": "A single active run opens directly. Enter opens a run or agent. Esc goes back.\n" +
 		"Agents tile automatically. Press g to hide or show the sidebar and ? for help.\n" +

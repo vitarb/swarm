@@ -48,7 +48,7 @@ func TestRun(t *testing.T) {
 		{name: "-v", args: []string{"-v"}, code: 0, stdout: "swarm dev"},
 		{name: "help CMD", args: []string{"help", "spawn"}, code: 0, stderr: "swarm spawn: start an agent"},
 		{name: "CMD -h", args: []string{"spawn", "-h"}, code: 0, stderr: "swarm spawn: start an agent"},
-		{name: "inspect -h lists the views", args: []string{"inspect", "-h"}, code: 0, stderr: "views: status, prompt, diff, result, log, checks, files, history"},
+		{name: "inspect -h lists the views", args: []string{"inspect", "-h"}, code: 0, stderr: "views: status, prompt, diff, result, log, checks, files, history, handoff"},
 		{name: "events -h names RUN", args: []string{"events", "-h"}, code: 0, stderr: "events RUN"},
 		{name: "top -h explains navigation", args: []string{"top", "-h"}, code: 0, stderr: "Enter opens a run or agent. Esc goes back."},
 		{name: "top -h explains fleet", args: []string{"top", "-h"}, code: 0, stderr: "Press f for Fleet in Runs or for the hosts working on an active run."},

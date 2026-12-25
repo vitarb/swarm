@@ -268,7 +268,7 @@ func leadTools(l client.Lead) []*tool {
 		{
 			name: "inspect_agent",
 			desc: "Show an agent's status (JSON with attempts, checkout receipts, and demotions), stored prompt (view: \"prompt\"), diff, result, log, checks (failures first) " +
-				"or published files (use path to read one). Use history for current waits, items needing attention and recent milestones.",
+				"or published files (use path to read one). Use handoff for the outcome, patch stats, checks, published paths and a short report. Use history for current waits, items needing attention and recent milestones.",
 			params: []param{
 				{name: "run", kind: kString, desc: "Scope the lookup to one run without joining it. Agent ids resolve within that run."},
 				{name: "id", kind: kString, desc: "Agent id."},

@@ -5,6 +5,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/vitarb/swarm/internal/client"
@@ -91,6 +92,14 @@ func TestCLIAndMCPHandoff(t *testing.T) {
 		t.Fatalf("retried agent: %+v", inspected)
 	}
 	sha := inspected.Agent.Patch.SHA
+	handoff := e.must("inspect", held.ID, "handoff", "--run", held.Run)
+	if !strings.Contains(handoff, sha) || !strings.Contains(handoff, "added.txt") || !strings.Contains(handoff, "fixed") {
+		t.Errorf("missing evidence in handoff: %q", handoff)
+	}
+	earlier := e.must("inspect", held.ID, "handoff", "--run", held.Run, "--attempt", "1")
+	if !strings.Contains(earlier, "(failed) exit 1 [historical]") || strings.Contains(earlier, sha) || strings.Contains(earlier, "fixed") {
+		t.Errorf("historical handoff mixed data across attempts: %q", earlier)
+	}
 	var preview, applied client.ApplyResult
 	call("apply_patch", map[string]any{"id": held.ID, "run": held.Run, "expected_sha": sha, "dry_run": true}, &preview)
 	if !preview.DryRun || preview.SHA != sha || !slices.Equal(preview.Paths, []string{"added.txt"}) {

@@ -8,6 +8,12 @@ The first three workflows use the [sample roles](#2-roles-and-model-limits). Con
 
 ## 1. Five workflows
 
+### Decide what to delegate
+
+Name the result each worker can deliver while you make progress elsewhere. Estimate whether startup, tool access, review and merging will fit the deadline. One owner can often complete a tightly coupled change faster than a team. Check the actual tools and dependencies on all eligible machines before distributing time-sensitive work.
+
+For a parallel task, give each worker ownership, constraints and one acceptance check. Keep shared requirements in a source file or publish a single artifact that every consumer can read with `ref`. Let workers decide how to implement their part. For example, a useful assignment is “Own the limiter package. Enforce the rate contract in /inputs/scout/map.md. Test concurrent requests at the threshold. Report affected callers, focused test results and remaining risks.”
+
 ### Map the code before parallel changes
 
 A read-only scout maps the code. Two builders use the report, then an architect combines their patches. Only the architect's patch needs to reach your checkout.
@@ -208,6 +214,24 @@ Sessions in sibling Git worktrees can coordinate in one shared run.
 
 ## 5. Peer coordination and worker notifications
 
+**Use one track for workers who need a shared board.** When a lead declares at least two agents without tracks in one `swarm plan` or `spawn_agents` batch, those agents receive a shared track automatically. Separate `swarm spawn` calls need the same explicit `--track` on each task. For a later batch that should share the same board, reuse that track. A child inherits its parent’s track by default.
+
+```sh
+swarm spawn --track limits --stage build --id limiter "Implement the limiter. Own the limiter package and test threshold behavior."
+swarm spawn --track limits --stage build --id wire "Wire the limiter into HTTP middleware. Own configuration, metrics and request tests."
+swarm wait --view progress --wait-messages --all limiter wire
+```
+
+An untracked worker can still message eligible peers. It cannot post to the board. If board access matters, set the track before launching. Waits can return early for a message, stall or gate. Handle the event and repeat the wait while work remains.
+
+### Choose the audience
+
+- **One collaborator.** Use `swarm message wire 'Please verify the timeout fallback in the HTTP test'` when only the wiring agent needs to act.
+- **Shared finding.** A tracked worker can post `swarm note 'config.go rejects zero limits. TestZero confirms this. Omit the field to disable limiting.' --notify` when the discovery changes work already in progress. For useful background that can wait until the next task starts, omit `--notify`.
+- **Decision.** A lead can issue `swarm message board --kind decision --track limits --notify 'Omitted limit disables limiting. Reject an explicit zero.'` and later replace the decision with `--supersedes ID`. Keep logs and longer evidence in `/publish/` and refer to the relevant file.
+
+### Delivery and scope
+
 Sibling tasks with the same parent, creator, track and stage can see each other in `swarm status --json`. They can send `swarm message peers 'note'` to active and queued siblings, or inspect a sibling’s result, diff or files. Set `isolated: true` for independent proposals or reviews.
 
 Non-isolated workers in a track can share findings with `swarm note 'The timeout is set in client.go' --notify`. Each attempt can post up to three notes of 512 bytes each. Use `--warning` for a risk. Leads can also post decisions, supersede entries or retract them.
@@ -215,3 +239,9 @@ Non-isolated workers in a track can share findings with `swarm note 'The timeout
 Eligible peers and downstream workers receive a snapshot of the run board in `/inputs/_board.md` at startup, capped at 4 KiB. The `--notify` flag also sends a notice to eligible active attempts. Isolated tasks do not receive board entries.
 
 Pi injects unread notes at tool boundaries. AgY and Codex surface fixed notices at `PreInvocation` and `PostToolUse`, respectively. Claude workers read `/inbox/messages.md` directly.
+
+### Integrate from short handoffs
+
+Use `swarm inspect limiter handoff` or `inspect_agent(id: "limiter", view: "handoff")` for an overview. Check the outcome, changed paths, published files, check counts and worker’s summary. Read the relevant files and diff before accepting changes. Resolve shared-interface conflicts and run the combined verification once.
+
+When development shifts to operating or maintaining a system, pass on the deployed state, current decisions, unresolved risks and verification commands. The next owner can load the evidence it needs. Include the run ID for inspection and use explicit inputs for shared code and artifacts.

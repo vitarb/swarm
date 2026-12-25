@@ -63,7 +63,7 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	case as.Task.ReadOnly:
 		line(`You are agent %q on swarm. /workspace is a read-only copy of the repository; do not modify files there or run builds that write into /workspace.`, as.Task.ID)
 	default:
-		line(`You are agent %q on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/notes in /tmp (no need to commit).`, as.Task.ID)
+		line(`You are agent %q on swarm. Keep only owned edits in /workspace. Put scratch files in /tmp. No commit needed.`, as.Task.ID)
 	}
 	if !as.Workspace.Scratch && as.Workspace.GitBaseline {
 		baseOrigin := "the run base"
@@ -272,7 +272,7 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 		line(`Optional inputs: %s; proceed independently if missing or partial.`, strings.Join(parts, "; "))
 	}
 	if opts.hasBoard {
-		line(`Shared peer observations are at /inputs/_board.md; verify relevant claims against source or tests.`)
+		line(`Verify /inputs/_board.md claims against code or tests.`)
 	}
 	if len(opts.mountedInputs) > 0 {
 		total := opts.mountedInputsTotal
@@ -288,26 +288,29 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 	if as.Task.ReadOnly {
 		line(`Write any reports or artifacts you want to hand over in /publish/.`)
 	} else {
-		line(`Put reusable contracts, test scripts or reports to hand over in /publish/.`)
+		line(`Share contracts or reports via /publish/.`)
 	}
 	canDelegate := as.Task.MaxChildren
 	if as.EffectiveChildAllowance != nil {
 		canDelegate = *as.EffectiveChildAllowance
 	}
 	if len(as.Peers) > 0 || canDelegate > 0 {
-		line(`Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).`)
+		line(`Check /inbox/messages.md at milestones. Batch questions with swarm ask 'question' (stdin via -).`)
 	} else {
 		line(`If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code); lead replies arrive in /inbox/messages.md.`)
 	}
 	if len(as.Peers) > 0 {
-		if canDelegate > 0 {
-			line(`Peers: %s; swarm message peers 'note'.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers))
-		} else {
-			line(`Peers: %s; swarm message peers 'note' or swarm inspect <id> result.`, formatPeers(as.Peers, as.PeerCount, maxBriefPeers+1))
+		limit := maxBriefPeers
+		if canDelegate == 0 {
+			limit++
+		}
+		line(`Peers: %s. Coordinate with swarm message <id> 'request' or swarm message peers 'change'.`, formatPeers(as.Peers, as.PeerCount, limit))
+		if as.Task.Track == "" {
+			line(`Untracked. Board posting requires a track.`)
 		}
 	}
 	if as.BoardWritable {
-		line(`Share verified cross-task facts with: swarm note 'path: fact; evidence' [--warning] (skip status updates).`)
+		line(`Track %q. Post verified findings with swarm note 'fact and evidence'. Add --notify when peers must act.`, as.Task.Track)
 	}
 	if n := canDelegate; n > 0 {
 		noun := "agents"
@@ -319,9 +322,9 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 			budgetHint = fmt.Sprintf(" (run budget: %d remaining; avoid unnecessary fan-out and keep time for integration)", as.RemainingRunBudget)
 		}
 		if as.Task.ReadOnly {
-			line(`You may start up to %d %s%s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].`, n, noun, budgetHint)
+			line(`You may start up to %d %s%s with swarm spawn [--role <name>] "task" (inherits /workspace unless --from is set), swarm wait, and swarm inspect <id> handoff.`, n, noun, budgetHint)
 		} else {
-			line(`Spawn up to %d %s%s via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.`, n, noun, budgetHint)
+			line(`Spawn up to %d %s%s via swarm spawn/plan (inherits /workspace). Specify outcome, ownership and acceptance checks for independent work. Work concurrently. Use swarm wait, swarm inspect <id> handoff and swarm pull <id>.`, n, noun, budgetHint)
 		}
 	}
 	if sec := as.Task.Resources.TimeoutSeconds; sec > 0 && sec <= 300 {
@@ -342,11 +345,11 @@ func briefWithOptions(as api.Assignment, demoted []demotedInput, opts briefOptio
 			line(`Keep chatter terse and end with a concise findings report.`)
 		}
 	case as.Task.SkipChecks:
-		line(`Keep chatter terse; add concise persistent tests for owned behavior, run only focused package tests with short timeouts (skip unrelated subpackages and extra toolchains), stop background servers; end with a terse 4-bullet handoff: requirements/symbols, tests added, focused verification results, caveats.`)
+		line(`Batch reads. Add concise persistent tests for owned behavior. Run focused package tests with timeouts, skip extra toolchains, stop servers. Report changes, tests, results, caveats briefly.`)
 	case canDelegate > 0 && len(as.AutoChecks) > 0:
-		line(`Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, run targeted checks (auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
+		line(`Pull incrementally. Audit requirements, callers and failure paths. Fix gaps, run targeted checks (automatic checks include %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
 	case canDelegate > 0:
-		line(`Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.`)
+		line(`Pull incrementally. Audit requirements, callers and failure paths. Fix gaps, verify once, stop servers, report concisely.`)
 	case as.Task.Stage == "accept" && len(as.AutoChecks) > 0:
 		line(`Batch independent reads/searches in parallel; audit requirements, conflicts, shared interfaces, fix root causes, run targeted checks (post-run auto-checks: %s), stop servers, report concisely.`, formatAutoChecks(as.AutoChecks))
 	case as.Task.Stage == "accept":

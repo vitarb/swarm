@@ -75,6 +75,8 @@ func (s *Session) Inspect(ctx context.Context, r InspectRequest) (*Inspection, e
 		a = f.view.Run.Deciding(f.task)
 	}
 	switch view {
+	case ViewHandoff:
+		return s.handoffView(ctx, f, a, max)
 	case ViewStatus:
 		ag := s.agentOf(ctx, f)
 		return &Inspection{Agent: &ag, Attempts: attempts(f.view, f.task, s.now())}, nil

@@ -28,11 +28,14 @@ Ask a worker to fix the function. Swarm starts its local server on demand.
 
 ```sh
 swarm spawn --id sum "Fix the add function in calc.py so it returns the sum. Only change calc.py. No commits."
-swarm wait --all sum
+swarm wait --all --view progress sum
+swarm inspect sum handoff
 swarm inspect sum diff
 swarm inspect sum checks
 git status --short
 ```
+
+For a quick review, `handoff` reads one short worker report alongside the recorded outcome, patch SHA and stats, check counts and file names. Only the first few paths are shown. Use `inspect ID result` for the complete worker answer, `inspect ID files PATH` for a published artifact and `inspect ID diff --stat` for all changed paths. The MCP equivalent is `inspect_agent` with `view: "handoff"`.
 
 Look for `return a + b`, a passing check and **no output from Git**. If the wait ends early, run `swarm status sum` to check for questions or failures, then wait again as needed.
 

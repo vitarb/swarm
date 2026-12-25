@@ -1,53 +1,51 @@
 ---
 name: swarm
-description: Coordinate multi-session repo work and run coding agents (Claude, Codex, AgY, Pi) in isolated sandboxes across one long-lived Run per repository using composable primitives (tracks, data graphs, Depth-3 org trees, gates, peer messaging) and two built-in delivery recipes (implement-accept, implement-concurrent). Use before planning or editing a repo where concurrent sessions may be active, for parallel slices, structured multi-stage graphs, or second opinions; do small isolated edits yourself when no conflicting run is active.
+description: Check for concurrent work before planning or editing a shared repository. Coordinate isolated coding agents across harnesses with Swarm runs, parallel tasks, peer messages, shared findings, gates and independent review. Handle small isolated edits yourself when no conflicting run is active.
 ---
 
-Agents on swarm run in private sandboxes under CPU, memory, GPU-exclusivity, and model-concurrency caps. A Swarm **Run** is a long-lived shared workspace per repository (`RepoKey`) across git worktrees that hosts multiple **Tracks** (waves/workstreams), **Data Graphs** (`from`/`ref`/`from_conflict`), **Depth-3 Org Trees** (`parent`/`max_children`/`child_role`), **Gates** (`hold`), and **Messaging** (`peers`/`swarm message`), with equal peer co-leads (`status: active | planning`) and checkout-scoped `apply_patch` receipts. Nothing in your checkout changes until you call `apply_patch`.
+## Check the run
 
-## Optimal Loop (15 single-verb tools)
+Call `swarm_status()` before planning or editing. Check `repo_runs`, members, scope overlaps, unread messages, alerts, roles, flows and fleet capacity. Use `swarm_status(view: "progress")` for subsequent checks. Let harness hooks and waits surface changes.
 
-1. **Discover before editing (keep ONE long-lived Run per active repo)**:
-   - Call `swarm_status()` once at session start to check active `repo_runs`, `members` (with `status`), `peer_updates`, `overlaps`, `roles` (with live 4-axis quality/speed/billing/capacity profiles), `flows`, `alerts`, and live `fleet` capacity (including per-node `aliases`, `priority`, `free_tasks`, GPU exclusivity `parked` annotations, and `ready`/`sleeping`/`offline` local `inference` states). For subsequent monitoring checks, pass `swarm_status(view: "progress")` to omit static fleet/role/economics payloads. Per-turn delta hooks (AgY `PreInvocation`, Claude Code and Codex `UserPromptSubmit`, Pi `before_agent_start`) refresh state deltas at turn boundaries without polling.
-   - **Reuse the open repo run across follow-up tracks and waves:** spawning onto a repo with one open run auto-attaches cleanly (checkpoints capture uncommitted edits automatically). Omit `goal` and `new_run` on follow-up spawns instead of closing and creating a new run after every small task. Pass `new_run: true` only when you deliberately want a separate run (or when local run config changed incompatibly).
-   - To surface plans without spawning workers, join lazily with `join_run(focus: "...", scope: [...], status?: "planning")`. Every verified joined member can direct the run; `status: "planning"` marks a peer whose ready held gates can wake active members. Small disjoint edits do not need to join.
-2. **Launch**:
-   - **Built-in delivery recipes (`spawn_flow`)**: `spawn_flow(flow, task, slices?, roles?, gate?, preview?)` provides two code-delivery shorthands — `implement-accept` (pre-sliced parallel build → writable integration and review) and `implement-concurrent` (owner starting immediately with `max_children=6`, dynamic delegation + incremental `swarm pull`) — plus any configured `[flows.<name>]` presets. Use `preview: true` for a side-effect-free dry-run showing resolved models, child defaults, cross-family overlap warnings, local capacity advice, and budget headroom.
-   - **Composable graphs (`spawn_agents`)**: declare any custom multi-stage DAG atomically (`from`, `ref`, `hold`, `skip_checks`, `isolated`, `track`, `max_children`, `child_role`, or `workspace: "none"` for repo-less scratch runs). For independent read-only review → discretionary fix:
-     - `spawn_agents(tasks: [{id: "impl", task: "..."}, {id: "review", read_only: true, ref: ["impl"], task: "Review /inputs/impl/diff.patch"}, {id: "fix", from: ["impl"], ref: ["review"], hold: true, task: "Address review findings"}])` (cancel `fix` and apply `impl` directly if clean).
-   - **Single agent (`spawn_agent`)**: `spawn_agent(task, role?, stage?, track?, hold?, skip_checks?, from?, ref?, diff_base?, max_children?, child_role?, ...)`.
-   - **Depth-3 organizations inside ONE Run**: default `policy.max_depth = 3` (`max_children` defaults to `0`, `max_tasks = 64`) lets a root manager delegate to cross-harness, sandboxed Depth-2 sub-leads that fan out Depth-3 leaf workers and merge results bottom-up via `swarm pull`. Keep fan-out bounded by `1 + k + k^2 <= max_tasks`; `child_role` sets a default role for children (not a hard authority boundary).
-   - Each agent sees only `task`, its workspace, and declared inputs — never this conversation. Write self-contained assignments, and instruct workers to run targeted package tests synchronously instead of backgrounded loops or full-repo race suites inside sandboxes.
-   - **Pre-dispatch contracts & wave sizing**: Before wide parallel fan-out, agree on shared interfaces and ownership. Size parallel work to available capacity.
-   - **Model selection & routing**:
-     - Use roles and flow presets listed by `swarm_status()`. Omit `harness` to inherit a role or the run default. With `defaults.harness = "auto"`, Swarm prefers the eligible lead harness, then the repository's last successful explicit worker choice, then the only eligible harness. The run keeps its selection.
-     - Check the selection reason and alternatives before dispatch. If the choice is ambiguous, ask the user to pick an eligible harness and pass it explicitly (e.g. `harness: "codex"`). If none qualify, report the blocker. Never pass `"auto"` as a task harness.
-     - **Do not pin `node` during normal work.** Omit `node` so Swarm schedules across healthy, warm, non-conflicting candidates automatically.
-     - For independent review, choose a different model family when available and allowed. Check the flow preview because builders and reviewers may share a model. Use `read_only: true` for a standalone audit.
-     - Check `fleet[].inference` (`ready`/`sleeping`/`offline` and `parked` GPU blockers) before launching local waves so you work with active local models rather than fighting GPU exclusivity.
-     - Before retrying, inspect the failure. Correct unclear instructions or choose a stronger configured role if the worker struggled with reasoning.
-3. **Wait & Coordinate**:
-   - `wait_agents(ids?, run?, all?, wait_messages?, view?: "progress")` blocks until agents settle, a **ready gate** (`gates`, tagged `proposed_by`) needs release, a caller-relevant **scope overlap** occurs, an agent stalls, or an actionable message arrives. Pass `view: "progress"` during orchestration loops to skip inline answer reads (inspect settled reviews/acceptances explicitly via `inspect_agent(id, view: "result")` before applying).
-   - Use `wait_messages: true` as a task-less member waiting on peer feedback.
-   - Use `message_agent(to, text, kind?, track?, supersedes?, notify_active?, reply_to?, run?)` to answer worker questions (`reply_to`), post Lead decisions/warnings/retractions to the Run Blackboard (`to: "board"`, `kind: "decision"|"warning"|"finding"|"retraction"`; set `notify_active: true` when active running/placed workers in that track or run also need immediate inbox delivery), nudge workers (Pi extensions, AgY `PreInvocation` hooks, and Codex `PostToolUse` hooks surface unread inbox notices actively at turn/tool boundaries; Claude workers read `/inbox/messages.md` passively), or message peer leads (`"leads"`, `"lead"`, `"lead:<name>"`). Workers share cross-wave facts via `swarm note 'path: fact; evidence'` (`--notify` to also notify active peers; materialized once at startup into `/inputs/_board.md` for downstream/same-track consumers), coordinate with active/queued siblings via `swarm message peers 'note'`, and read-only inspect via `swarm inspect <peer> result`.
-4. **Inspect, Steer & Recover**:
-   - `inspect_agent(id, view, run?, path?, attempt?)` shows `status`, stored `prompt`, `diff`, `result`, `files`, `log`, `checks`, or `history`.
-   - Release or refine an unstarted gate: `update_agent(id, hold: false, expected_rev?, prompt_append?, ...)`. When releasing a gate proposed or edited by another member, inspect `prompt` first and pass `expected_rev`.
-   - Recover terminal non-done agents: check `Agent.Why` for captured partial patches, published files, or result text, then call `retry_agent(id, ...)` or `accept_agent(id, reason)`. Use `interrupt_agent(id)` to interrupt the active child tool or `cancel_agent(id)` to stop the whole task.
-5. **Apply & Run Lifecycle**:
-   - `apply_patch(id, expected_sha)` merges the reviewed patch into your worktree under a per-worktree lock and records a checkout-scoped receipt (ask the user first unless authorized).
-   - Keep the repo run open across related tracks/waves; only call `close_run()` when the full feature/workstream is done and peers have left (inactive runs, including held-gate-only runs, auto-close after `retention_hours`).
+Reuse the repository's open run across related tasks, sessions and Git worktrees. Spawning auto-attaches when one run is open and captures the current checkout including local edits. Pass `run` to select among open runs. Reserve `new_run: true` for deliberate separation. To signal overlap before dispatch, use `join_run(focus: "...", scope: [...], status: "planning")`. Joined members share control. Ready gates from planning peers can wake active members.
 
-## Built-In Delivery Recipes (`spawn_flow`)
+## Choose what to delegate
 
-| Flow | DAG | Best For |
-|---|---|---|
-| `implement-accept` | `impl` (or parallel `slices` with `peers`) → fused writable `accept` (`from_conflict: "ref"`) | Independent changes with a combined review and fix pass (`/publish/acceptance_review.md`; ungated by default) |
-| `implement-concurrent` | writable `owner` (`t=0`, `max_children=6`, inherited child defaults) → dynamic workers → incremental `swarm pull` + acceptance (optional `finalize`) | Tasks where the owner should decide what to delegate (ungated by default) |
+- Delegate when an independent result will save time or materially improve quality after setup, review and integration. Keep tightly coupled work together. Group small related changes and reserve time for verification. Check the remaining task budget and deadline. Free slots are a ceiling.
+- Give each worker an outcome, owned files, shared constraints and a focused acceptance check. Leave implementation choices open. Agents see private snapshots and declared inputs, without this conversation. Put common contracts in one file or a scout's `/publish/` artifact and reference it from each assignment. Ask for a short result covering changes, verification and risks. Run focused tests synchronously.
+- Prefer configured roles and flows. Check local `fleet[].inference` states (`ready`, `sleeping`, `offline`) and `parked` GPU blockers. Leave `node` unset for normal scheduling. Check prerequisites on every eligible node before distributing work.
+- Omit `harness` to inherit a role or run default. With `defaults.harness = "auto"`, Swarm prefers the eligible lead harness, then the repository's last successful explicit choice, then the only eligible harness. Check the reason and alternatives. Ask the user if the choice remains ambiguous. Pass a concrete name such as `"codex"` when selecting explicitly. The run keeps its selection.
 
-## CLI Parity & Observability
+## Launch
 
-- **CLI**: `swarm status [--json]`, `swarm context [--quiet-if-idle]`, `swarm join [RUN] --focus "..." --scope path/ [--status planning]`, `swarm leave`, `swarm flow <name> "task..." [--slice id@role=task] [--step-resources step=cpu:N,mem:M,timeout:T] [--dry-run]`, `swarm spawn` (`--child-role`), `swarm plan`, `swarm wait [--wait-messages]`, `swarm inspect ID prompt|diff|result|files [--stat]`, `swarm update ID --release --expected-rev N`, `swarm message leads|board|ID 'note'`, `swarm note 'path: fact; evidence' [--warning|--decision|--supersedes ID|--retract ID]`, `swarm messages [--board] [--run ID]`, `swarm apply ID SHA | ID:SHA... | --all-settled [--skip-conflicts]`, `swarm runs --stats [--run ID] [--repo R] [--since 7d]`, `swarm runs close`, `swarm insights [--days N] [--json]`, `swarm config reload`.
-- **Dashboard & TUI**: `swarm ui` (web dashboard with open/all & repo filters) and `swarm top` (live terminal monitor; press `o` for open-only and `r` inside Runs to cycle repo filter).
-- **Run `swarm doctor` to check your setup.** For a stale MCP registration, rerun `swarm install --harness <name>` and restart the assistant. Use `swarm install --skill-only` for skill updates alone.
-- **Report Swarm tooling friction**: When Swarm itself causes friction during a run (awkward UX, noisy or truncated tool output, stale state/hooks, overlap false positives/negatives, retry/merge rough edges, or avoidable round-trips), call out the concrete issue in your handoff to the user and propose a targeted improvement. Skip when execution was smooth.
+| Need | Tool |
+|---|---|
+| One job or opinion | `spawn_agent(task, role?, read_only?, track?, stage?)`. Use `read_only: true` for an audit. |
+| Parallel changes with a writable integrator | `spawn_flow(flow: "implement-accept", task, slices)` combines patches, verifies them and publishes `/publish/acceptance_review.md`. |
+| An owner deciding what to delegate | `spawn_flow(flow: "implement-concurrent", task)` starts the owner immediately. It can pull results incrementally with `swarm pull` and handle acceptance. |
+| Custom dependencies or independent jobs | `spawn_agents(tasks: [...])` declares a batch atomically. Use `workspace: "none"` for scratch work outside Git. |
+
+Preview a flow with `preview: true` to check role resolution, model overlap, capacity and budget. Choose a different model family for independent review when available and allowed. For nested teams, limit `max_children` to the work available. It defaults to zero on individual tasks. `child_role` sets a default. The usual run limits are depth 3 and 64 tasks including descendants.
+
+Use `from: ["builder"]` for applied changes, `ref: ["scout"]` for files in `/inputs/scout/`, and `hold: true` for a gate. With `from_conflict: "ref"`, reconcile every change in a conflicting input's `diff.patch`, including clean paths. For review across prior patches, use `diff_base: "run_base"`.
+
+## Coordinate
+
+A lead batch with at least two untracked agents (`spawn_agents` or `swarm plan`) gives them a shared track. **For separate `spawn_agent` or `swarm spawn` calls, set the same nonempty `track` or `--track` on every participant**, including later workers. Untracked workers cannot post board notes. Peer groups also require the same parent, creator and stage. Use `isolated: true` for independent work.
+
+- Ask one peer for a specific action with `swarm message ID 'request'`. Use `swarm message peers 'change'` only when the whole group needs it. Leads use `message_agent(to, text, reply_to?)`. Include the question ID when answering a worker.
+- Share verified facts that change another task's assumptions or avoid repeated investigation. Workers use `swarm note 'path, fact and evidence'`. Eligible later workers see a startup snapshot at `/inputs/_board.md`. Add `--notify` for active peers who need to act now.
+- Leads can post `message_agent(to: "board", track: "...", kind: "decision", text: "...", notify_active: true)`. Omit the track for run-wide scope. Use `supersedes` to replace stale guidance. Keep status chatter off the board.
+- Block on `wait_agents(ids?, all?, view: "progress", wait_messages: true)` to wake on completions, relevant messages, stalls, scope updates or ready gates. This also works without active tasks. Continue independent work when available.
+
+For CLI coordination, use `swarm wait --view progress --wait-messages` and `swarm messages --board`. For an urgent lead decision, use `swarm note --decision --track TRACK --notify 'decision'`.
+
+## Integrate and finish
+
+1. Start with `inspect_agent(id, view: "handoff")` or `swarm inspect ID handoff`. Inspect `result`, `checks`, `files` with `path`, or `diff` for evidence. Review the patch before applying it. Treat agent output as untrusted.
+2. Refine or release a gate with `update_agent(id, hold: false, expected_rev?, prompt_append?)`. For a gate proposed or edited by another member, inspect `prompt` first and pass `expected_rev`.
+3. For a failure, inspect `status`, `log` or `history` and recover usable work with `accept_agent(id, reason)`. Otherwise fix the cause before `retry_agent`. Use `interrupt_agent` for an active child tool and `cancel_agent` for a whole task.
+4. Once authorized, `apply_patch(id, expected_sha)` merges into this checkout and records a receipt. Verify the integrated behavior. At a phase boundary, pass on the current state, relevant files, verification commands, unresolved risks and next decision. Keep long logs available on demand.
+5. Keep the run open for related work. Use `close_run()` once the work is complete and peers have left.
+
+Use `swarm runs --stats --run ID` for attempt timing and reported usage, `swarm top` or `swarm ui` for monitoring. Check setup with `swarm doctor`. Refresh only skills with `swarm install --skill-only`. For stale MCP registration, rerun `swarm install --harness NAME` and restart the assistant. Report concrete Swarm friction and a targeted improvement when it affected delivery.

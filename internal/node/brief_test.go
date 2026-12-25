@@ -38,10 +38,10 @@ func TestBriefDepth3LeafSuppressionAndBudgetHeadroom(t *testing.T) {
 
 func TestBrief(t *testing.T) {
 	const (
-		intro     = `You are agent "t1" on swarm. Work in /workspace (private repo copy); leave only owned changes there—put scratch stubs/notes in /tmp (no need to commit).` + "\n"
-		publish   = "Put reusable contracts, test scripts or reports to hand over in /publish/.\n"
+		intro     = `You are agent "t1" on swarm. Keep only owned edits in /workspace. Put scratch files in /tmp. No commit needed.` + "\n"
+		publish   = "Share contracts or reports via /publish/.\n"
 		inbox     = `If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code); lead replies arrive in /inbox/messages.md.` + "\n"
-		inboxPeer = `Messages arrive in /inbox/messages.md; check at milestones. If blocked, batch questions into one call: swarm ask 'question' (or swarm ask - <<'EOF' for code).` + "\n"
+		inboxPeer = `Check /inbox/messages.md at milestones. Batch questions with swarm ask 'question' (stdin via -).` + "\n"
 		report    = "Keep chatter terse; bound test commands with short timeouts and stop background servers; end with a short report: changes, files, verification.\n\n"
 	)
 	answer := func(task model.TaskID, extra ...string) api.PublishedRef {
@@ -92,8 +92,8 @@ func TestBrief(t *testing.T) {
 			"may delegate one",
 			api.Assignment{Task: model.TaskSpec{MaxChildren: 1}},
 			intro + publish + inboxPeer +
-				"Spawn up to 1 agent via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.\n" +
-				"Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.\n\n",
+				"Spawn up to 1 agent via swarm spawn/plan (inherits /workspace). Specify outcome, ownership and acceptance checks for independent work. Work concurrently. Use swarm wait, swarm inspect <id> handoff and swarm pull <id>.\n" +
+				"Pull incrementally. Audit requirements, callers and failure paths. Fix gaps, verify once, stop servers, report concisely.\n\n",
 		},
 		{
 			"from, ref and delegation",
@@ -105,8 +105,8 @@ func TestBrief(t *testing.T) {
 			intro + "/workspace already contains the changes of agent \"a1\"; its final report is at /inputs/a1/result.md.\n" +
 				"The reports and files published by agent \"r1\" are under /inputs/r1/.\n" +
 				publish + inboxPeer +
-				"Spawn up to 2 agents via swarm spawn/plan (inherits /workspace), wait, inspect, swarm pull <id>: delegate independent slices with verbatim requirements (flag out-of-scope needs); while running, audit your code.\n" +
-				"Pull incrementally; reconcile every requirement across pulled and own diffs (callers, failure paths), fix gaps, verify once, stop servers, report concisely.\n\n",
+				"Spawn up to 2 agents via swarm spawn/plan (inherits /workspace). Specify outcome, ownership and acceptance checks for independent work. Work concurrently. Use swarm wait, swarm inspect <id> handoff and swarm pull <id>.\n" +
+				"Pull incrementally. Audit requirements, callers and failure paths. Fix gaps, verify once, stop servers, report concisely.\n\n",
 		},
 		{
 			"writable retry with partial patch",
@@ -172,7 +172,7 @@ func TestBrief(t *testing.T) {
 			"You are agent \"t1\" on swarm. /workspace is a read-only copy of the repository; do not modify files there or run builds that write into /workspace.\n" +
 				"Write any reports or artifacts you want to hand over in /publish/.\n" +
 				inboxPeer +
-				"You may start up to 2 agents with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm status --json, swarm wait, and swarm inspect <id> diff|result|files [path].\n" +
+				"You may start up to 2 agents with swarm spawn [--role <name>] \"task\" (inherits /workspace unless --from is set), swarm wait, and swarm inspect <id> handoff.\n" +
 				"Keep chatter terse and end with a concise findings report.\n\n",
 		},
 		{
@@ -381,7 +381,7 @@ func TestBriefRealisticMultiInputWordBudget(t *testing.T) {
 		Peers:     []api.PeerRef{{ID: "f2-dynamic"}, {ID: "f3-version"}, {ID: "f4-priority"}},
 	}
 	gotB := brief(b)
-	if !strings.Contains(gotB, "add concise persistent tests for owned behavior") || !strings.Contains(gotB, "focused package tests") || !strings.Contains(gotB, "extra toolchains") {
+	if !strings.Contains(gotB, "Add concise persistent tests for owned behavior") || !strings.Contains(gotB, "focused package tests") || !strings.Contains(gotB, "extra toolchains") {
 		t.Errorf("builder SkipChecks brief missing persistent test/focused guidance:\n%s", gotB)
 	}
 	if words := len(strings.Fields(gotB)); words > 150 {
@@ -408,7 +408,7 @@ func TestBriefWithPeersWordBudget(t *testing.T) {
 		Peers:     peers,
 	}
 	got := brief(as)
-	if !strings.Contains(got, `Peers: w2, w3, w4 (+17); swarm message peers 'note'.`) {
+	if !strings.Contains(got, `Peers: w2, w3, w4 (+17). Coordinate with swarm message <id> 'request' or swarm message peers 'change'.`) {
 		t.Fatalf("unexpected delegator peer brief:\n%s", got)
 	}
 	if words := len(strings.Fields(got)); words > 150 {
@@ -417,7 +417,7 @@ func TestBriefWithPeersWordBudget(t *testing.T) {
 
 	as.Task.MaxChildren = 0
 	got = brief(as)
-	if !strings.Contains(got, `Peers: w2, w3, w4, w5 (+16); swarm message peers 'note' or swarm inspect <id> result.`) {
+	if !strings.Contains(got, `Peers: w2, w3, w4, w5 (+16). Coordinate with swarm message <id> 'request' or swarm message peers 'change'.`) {
 		t.Fatalf("unexpected worker peer brief:\n%s", got)
 	}
 	if words := len(strings.Fields(got)); words > 150 {
@@ -499,5 +499,33 @@ func TestBriefIncludesNodeBriefNotes(t *testing.T) {
 	got := briefWithOptions(as, nil, briefOptions{briefNotes: []string{note}})
 	if !strings.Contains(got, note+"\n") {
 		t.Fatalf("brief missing node brief_note:\n%s", got)
+	}
+}
+
+func TestBriefPeerCommunicationScope(t *testing.T) {
+	as := api.Assignment{
+		Task:      model.TaskSpec{ID: "wire", Kind: model.KindAgent, Stage: "build", SkipChecks: true},
+		Peers:     []api.PeerRef{{ID: "limiter"}},
+		Workspace: model.Workspace{GitBaseline: true},
+	}
+	untracked := brief(as)
+	for _, want := range []string{"swarm message <id>", "Board posting requires a track"} {
+		if !strings.Contains(untracked, want) {
+			t.Errorf("untracked worker missing %q:\n%s", want, untracked)
+		}
+	}
+	if strings.Contains(untracked, "swarm note") {
+		t.Errorf("untracked worker was told to post to the board:\n%s", untracked)
+	}
+	as.Task.Track = "limits"
+	as.BoardWritable = true
+	tracked := briefWithOptions(as, nil, briefOptions{hasBoard: true})
+	for _, want := range []string{`Track "limits"`, "swarm note", "--notify", "/inputs/_board.md", "swarm message <id>"} {
+		if !strings.Contains(tracked, want) {
+			t.Errorf("tracked worker missing %q:\n%s", want, tracked)
+		}
+	}
+	if words := len(strings.Fields(tracked)); words > 150 {
+		t.Errorf("brief with board and active peers exceeded 150 words (%d):\n%s", words, tracked)
 	}
 }
