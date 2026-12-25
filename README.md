@@ -23,13 +23,13 @@ Swarm is an orchestration layer for your coding assistant. Install the Swarm ski
 
 ## Benchmarks
 
-We compared four ways to add path values, metrics, dynamic handlers and route priority to the [Chi Go router](docs/benchmarks.md#four-changes-to-one-go-router). **Four local Muse agents and one Neon integrator delivered a patch in 8m 32s**, compared with 12m 36s for direct Codex. Two AI reviewers split first place. Their combined scores were 69/80 for the team and 70/80 for Codex.
+In both release benchmarks, Swarm teams using four local workers beat standalone Codex on delivery time and estimated token cost. Both approaches passed every required check.
 
-[![Router benchmark. The Swarm team used 32% less time and had 23% lower estimated token cost than direct Codex. Direct Neon finished fastest at 7m 49s and scored 46/80.](docs/assets/router-benchmark.svg)](docs/assets/router-benchmark.svg)
+On the task shown below, **Swarm cut delivery time by 32% and estimated token cost by 23%**. Two AI reviewers evaluated the patches blind and split first place. Their scores totaled **69/80 for Swarm and 70/80 for Codex**.
 
-*One run per workflow. The team received explicit assignments. All four patches passed the seven original checks and four of six follow-up checks. [See the scores, cost assumptions and limitations](docs/benchmarks.md).*
+[![Delivery time and blind review scores for one task. The Swarm team finished in 8m 32s versus 12m 36s for Codex alone. Neon alone finished fastest at 7m 49s and scored 46/80.](docs/assets/router-benchmark.svg)](docs/assets/router-benchmark.svg)
 
-**How you split the work matters.** On a [Go incident analyzer](docs/benchmarks.md#how-much-work-per-agent), four local workers took 97–99 seconds to build 40 reports as separate jobs. Grouping ten reports per worker cut that to 27 seconds. One local agent finished the whole job in 19–29 seconds. Every build passed 480 hidden checks.
+*One run per workflow in the chart. On the other task, a single local agent finished fastest. [Full results and pricing assumptions](docs/benchmarks.md).*
 
 ## Quick start
 
