@@ -95,14 +95,18 @@ func agyVersion(ctx context.Context, exe string) string {
 func (agy) Prepare(ctx context.Context, r Request) (*Plan, error) {
 	getenv := envOrOS(r.Getenv)
 	p := agyPathsFor(getenv)
-	if !isFile(p.enrolled()) {
+	if !r.SingleTurn && !isFile(p.enrolled()) {
 		return nil, fmt.Errorf("AgY needs one sign-in first; run `swarm login agy`")
 	}
 	exe, err := resolveBinary("agy", r.Binary, getenv)
 	if err != nil {
 		return nil, err
 	}
-	if err := ensureAgyService(ctx, getenv); err != nil {
+	if r.SingleTurn {
+		if _, err := os.Stat(p.bus()); err != nil {
+			return nil, fmt.Errorf("turns requires the AgY login service: %w", err)
+		}
+	} else if err := ensureAgyService(ctx, getenv); err != nil {
 		return nil, err
 	}
 
@@ -114,7 +118,7 @@ func (agy) Prepare(ctx context.Context, r Request) (*Plan, error) {
 	if err := os.WriteFile(stdin, agyStdin(string(prompt)), 0o600); err != nil {
 		return nil, fmt.Errorf("cannot write AgY's input: %w", err)
 	}
-	if r.Home != "" {
+	if r.Home != "" && !r.SingleTurn {
 		if err := writeAgyWorkerHooks(r.Home); err != nil {
 			return nil, fmt.Errorf("cannot write AgY's deadline hook: %w", err)
 		}
@@ -124,10 +128,17 @@ func (agy) Prepare(ctx context.Context, r Request) (*Plan, error) {
 	if r.Model != "" {
 		argv = append(argv, "--model", r.Model)
 	}
+	settings := agySettings(r.ReadPaths)
+	if r.SingleTurn {
+		argv = append(argv, "--no-server")
+		// No tool calls are part of this protocol. Also reject any tool
+		// activity in the stream, including new, unknown tool names.
+		settings = `{"useG1Credits":false,"enableTerminalSandbox":false,"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","edit_file(*)","list_dir(*)","grep_search(*)","find_by_name(*)","mcp(*)","invoke_subagent(*)","define_subagent(*)","manage_subagents(*)","send_message(*)","schedule(*)","run_workflow(*)","swarm(*)","web_search(*)","read_url_content(*)"]}}`
+	}
 	argv = append(argv,
 		"--mode", "accept-edits",
 		"--disable-slash-commands",
-		"--settings", agySettings(r.ReadPaths),
+		"--settings", settings,
 		"--log-file", "/dev/null",
 		"--input-format", "stream-json",
 		"--output-format", "stream-json")

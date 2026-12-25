@@ -399,3 +399,22 @@ func TestPiProbe(t *testing.T) {
 		t.Errorf("not installed: %+v", st)
 	}
 }
+
+func TestPiSingleTurn(t *testing.T) {
+	e, _ := piEnv(t)
+	r := e.request("openai/mini", "off", time.Minute)
+	r.SingleTurn = true
+	p, err := pi{}.Prepare(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(p.Argv, "--no-tools") || has(p.Argv, "--extension") || !has(p.Argv, "--no-context-files") || after(p.Argv, "--thinking") != "off" {
+		t.Fatalf("unexpected flags %q", p.Argv)
+	}
+	settings := readJSON(t, filepath.Join(r.Home, ".pi", "settings.json"))
+	for _, key := range []string{"retry", "compaction"} {
+		if settings[key].(map[string]any)["enabled"] != false {
+			t.Errorf("expected disabled %s", key)
+		}
+	}
+}

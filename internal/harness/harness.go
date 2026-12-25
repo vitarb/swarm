@@ -43,12 +43,14 @@ type Status struct {
 
 // Request is what the node knows about one attempt when it prepares it.
 type Request struct {
-	Model   string
-	Effort  string
-	Timeout time.Duration // the attempt's wall-clock budget
-	Home    string        // host path of the private home, mounted at /worker
-	Dir     string        // host path of the attempt directory
-	Prompt  string        // host path of the prompt text
+	// SingleTurn disables worker tools and context hooks for isolated inference.
+	SingleTurn bool
+	Model      string
+	Effort     string
+	Timeout    time.Duration // the attempt's wall-clock budget
+	Home       string        // host path of the private home, mounted at /worker
+	Dir        string        // host path of the attempt directory
+	Prompt     string        // host path of the prompt text
 	// Binary is node.harness.<name>.binary: the CLI to run instead of the
 	// one discovered on PATH; empty means discover.
 	Binary string

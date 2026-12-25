@@ -45,6 +45,7 @@ type command struct {
 // a function.
 var commands = []command{
 	{"version", "print the version", runVersion},
+	{"turns", "serve isolated single-response requests over JSONL --harness pi|agy --model MODEL --id ID [--effort VALUE]", runTurns},
 	{"config show", "print the effective configuration [--origin] [--project DIR] [--set key=value]...", runConfigShow},
 	{"config check", "check the configuration [--project DIR]", runConfigCheck},
 	{"config reload", "reload server [server.models] and [server.scheduler] without restarting [--json]", runConfigReload},
@@ -193,6 +194,8 @@ func init() {
 
 // helpExtra is what a command's -h says besides its line and flags.
 var helpExtra = map[string]string{
+	"turns": "Send one JSON object per line with window (integer), prompt and timeout_ms. Each call uses a fresh sandbox.\n" +
+		"The caller owns memory and coordination. No run is created. Uses host networking.",
 	"inspect": "views: " + strings.Join(client.Views, ", ") + "\n" +
 		"Defaults to status. Use handoff for the outcome, patch stats, checks, published paths and a short report.\n" +
 		"Use files with a PATH to read that file.\n" +

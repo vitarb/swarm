@@ -297,3 +297,29 @@ func TestAgyBusConfig(t *testing.T) {
 		t.Errorf("ownable names = %q", owns)
 	}
 }
+
+func TestAgySingleTurn(t *testing.T) {
+	e, p := agyEnv(t, true)
+	r := e.request("gemini-fake", "", time.Minute)
+	r.SingleTurn = true
+	if _, err := (agy{}).Prepare(t.Context(), r); err == nil {
+		t.Fatal("expected missing login service")
+	}
+	liveService(t, p)
+	plan, err := agy{}.Prepare(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Permissions struct{ Allow, Deny []string }
+	}
+	if err := json.Unmarshal([]byte(after(plan.Argv, "--settings")), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if !has(plan.Argv, "--no-server") || len(settings.Permissions.Allow) != 0 || !has(settings.Permissions.Deny, "invoke_subagent(*)") || !has(settings.Permissions.Deny, "command(*)") {
+		t.Fatalf("unexpected turn settings %q", plan.Argv)
+	}
+	if isFile(filepath.Join(r.Home, ".gemini", "config", "hooks.json")) {
+		t.Fatal("unexpected context hooks")
+	}
+}

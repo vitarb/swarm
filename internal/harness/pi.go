@@ -461,13 +461,18 @@ func (pi) Prepare(_ context.Context, r Request) (*Plan, error) {
 	if nodeBind != "" {
 		plan.Binds = append(plan.Binds, Bind{Source: nodeBind, Target: "/opt/pi-node"})
 	}
-	if err := writePrivateJSON(filepath.Join(worker, "settings.json"), map[string]any{
+	settings := map[string]any{
 		"defaultProvider":        provider,
 		"defaultModel":           modelID,
 		"enableInstallTelemetry": false,
 		"enableAnalytics":        false,
 		"defaultProjectTrust":    "never",
-	}); err != nil {
+	}
+	if r.SingleTurn {
+		settings["retry"] = map[string]bool{"enabled": false}
+		settings["compaction"] = map[string]bool{"enabled": false}
+	}
+	if err := writePrivateJSON(filepath.Join(worker, "settings.json"), settings); err != nil {
 		return nil, fmt.Errorf("cannot write the Pi settings copy: %w", err)
 	}
 
@@ -562,19 +567,23 @@ func (pi) Prepare(_ context.Context, r Request) (*Plan, error) {
 		return nil, fmt.Errorf("Pi provider %q is not configured in %s or %s; sign in with `pi` or add it to models.json", provider, modelsPath, authPath)
 	}
 
-	if err := writePrivateFile(filepath.Join(worker, piWorkerExtFile), piWorkerExtension); err != nil {
-		return nil, fmt.Errorf("cannot write the Pi worker extension: %w", err)
-	}
-
 	argv := []string{node, cli,
 		"--print", "--mode", "json",
 		"--no-session",
-		"--no-extensions", "--extension", "/worker/.pi/" + piWorkerExtFile,
+		"--no-extensions",
 		"--no-skills", "--no-mcp", "--no-context-files",
 		"--no-themes", "--no-prompt-templates",
 		"--no-approve",
 		"--agent-dir", "/worker/.pi",
 		"--model", provider + "/" + modelID,
+	}
+	if r.SingleTurn {
+		argv = append(argv, "--no-tools")
+	} else {
+		if err := writePrivateFile(filepath.Join(worker, piWorkerExtFile), piWorkerExtension); err != nil {
+			return nil, err
+		}
+		argv = append(argv, "--extension", "/worker/.pi/"+piWorkerExtFile)
 	}
 	if r.Effort != "" {
 		argv = append(argv, "--thinking", r.Effort)

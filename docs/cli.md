@@ -77,3 +77,29 @@ swarm status retry-accept
 ```
 
 Read the verdict. A completed review can still say `NEEDS_WORK`. If you approve the combined change, apply `retry-accept` by its patch SHA. The [workflow guide](patterns.md) covers independent reviewers, approval gates, retries and scratch runs outside Git.
+
+## Drive a worker one turn at a time
+
+For an external coordinator with its own clock and memory, keep a local
+`swarm turns` process open per participant. It reads and writes one JSON object
+per line. It accepts Pi or AgY. Supply a concrete model, including the provider
+for Pi. AgY needs the existing Swarm login service.
+
+```sh
+printf '%s\n' '{"window":0,"prompt":"Reply with one word.","timeout_ms":10000}' |
+  swarm turns --id player1 --harness agy --model gemini-helium-high
+```
+
+Every request starts a fresh harness with an empty workspace and private home.
+Include only committed memory and messages in the next prompt. Swarm rejects
+observed tool activity and multiple model responses. The caller controls the
+window numbers, dispatch, admission and release of answers. Run this command
+on the intended inference host with a trusted harness. It uses the host
+network, including loopback, and creates no server run or scheduler reservation.
+
+The reply carries `id`, `window`, `status`, `text`, `calls` (observed model
+responses), `usage` and `partial`. Only `ok` carries answer text. A request
+can also be `late`, `invalid` or `error`. A partial usage report gives a
+measured subtotal. It may omit spend on a cancelled request. The process
+handles requests sequentially. The timeout covers setup and inference, from
+1 to 3,600,000 milliseconds. Keep input lines under 1 MiB.
