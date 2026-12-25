@@ -14,7 +14,7 @@ Swarm is an orchestration layer for the coding harness you already use. Stay in 
 
 ## Why Swarm?
 
-- **Mix harnesses and models.** Direct a run from Codex, build with local models through Pi and ask Claude Code to review the result. Run on one Linux machine or across your fleet.
+- **Mix harnesses and models.** Direct a run from Codex, build with local models through Pi and ask Claude Code to review the result. Run on one machine or across your fleet.
 - **Choose who splits the work.** Assign tasks yourself, let an owner delegate or [build a custom workflow](docs/patterns.md#map-the-code-before-parallel-changes) with dependencies, independent reviews and approval gates.
 - **Keep working in your checkout.** Each worker starts from a private snapshot that includes your tracked edits and non-ignored untracked files. Inspect the combined patch and checks before applying it. If a single patch conflicts, Swarm leaves your files untouched.
 - **Share a run across sessions.** Assistants in different Git worktrees can [coordinate work](docs/operations.md#sharing-a-run), exchange findings and spot overlapping assignments.
@@ -31,7 +31,7 @@ We compared four ways to add path values, metrics, dynamic handlers and route pr
 
 ## Quick start
 
-You'll need Linux on x86-64 or ARM64, `systemd --user` with cgroup v2, Git 2.40+, `bubblewrap`, `passt` (for `pasta`) and one signed-in [worker CLI](#supported-harnesses). Cloud workers need no local GPU.
+Check the [platform requirements](#platform-support) and sign in to at least one [worker CLI](#supported-harnesses). Cloud workers need no local GPU.
 
 > [!IMPORTANT]
 > Use Swarm with trusted projects on machines you control. Workers can access the network, shared package caches and your configured provider accounts. Review the project's `swarm.toml` before starting work. Repository snapshots don't support submodules or nested repositories. See the [trust model](SECURITY.md).
@@ -132,3 +132,9 @@ Above 64 agents, both monitors group work by track, manager or state. Press **z*
 | Run tests or add a worker | [Contributing](CONTRIBUTING.md) · [Adding a harness](docs/adding-a-harness.md) |
 
 Swarm is a pre-release. Protocols, configuration, event formats and CLI or MCP responses can change before 1.0. [Bug reports and feature requests](https://github.com/vitarb/swarm/issues) are welcome.
+
+## Platform support
+
+Swarm currently supports **Linux only** (x86-64 and ARM64). **macOS support is planned** but hasn't been implemented yet.
+
+You'll need `systemd --user` with cgroup v2, Git 2.40+, `bubblewrap` and `passt` (for `pasta`).
