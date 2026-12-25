@@ -1,15 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 512" width="1000" height="512" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 578" width="1000" height="578" role="img" aria-labelledby="title desc">
   <title id="title">Delivery time and blind review score for four changes to the Chi router</title>
-  <desc id="desc">One run per workflow. Four local Muse builders with a Neon integrator took 8 minutes 32 seconds and scored 69 out of 80. Codex alone took 12 minutes 36 seconds and scored 70. A Swarm Neon owner took 8 minutes 15 seconds and scored 55. Neon alone took 7 minutes 49 seconds and scored 46. All passed seven checks.</desc>
+  <desc id="desc">One run per workflow. In the five-agent Swarm run, four local Muse agents each implemented a feature and one Neon agent integrated and tested their changes. The team took 8 minutes 32 seconds and scored 69 out of 80. In the single-agent Swarm run, Neon could delegate but did all the work itself in 8 minutes 15 seconds and scored 55. Standalone Codex took 12 minutes 36 seconds and scored 70. Standalone Neon took 7 minutes 49 seconds and scored 46. Both standalone runs had delegation disabled. All four passed seven checks.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #edf2f8; font-variant-numeric: tabular-nums }
     .axis { fill: #abbad0; font-size: 16px }
     .label { font-weight: 600; font-size: 20px }
     .value { fill: #c1cde0; font-size: 17px }
     .mint { fill: #60e1cb }
+    .violet { fill: #c4b1ff }
     .stat { font-weight: 650; font-size: 29px }
   </style>
-  <rect x="1" y="1" width="998" height="510" rx="16" fill="#0e131d" stroke="#293547"/>
+  <rect x="1" y="1" width="998" height="576" rx="16" fill="#0e131d" stroke="#293547"/>
   <g transform="translate(32 32)" fill="none" stroke="#60d9c6" stroke-width="2">
     <path d="M3 0H9C20 0 16 12 28 12M3 8H10L23 12M3 16H10L23 12M3 24H9C20 24 16 12 28 12"/>
     <g fill="#60d9c6">
@@ -22,43 +23,49 @@
   <text x="965" y="50" text-anchor="end" class="value">One task · one run per workflow</text>
   <text x="35" y="95" class="axis">Review points out of 80</text>
   <text x="965" y="95" class="axis" text-anchor="end">Time in minutes</text>
-  <!-- x = 92 + 140 × (minutes − 7), y = 350 − 5.8 × (score − 40). -->
-  <path d="M92 118H932M92 176H932M92 234H932M92 292H932M92 350H932" stroke="#2b374b"/>
-  <path d="M92 118V350M232 118V350M372 118V350M512 118V350M652 118V350M792 118V350M932 118V350" stroke="#263144" stroke-dasharray="4 5"/>
+  <!-- x = 92 + 140 × (minutes − 7), y = 416 − 7.45 × (score − 40). -->
+  <path d="M92 118H932M92 192.5H932M92 267H932M92 341.5H932M92 416H932" stroke="#2b374b"/>
+  <path d="M92 118V416M232 118V416M372 118V416M512 118V416M652 118V416M792 118V416M932 118V416" stroke="#263144" stroke-dasharray="4 5"/>
   <g text-anchor="end">
-    <text class="axis" x="73" y="124">80</text><text class="axis" x="73" y="182">70</text>
-    <text class="axis" x="73" y="240">60</text><text class="axis" x="73" y="298">50</text>
-    <text class="axis" x="73" y="356">40</text>
+    <text class="axis" x="73" y="124">80</text><text class="axis" x="73" y="198.5">70</text>
+    <text class="axis" x="73" y="273">60</text><text class="axis" x="73" y="347.5">50</text>
+    <text class="axis" x="73" y="422">40</text>
   </g>
   <g text-anchor="middle">
-    <text class="axis" x="92" y="378">7</text><text class="axis" x="232" y="378">8</text>
-    <text class="axis" x="372" y="378">9</text><text class="axis" x="512" y="378">10</text>
-    <text class="axis" x="652" y="378">11</text><text class="axis" x="792" y="378">12</text>
-    <text class="axis" x="932" y="378">13</text>
+    <text class="axis" x="92" y="444">7</text><text class="axis" x="232" y="444">8</text>
+    <text class="axis" x="372" y="444">9</text><text class="axis" x="512" y="444">10</text>
+    <text class="axis" x="652" y="444">11</text><text class="axis" x="792" y="444">12</text>
+    <text class="axis" x="932" y="444">13</text>
   </g>
-  <circle cx="307.1" cy="181.8" r="21" fill="#60d9c6" fill-opacity=".13"/>
-  <path d="M307.1 169.8l12 12-12 12-12-12Z" fill="#60e1cb"/>
-  <text x="335" y="170" class="label mint">Swarm team · 4 Muse + Neon</text>
-  <text x="335" y="201" class="value">8m 32s  ·  69/80</text>
-  <circle cx="875.1" cy="176" r="9" fill="#8fb6fc" stroke="#0e131d" stroke-width="3"/>
+  <circle cx="307.1" cy="199.95" r="21" fill="#60d9c6" fill-opacity=".13"/>
+  <path d="M307.1 187.95l12 12-12 12-12-12Z" fill="#60e1cb"/>
+  <text x="335" y="169" class="label mint">Swarm · 5 agents</text>
+  <text x="335" y="194" class="value">4 local Muse builders, 1 Neon integrator</text>
+  <text x="335" y="218" class="value">8m 32s  ·  69/80</text>
+  <circle cx="875.1" cy="192.5" r="9" fill="#8fb6fc" stroke="#0e131d" stroke-width="3"/>
   <g text-anchor="end">
-    <text x="853" y="164" class="label">Codex alone</text>
-    <text x="853" y="197" class="value">12m 36s  ·  70/80</text>
+    <text x="853" y="169" class="label">Standalone Codex</text>
+    <text x="853" y="194" class="value">Delegation disabled</text>
+    <text x="853" y="218" class="value">12m 36s  ·  70/80</text>
   </g>
-  <path d="M267.2 254l9 9-9 9-9-9Z" fill="#b19af5"/>
-  <text x="289" y="258" class="label">Neon via Swarm</text>
-  <text x="289" y="281" class="value">8m 15s  ·  55/80</text>
-  <circle cx="206.6" cy="315.2" r="9" fill="#8fb6fc" stroke="#0e131d" stroke-width="3"/>
-  <text x="229" y="311" class="label">Neon alone</text>
-  <text x="229" y="334" class="value">7m 49s  ·  46/80</text>
-  <path d="M1 404H999V495Q999 511 983 511H17Q1 511 1 495Z" fill="#141e2c"/>
-  <path d="M1 404H999M274 427V489M467 427V489M744 427V489" stroke="#304058"/>
-  <text x="34" y="451" class="label mint">Swarm team</text>
-  <text x="34" y="478" class="value">vs. Codex alone</text>
-  <text x="305" y="453" class="stat">32%</text>
-  <text x="305" y="479" class="value">less delivery time</text>
-  <text x="490" y="453" class="stat">23%</text>
-  <text x="490" y="479" class="value">lower estimated token cost</text>
-  <text x="774" y="453" class="stat">69 vs. 70</text>
-  <text x="774" y="479" class="value">blind review points</text>
+  <path d="M267.2 295.25l9 9-9 9-9-9Z" fill="#b19af5"/>
+  <text x="289" y="274" class="label violet">Swarm · 1 Neon agent</text>
+  <text x="289" y="298" class="value">Neon could delegate but worked alone.</text>
+  <text x="289" y="321" class="value">8m 15s  ·  55/80</text>
+  <circle cx="206.6" cy="371.3" r="9" fill="#8fb6fc" stroke="#0e131d" stroke-width="3"/>
+  <text x="229" y="359" class="label">Standalone Neon</text>
+  <text x="229" y="382" class="value">Delegation disabled</text>
+  <text x="229" y="405" class="value">7m 49s  ·  46/80</text>
+  <g transform="translate(0 66)">
+    <path d="M1 404H999V495Q999 511 983 511H17Q1 511 1 495Z" fill="#141e2c"/>
+    <path d="M1 404H999M274 427V489M467 427V489M744 427V489" stroke="#304058"/>
+    <text x="34" y="451" class="label mint">Swarm · 5 agents</text>
+    <text x="34" y="478" class="value">vs. standalone Codex</text>
+    <text x="305" y="453" class="stat">32%</text>
+    <text x="305" y="479" class="value">less delivery time</text>
+    <text x="490" y="453" class="stat">23%</text>
+    <text x="490" y="479" class="value">lower estimated token cost</text>
+    <text x="774" y="453" class="stat">69 vs. 70</text>
+    <text x="774" y="479" class="value">blind review points</text>
+  </g>
 </svg>

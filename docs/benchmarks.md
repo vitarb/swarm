@@ -15,8 +15,8 @@ We adapted task 26 from the [CooperBench dataset](https://huggingface.co/dataset
 | Workflow | Delivery | Astra /40 | Neon /40 | Total /80 | Estimated USD |
 |---|---:|---:|---:|---:|---:|
 | Direct Neon | 469.1 s | 23 | 23 | 46 | 1.1540 |
-| Swarm, Neon owner | 495.1 s | 28 | 27 | 55 | 1.1661 |
-| **Swarm, 4 Muse + Neon** | **512.2 s** | **33** | **36** | **69** | **1.1048** |
+| Swarm, 1 agent (Neon) | 495.1 s | 28 | 27 | 55 | 1.1661 |
+| **Swarm, 5 agents (4 builders and 1 integrator)** | **512.2 s** | **33** | **36** | **69** | **1.1048** |
 | Direct Codex | 755.6 s | 35 | 35 | 70 | 1.4370 |
 
 Direct Neon was fastest. Both reviewers ranked the hybrid and Codex ahead of direct Neon. Against Codex, the hybrid used **32% less elapsed time** and had a **23% lower [estimated token cost](#estimating-token-cost)**. A one-point difference on one task gives little reason to rank the top two by quality.
@@ -28,8 +28,8 @@ The four local builders finished in **74 seconds**. Neon spent **438 seconds** i
 Each workflow got the same feature specifications. Instructions and division of work differed.
 
 - **Direct runs** used one Codex or AgY process with delegation disabled. Each model received the whole assignment.
-- **Neon owner** used [`implement-concurrent`](patterns.md#3-built-in-recipes). It could delegate to Helium and chose to work alone.
-- **4 Muse + Neon** used [`implement-accept`](patterns.md#3-built-in-recipes). Four Pi workers running Muse Glimmer 1.5 each got one feature in a private workspace. An AgY agent running Gemini 4 Neon High integrated their patches.
+- **Swarm with one Neon agent** used [`implement-concurrent`](patterns.md#3-built-in-recipes). It could delegate to Helium and chose to work alone.
+- **Swarm with five agents** used [`implement-accept`](patterns.md#3-built-in-recipes). Four Pi workers running Muse Glimmer 1.5 each got one feature in a private workspace. An AgY agent running Gemini 4 Neon High integrated their patches.
 
 Delivery covers the direct CLI invocation or the interval from Swarm run creation to the final attempt finishing. Both exclude preparing the assignment, external grading and blind review. One trial per workflow means cache state, provider latency and generation variance can affect the ordering. Some cloud runs overlapped. The comparison measures the full workflows, including model choice and the supplied split.
 
@@ -122,4 +122,4 @@ The server test used four logical CPUs. A simulated node reported all attempts o
 - [Preview an implementation workflow](cli.md#parallel-work) before spending tokens. Compare one owner against a few grouped assignments using the same starting commit and acceptance tests. Measure through the integrated patch.
 - [Inspect run statistics](patterns.md#reviewing-run-statistics) and check whether builders, integration or queue time dominate. Count failed deliveries when comparing cost per successful result.
 
-Most Swarm runs used Git tree `92dd8628da66`. The Neon owner ran just before the scheduler optimization for runs with no queued tasks. The analyzer table uses the updated build for every Swarm row. The model comparison used an external harness. The tables and CSV contain the measurements, while the prompts, generated patches and full grading harness are outside this distribution.
+Most Swarm runs used Git tree `92dd8628da66`. The single-agent Neon run in Swarm preceded the scheduler optimization for runs with no queued tasks. The analyzer table uses the updated build for every Swarm row. The model comparison used an external harness. The tables and CSV contain the measurements, while the prompts, generated patches and full grading harness are outside this distribution.
