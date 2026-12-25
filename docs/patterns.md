@@ -115,7 +115,7 @@ Run these commands in the same session. If `wait` returns early, repeat it until
 
 ## 2. Roles and model limits
 
-Add these roles to your project’s `swarm.toml` or to `~/.config/swarm/swarm.toml`. They inherit your default harness and model. Run `swarm config check` to validate the file.
+Add these roles to your project’s `swarm.toml` or to `~/.config/swarm/swarm.toml`. They inherit the run's [default harness](operations.md#automatic-worker-selection) and model. Run `swarm config check` to validate the file.
 
 ```toml
 [roles.scout]

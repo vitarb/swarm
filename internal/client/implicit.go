@@ -133,6 +133,7 @@ func (s *Session) snapshot(ctx context.Context) (*repo.Store, model.Base, error)
 }
 
 type runSelectOpts struct {
+	WorkerTasks         []BatchTaskSpec
 	Goal                string
 	DefaultGoal         string
 	NewRun              bool
@@ -163,6 +164,9 @@ type runSelection struct {
 func (s *Session) selectOrCreateRun(ctx context.Context, views []*api.RunView, opts runSelectOpts) (runSelection, error) {
 	target, err := s.resolveRunTarget(ctx, views, opts, nil)
 	if err != nil {
+		return runSelection{}, err
+	}
+	if _, err := s.workerForTasks(ctx, target, opts.WorkerTasks, true); err != nil {
 		return runSelection{}, err
 	}
 	if v := target.view; v != nil {
@@ -472,16 +476,7 @@ func (s *Session) resolveRunTarget(ctx context.Context, views []*api.RunView, op
 		}
 	}
 	if opts.Workspace == "none" {
-		target.spec = cfg.RunSpec()
-		target.spec.Workspace = model.Workspace{
-			Deps:          model.DepsNone,
-			Scratch:       true,
-			AllowBinaries: target.spec.Workspace.AllowBinaries,
-			IsolateCaches: target.spec.Workspace.IsolateCaches,
-			RunBuildCache: target.spec.Workspace.RunBuildCache,
-		}
-		target.spec.Checks = nil
-		target.spec.Repo = "scratch"
+		target.spec = cfg.ScratchSpec()
 	} else {
 		if s.root == "" {
 			return runTarget{}, s.hints.noRepo()
@@ -718,6 +713,11 @@ type runConfigTuple struct {
 }
 
 func configTuple(spec model.RunSpec) runConfigTuple {
+	// The policy identifies the run, independent of which lead first used it.
+	if spec.Defaults.HarnessReason != "" {
+		spec.Defaults.Harness = model.AutoHarness
+		spec.Defaults.HarnessReason = ""
+	}
 	ws := spec.Workspace
 	if ws.Deps != model.DepsBind {
 		ws.Origin = nil

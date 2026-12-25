@@ -113,6 +113,10 @@ func (c *Client) GitAncestry(ctx context.Context, commit model.GitHash) ([]model
 
 // ---- Runs ----
 
+func (c *Client) ResolveWorker(ctx context.Context, req WorkerRequest) (*WorkerChoice, error) {
+	return fetch[WorkerChoice](ctx, c, RouteResolveWorker, RouteResolveWorker.Expand(), nil, 0, req)
+}
+
 func (c *Client) CreateRun(ctx context.Context, req CreateRunRequest) (*CreateRunResponse, error) {
 	return fetch[CreateRunResponse](ctx, c, RouteRunCreate, RouteRunCreate.Expand(), nil, 0, req)
 }

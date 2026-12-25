@@ -20,7 +20,8 @@ Agents on swarm run in private sandboxes under CPU, memory, GPU-exclusivity, and
    - Each agent sees only `task`, its workspace, and declared inputs — never this conversation. Write self-contained assignments, and instruct workers to run targeted package tests synchronously instead of backgrounded loops or full-repo race suites inside sandboxes.
    - **Pre-dispatch contracts & wave sizing**: Before wide parallel fan-out, agree on shared interfaces and ownership. Size parallel work to available capacity.
    - **Model selection & routing**:
-     - Use only roles and flow presets listed by `swarm_status()`. With no roles configured, omit `role` to use the default harness and model.
+     - Use roles and flow presets listed by `swarm_status()`. Omit `harness` to inherit a role or the run default. With `defaults.harness = "auto"`, Swarm prefers the eligible lead harness, then the repository's last successful explicit worker choice, then the only eligible harness. The run keeps its selection.
+     - Check the selection reason and alternatives before dispatch. If the choice is ambiguous, ask the user to pick an eligible harness and pass it explicitly (e.g. `harness: "codex"`). If none qualify, report the blocker. Never pass `"auto"` as a task harness.
      - **Do not pin `node` during normal work.** Omit `node` so Swarm schedules across healthy, warm, non-conflicting candidates automatically.
      - For independent review, choose a different model family when available and allowed. Check the flow preview because builders and reviewers may share a model. Use `read_only: true` for a standalone audit.
      - Check `fleet[].inference` (`ready`/`sleeping`/`offline` and `parked` GPU blockers) before launching local waves so you work with active local models rather than fighting GPU exclusivity.

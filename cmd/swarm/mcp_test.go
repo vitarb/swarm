@@ -194,7 +194,7 @@ func TestMCPStartsWithoutServer(t *testing.T) {
 	var stderr strings.Builder
 	exit := make(chan int, 1)
 	go func() {
-		exit <- run([]string{"mcp", "--dir", home}, outW, &stderr, env, home)
+		exit <- run([]string{"mcp", "--dir", home, "--lead-harness", "opencode"}, outW, &stderr, env, home)
 		outW.Close()
 	}()
 	out := bufio.NewScanner(outR)
@@ -230,6 +230,14 @@ func TestMCPStartsWithoutServer(t *testing.T) {
 	inW.Close()
 	if code := <-exit; code != exitOK {
 		t.Errorf("swarm mcp exit %d (stderr: %s)", code, stderr.String())
+	}
+}
+
+func TestMCPUnknownLeadHarness(t *testing.T) {
+	var stderr strings.Builder
+	code := run([]string{"mcp", "--lead-harness", "unknown"}, io.Discard, &stderr, func(string) string { return "" }, t.TempDir())
+	if code != exitUsage || !strings.Contains(stderr.String(), `unknown lead harness "unknown"`) {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 }
 

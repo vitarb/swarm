@@ -22,7 +22,7 @@ const (
 	opencodeFile  = ".config/opencode/opencode.json"
 )
 
-var addCall = "claude mcp add --scope user --transport stdio swarm -- " + testBinary + " mcp"
+var addCall = "claude mcp add --scope user --transport stdio swarm -- " + testBinary + " mcp --lead-harness claude"
 
 func TestFreshInstall(t *testing.T) {
 	r := newRig(t)
@@ -86,6 +86,33 @@ func TestSecondInstallChangesNothing(t *testing.T) {
 	}
 }
 
+func TestUpgradeUntaggedMCP(t *testing.T) {
+	r := newRig(t)
+	r.harnessDirs(Harnesses...)
+	r.bins = []string{"claude"}
+	untagged := `{"mcpServers":{"swarm":{"command":"` + testBinary + `","args":["mcp"]}}}`
+	for _, path := range []string{".claude.json", agyFile, piFile} {
+		r.write(path, untagged)
+	}
+	r.write(codexFile, codexBlock("swarm", testBinary, []string{"mcp"}))
+	r.write(opencodeFile, `{"mcp":{"servers":{"swarm":{"type":"local","command":["`+testBinary+`","mcp"]}}}}`)
+
+	if out, ok := r.install(); !ok {
+		t.Fatal(out)
+	}
+	if !slices.Contains(r.calls, addCall) {
+		t.Errorf("Claude registration was not updated: %q", r.calls)
+	}
+	for path, h := range map[string]string{
+		codexFile: "codex", agyFile: "agy", piFile: "pi", opencodeFile: "opencode",
+	} {
+		body := strings.Join(strings.Fields(r.read(path)), "")
+		if !strings.Contains(body, `"mcp","--lead-harness","`+h+`"`) {
+			t.Errorf("%s: missing host %q in %s", path, h, body)
+		}
+	}
+}
+
 func TestBinaryMoved(t *testing.T) {
 	r := newRig(t)
 	r.harnessDirs("claude", "codex", "agy", "pi", "opencode")
@@ -99,7 +126,7 @@ func TestBinaryMoved(t *testing.T) {
 		t.Fatal(out)
 	}
 	wantCalls := []string{"claude mcp get swarm", "claude mcp remove swarm --scope user",
-		"claude mcp add --scope user --transport stdio swarm -- " + moved + " mcp"}
+		"claude mcp add --scope user --transport stdio swarm -- " + moved + " mcp --lead-harness claude"}
 	if !slices.Equal(r.calls, wantCalls) {
 		t.Errorf("calls = %q, want %q", r.calls, wantCalls)
 	}

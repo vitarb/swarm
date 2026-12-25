@@ -311,6 +311,9 @@ func TestLeadCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.must("status", "--json")), &st); err != nil || st.Run == nil || len(st.Agents) != 2 || st.Agents[0].Patch == nil || len(st.Fleet) == 0 {
 		t.Fatalf("status --json: %+v %v", st, err)
 	}
+	if st.Worker == nil || st.Worker.Harness != "" || st.Worker.Problem == "" {
+		t.Errorf("status --json should report no eligible worker on a fake-only node: %+v", st.Worker)
+	}
 	agents := st.Agents
 	sha := agents[0].Patch.SHA
 	if agents[0].Model == "" || agents[0].Effort == "" {
@@ -320,8 +323,8 @@ func TestLeadCLI(t *testing.T) {
 		agents[0].Usage.InputTokens != 10 || agents[0].Usage.OutputTokens != 5 {
 		t.Errorf("status --json metrics: %+v", agents[0])
 	}
-	// Run header, two agent lines, and one hint line after the list.
-	if out := e.must("status"); strings.Count(out, "\n") != 4 || !strings.Contains(out, sha[:12]) ||
+	// Run header, default worker, two agent lines, and one hint after the list.
+	if out := e.must("status"); strings.Count(out, "\n") != 5 || !strings.Contains(out, "default worker: unresolved") || !strings.Contains(out, sha[:12]) ||
 		!strings.HasSuffix(out, "review with `swarm inspect a1 diff`, apply with `swarm apply a1 "+sha[:12]+"`\n") {
 		t.Errorf("status:\n%s", out)
 	}

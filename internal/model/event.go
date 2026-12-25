@@ -173,12 +173,14 @@ type RunClosed struct {
 }
 
 type TaskDeclared struct {
-	Spec TaskSpec `json:"spec"`
+	DefaultReason string   `json:"default_reason,omitempty"` // only on first use of an automatic default
+	Spec          TaskSpec `json:"spec"`
 }
 
 type TaskUpdated struct {
-	Task TaskID   `json:"task"`
-	Spec TaskSpec `json:"spec"`
+	DefaultReason string   `json:"default_reason,omitempty"` // only on first use of an automatic default
+	Task          TaskID   `json:"task"`
+	Spec          TaskSpec `json:"spec"`
 }
 
 type TaskAccepted struct {

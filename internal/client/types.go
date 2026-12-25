@@ -236,6 +236,7 @@ type RoleInfo struct {
 type FleetHarness struct {
 	Ready         bool              `json:"ready"`
 	Models        []string          `json:"models,omitempty"`
+	DefaultModel  string            `json:"default_model,omitempty"`
 	Aliases       map[string]string `json:"aliases,omitempty"`
 	MaxConcurrent int               `json:"max_concurrent,omitempty"`
 	Detail        string            `json:"detail,omitempty"`
@@ -299,6 +300,7 @@ type AttentionItem struct {
 // StatusResult is the unified structured status view shared by `swarm status --json`
 // and MCP `swarm_status`.
 type StatusResult struct {
+	Worker            *api.WorkerChoice    `json:"worker,omitempty"`
 	Session           string               `json:"session"`
 	RepoKey           string               `json:"repo_key,omitempty"`
 	Run               *RunInfo             `json:"run,omitempty"`
@@ -521,6 +523,7 @@ type FlowTaskPreview struct {
 
 // SpawnFlowResult is returned by SpawnFlow (both preview and real declarations).
 type SpawnFlowResult struct {
+	Worker                    *api.WorkerChoice `json:"worker,omitempty"`
 	Run                       string            `json:"run,omitempty"`
 	Flow                      string            `json:"flow"`
 	Prefix                    string            `json:"prefix"`

@@ -147,8 +147,10 @@ aliases = {}
 # -------------------------------------------------------------------- run ----
 
 [defaults]
-# Harness a task uses when its declaration names none: claude, codex, agy, pi.
-harness = "claude"
+# When a task and its role omit the worker, auto prefers the current assistant,
+# then this repository's last successful explicit choice, then the sole eligible
+# worker. Pin claude, codex, agy or pi to use a specific harness instead.
+harness = "auto"
 # Caps one attempt runs under unless its task sets its own.
 cpu = 1.0
 memory_mib = 4096

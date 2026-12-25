@@ -1,4 +1,4 @@
-claude   mcp     unchanged swarm -> /opt/sw/bin/swarm mcp
+claude   mcp     unchanged swarm -> /opt/sw/bin/swarm mcp --lead-harness claude
 claude   skill   unchanged ~/.claude/skills/swarm/SKILL.md
 claude   hook    unchanged ~/.claude/settings.json
 codex    mcp     unchanged ~/.codex/config.toml

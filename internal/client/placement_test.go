@@ -46,7 +46,7 @@ func TestPortableDefaultOnSecondNode(t *testing.T) {
 }
 
 func TestDefaultWorkspaceFollowsLocalDependencies(t *testing.T) {
-	e := newEnv(t, map[string]string{"swarm.toml": "", ".gitignore": ".venv/\n"})
+	e := newEnv(t, map[string]string{"swarm.toml": "[defaults]\nharness = \"claude\"\n", ".gitignore": ".venv/\n"})
 	s := e.session("lead")
 	spawn := func(from ...string) *model.Run {
 		t.Helper()
@@ -95,7 +95,7 @@ func TestDefaultWorkspaceFollowsLocalDependencies(t *testing.T) {
 }
 
 func TestCheckoutIdentityAcrossNodes(t *testing.T) {
-	e := newEnv(t, map[string]string{"swarm.toml": "[workspace]\ndeps = \"bind\"\n"})
+	e := newEnv(t, map[string]string{"swarm.toml": "[workspace]\ndeps = \"bind\"\n[defaults]\nharness = \"claude\"\n"})
 	open := func(node, session string) *Session {
 		t.Helper()
 		cfg, err := config.Load(config.Options{ProjectFile: filepath.Join(e.repo, "swarm.toml")})

@@ -18,7 +18,7 @@ import (
 // Status returns the unified compact status view: focused run, open runs on the
 // session/checkout, cross-worktree repo runs, cluster occupancy, joined members,
 // unacknowledged peer updates, scope overlaps, unread messages, agents, roles,
-// flows, and fleet capacity (or peers & delegation budget in attempt mode).
+// flows, default worker, and fleet capacity (or peers & budget in attempt mode).
 func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, error) {
 	progressOnly, err := parseProjectionView(r.View)
 	if err != nil {
@@ -189,7 +189,7 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 	} else {
 		var effectiveRoles map[string]model.RoleSpec
 		var focusedRunID model.RunID
-		if focused != nil && focused.Run.Status == model.StatusOpen && len(focused.Run.Spec.Roles) > 0 {
+		if focused != nil && focused.Run.Status == model.StatusOpen {
 			focusedRunID = focused.Run.ID
 			effectiveRoles = focused.Run.Spec.Roles
 			if cfg != nil {
@@ -235,6 +235,15 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 			}
 		}
 
+		// Follow the run's frozen default even when it belongs to another
+		// worktree. A worker lookup must not join that run or import its views.
+		if focusedRunID == "" && len(res.RepoRuns) == 1 {
+			focusedRunID = model.RunID(res.RepoRuns[0].ID)
+		}
+		res.Worker, err = s.statusWorker(ctx, cfg, focusedRunID)
+		if err != nil {
+			res.Warnings = append(res.Warnings, "default worker unavailable: "+s.serverErr(err).Error())
+		}
 		var econ *api.EconomicsResponse
 		if ec, eerr := s.api.Economics(ctx, focusedRunID, s.repoKey); eerr == nil && ec != nil {
 			econ = ec
@@ -251,7 +260,7 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 			res.Fleet = fleetInfosWithEconomics(nodes, econ)
 		}
 		if econ != nil && len(res.Roles) > 0 {
-			enrichRolesWithEconomics(res.Roles, nodes, econ, cfg)
+			enrichRolesWithEconomics(res.Roles, nodes, econ, res.Worker)
 		}
 		if ls, lerr := s.api.Leases(ctx); lerr == nil && len(ls) > 0 {
 			res.Leases = ls
@@ -264,6 +273,22 @@ func (s *Session) Status(ctx context.Context, r StatusRequest) (*StatusResult, e
 		}
 	}
 	return res, nil
+}
+
+func (s *Session) statusWorker(ctx context.Context, cfg *config.Config, run model.RunID) (*api.WorkerChoice, error) {
+	req := api.WorkerRequest{Run: run, LeadHarness: s.LeadHarness()}
+	if run == "" {
+		opts := runSelectOpts{NewRun: true}
+		if s.root == "" {
+			opts.Workspace = "none"
+		}
+		target, err := s.resolveRunTarget(ctx, nil, opts, cfg)
+		if err != nil {
+			return nil, err
+		}
+		req.Spec = target.spec
+	}
+	return s.api.ResolveWorker(ctx, req)
 }
 
 func parseProjectionView(view string) (progressOnly bool, err error) {
@@ -573,6 +598,7 @@ func fleetInfosWithEconomics(nodes []api.NodeView, econ *api.EconomicsResponse) 
 				fn.Harnesses[name] = FleetHarness{
 					Ready:         hs.Ready,
 					Models:        slices.Clone(hs.Models),
+					DefaultModel:  hs.DefaultModel,
 					Aliases:       maps.Clone(hs.Aliases),
 					MaxConcurrent: hs.MaxConcurrent,
 					Detail:        hs.Detail,
@@ -603,7 +629,7 @@ func roleDiffNames(frozen, current map[string]model.RoleSpec) []string {
 	return diff
 }
 
-func enrichRolesWithEconomics(roles []RoleInfo, nodes []api.NodeView, econ *api.EconomicsResponse, cfg *config.Config) {
+func enrichRolesWithEconomics(roles []RoleInfo, nodes []api.NodeView, econ *api.EconomicsResponse, worker *api.WorkerChoice) {
 	if econ == nil {
 		return
 	}
@@ -612,23 +638,17 @@ func enrichRolesWithEconomics(roles []RoleInfo, nodes []api.NodeView, econ *api.
 	for _, c := range econ.Candidates {
 		byKey[ck{c.Node, c.Harness, c.Model}] = c
 	}
-	defaultHarness := ""
-	if cfg != nil {
-		defaultHarness = cfg.Defaults.Harness
-	}
 	for i := range roles {
 		r := &roles[i]
 		h := r.Harness
-		if h == "" {
-			h = defaultHarness
+		if h == "" && worker != nil {
+			h = worker.Harness
 		}
 		if h == "" {
 			continue
 		}
-		var reqModels []string
-		if len(r.Models) > 0 {
-			reqModels = r.Models
-		} else if r.Model != "" {
+		reqModels := r.Models
+		if len(reqModels) == 0 && (r.Model != "" || h == "pi") {
 			reqModels = []string{r.Model}
 		}
 		added := map[ck]bool{}
@@ -672,7 +692,7 @@ func enrichRolesWithEconomics(roles []RoleInfo, nodes []api.NodeView, econ *api.
 			}
 			continue
 		}
-		// Resolve Pi aliases/selectors per live node.
+		// Resolve Pi defaults, aliases, and selectors per live node.
 		for _, n := range nodes {
 			if r.Node != "" && string(n.ID) != r.Node {
 				continue
@@ -682,19 +702,9 @@ func enrichRolesWithEconomics(roles []RoleInfo, nodes []api.NodeView, econ *api.
 				continue
 			}
 			for _, want := range reqModels {
-				concrete := want
-				if target, ok := hs.Aliases[want]; ok {
-					concrete = target
-				} else if !strings.Contains(want, "/") {
-					var matches []string
-					for _, adv := range hs.Models {
-						if strings.HasSuffix(adv, "/"+want) {
-							matches = append(matches, adv)
-						}
-					}
-					if len(matches) == 1 {
-						concrete = matches[0]
-					}
+				concrete, _, ok := hs.ResolveModel(want)
+				if !ok {
+					continue
 				}
 				if c, ok := byKey[ck{string(n.ID), h, concrete}]; ok {
 					addCand(c)
@@ -1005,6 +1015,7 @@ func (s *Session) Update(ctx context.Context, r UpdateRequest) (*Agent, error) {
 		expRev = r.ExpectedRev
 	}
 	req := api.UpdateTaskRequest{
+		LeadHarness:  s.LeadHarness(),
 		ExpectedRev:  expRev,
 		Title:        r.Title,
 		Role:         r.Role,
@@ -1220,6 +1231,7 @@ func (s *Session) Retry(ctx context.Context, r RetryRequest) (*Agent, error) {
 		return nil, err
 	}
 	req := api.RetryRequest{
+		LeadHarness:  s.LeadHarness(),
 		ExpectedRev:  f.task.SpecRev,
 		Title:        r.Title,
 		Role:         r.Role,

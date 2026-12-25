@@ -13,12 +13,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/vitarb/swarm/internal/client"
+	"github.com/vitarb/swarm/internal/install"
 	"github.com/vitarb/swarm/internal/mcp"
 )
 
@@ -32,8 +34,13 @@ func runMCP(c *cli, args []string) int {
 	flags := c.flags("mcp")
 	dir := flags.String("dir", "", "the Lead's working directory (default: the current one)")
 	session := flags.String("session", "", "session name (default: detected from the environment or the repository)")
+	host := flags.String("lead-harness", "", "name of the coding assistant hosting this MCP server")
 	if code, ok := c.parse(flags, args); !ok {
 		return code
+	}
+	if *host != "" && !slices.Contains(install.Harnesses, *host) {
+		fmt.Fprintf(c.stderr, "swarm mcp: unknown lead harness %q (want %s)\n", *host, strings.Join(install.Harnesses, ", "))
+		return exitUsage
 	}
 	if *dir == "" {
 		*dir = c.cwd
@@ -54,7 +61,7 @@ func runMCP(c *cli, args []string) int {
 	exe := snapshotMCPExecutable()
 	lead := &lazyLead{
 		opts: client.Options{
-			Dir: *dir, Session: *session, Instance: inst,
+			Dir: *dir, Session: *session, Instance: inst, LeadHarness: *host,
 			Getenv: c.env, Version: version, SelfSHA: exe.sha,
 			CheckStale: exe.replacementWarning,
 			Stderr:     c.stderr, Hints: client.HintsMCP,

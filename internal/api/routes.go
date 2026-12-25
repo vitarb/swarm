@@ -106,20 +106,21 @@ var (
 	RouteBundleGet   = Route{"GET", "/v1/git/bundle"}   // ?want&have... → raw bundle
 
 	// Runs.
-	RouteRunCreate    = Route{"POST", "/v1/runs"}               // CreateRunRequest → CreateRunResponse
-	RouteRuns         = Route{"GET", "/v1/runs"}                // ?session → []RunSummary
-	RouteRun          = Route{"GET", "/v1/runs/{run}"}          // ?after&wait → RunView with Version > after
-	RouteRunEvents    = Route{"GET", "/v1/runs/{run}/events"}   // ?after&wait → EventsResponse
-	RouteRunTitle     = Route{"POST", "/v1/runs/{run}/title"}   // opportunistic display label, no body
-	RouteRunSummary   = Route{"POST", "/v1/runs/{run}/summary"} // sourced observation, no body
-	RouteRunClose     = Route{"POST", "/v1/runs/{run}/close"}   // CloseRunRequest → SeqResponse
-	RouteMemberJoin   = Route{"POST", "/v1/runs/{run}/members"}
-	RouteMemberLeave  = Route{"POST", "/v1/runs/{run}/members/{member}/leave"}
-	RouteStats        = Route{"GET", "/v1/stats"}          // ?repo&since → StatsResponse
-	RouteEconomics    = Route{"GET", "/v1/economics"}      // ?run&repo_key → EconomicsResponse
-	RouteInsights     = Route{"GET", "/v1/insights"}       // ?days → InsightsResponse
-	RouteInsightsAck  = Route{"POST", "/v1/insights/ack"}  // AckAlertsRequest → AckAlertsResponse
-	RouteConfigReload = Route{"POST", "/v1/config/reload"} // → ConfigReloadResponse
+	RouteResolveWorker = Route{"POST", "/v1/worker/resolve"}     // WorkerRequest → WorkerChoice
+	RouteRunCreate     = Route{"POST", "/v1/runs"}               // CreateRunRequest → CreateRunResponse
+	RouteRuns          = Route{"GET", "/v1/runs"}                // ?session → []RunSummary
+	RouteRun           = Route{"GET", "/v1/runs/{run}"}          // ?after&wait → RunView with Version > after
+	RouteRunEvents     = Route{"GET", "/v1/runs/{run}/events"}   // ?after&wait → EventsResponse
+	RouteRunTitle      = Route{"POST", "/v1/runs/{run}/title"}   // opportunistic display label, no body
+	RouteRunSummary    = Route{"POST", "/v1/runs/{run}/summary"} // sourced observation, no body
+	RouteRunClose      = Route{"POST", "/v1/runs/{run}/close"}   // CloseRunRequest → SeqResponse
+	RouteMemberJoin    = Route{"POST", "/v1/runs/{run}/members"}
+	RouteMemberLeave   = Route{"POST", "/v1/runs/{run}/members/{member}/leave"}
+	RouteStats         = Route{"GET", "/v1/stats"}          // ?repo&since → StatsResponse
+	RouteEconomics     = Route{"GET", "/v1/economics"}      // ?run&repo_key → EconomicsResponse
+	RouteInsights      = Route{"GET", "/v1/insights"}       // ?days → InsightsResponse
+	RouteInsightsAck   = Route{"POST", "/v1/insights/ack"}  // AckAlertsRequest → AckAlertsResponse
+	RouteConfigReload  = Route{"POST", "/v1/config/reload"} // → ConfigReloadResponse
 
 	// Tasks.
 	RouteTasks         = Route{"POST", "/v1/runs/{run}/tasks"}                  // DeclareRequest → DeclareResponse
@@ -149,7 +150,7 @@ var Routes = []Route{
 	RouteRecords, RouteAttemptLiveDiff, RouteLogPut, RouteLogGet,
 	RouteArtifactPut, RouteArtifactGet, RouteArtifactHead,
 	RouteGitHave, RouteGitAncestry, RouteBundlePut, RouteBundleGet,
-	RouteRunCreate, RouteRuns, RouteRun, RouteRunEvents, RouteRunTitle, RouteRunSummary, RouteRunClose,
+	RouteResolveWorker, RouteRunCreate, RouteRuns, RouteRun, RouteRunEvents, RouteRunTitle, RouteRunSummary, RouteRunClose,
 	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteInsights, RouteConfigReload,
 	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskInterrupt, RouteTaskLiveDiff, RouteTaskRetry,
 	RouteMessages, RouteApplied,

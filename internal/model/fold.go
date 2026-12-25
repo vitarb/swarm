@@ -163,6 +163,9 @@ func checkCreate(b *RunCreated) error {
 	if !ValidName(string(b.Run)) {
 		return invalid("run id %q is not a valid name", b.Run)
 	}
+	if b.Spec.Defaults.HarnessReason != "" {
+		return invalid("new runs cannot specify an automatic worker selection reason")
+	}
 	if err := b.Spec.Validate(); err != nil {
 		return err
 	}

@@ -30,13 +30,34 @@ Swarm ships as one executable. `make build` writes `bin/swarm` in a source check
 
 Layers merge per key (later wins); arrays and label tables replace whole; `[checks.<name>]` and `[roles.<name>]` merge key by key. Run `swarm config show --origin` to see every effective value and which layer set it.
 
-1. **Built-in defaults** — [internal/config/swarm.default.toml](../internal/config/swarm.default.toml) embedded in the binary (`harness = "claude"`, `memory_mib = 4096`, `cpu = 1.0`, `pids = 256`, `timeout_seconds = 1800`, `policy.max_tasks = 64`, `node.max_tasks = 4`, `retention_hours = 168`).
+1. **Built-in defaults** — [internal/config/swarm.default.toml](../internal/config/swarm.default.toml) embedded in the binary (`harness = "auto"`, `memory_mib = 4096`, `cpu = 1.0`, `pids = 256`, `timeout_seconds = 1800`, `policy.max_tasks = 64`, `node.max_tasks = 4`, `retention_hours = 168`).
 2. **Machine config** — `$SWARM_CONFIG`, else `$XDG_CONFIG_HOME/swarm/swarm.toml`, else `~/.config/swarm/swarm.toml`.
    - The **only** file that accepts `[client]`, `[server]`, and `[node]` (server URL, listen address, token file, node `max_tasks`/`cpu`/`memory_mib`/`labels`, per-harness `max_concurrent`, per-model `[node.model."<selector>"] max_concurrent`, extra CLI args).
    - Also sets machine-wide `[defaults]`, `[defaults.<harness>]` (`model`, `effort`), and `[roles.<name>]`.
 3. **Project config** — `swarm.toml` at a repository root.
    - Sets repo-scoped `[defaults]`, `[roles.<name>]`, `[checks.<name>]`, `[workspace]` (`deps`, `bind_dirs`, `allow_binaries`, `git_baseline`, `[workspace.setup]`), `[policy]`, and `[placement]`.
 4. **Call overrides** — CLI flags (`--role`, `--stage`, `--hold`, `--harness`, `--model`, `--memory`, `--read-only`, `--max-children`, `--timeout`, `--node`, `--label`, `--diff-base`, `--workspace`) or MCP tool arguments. Precedence: `explicit call > role > harness default > run default`.
+
+### Automatic worker selection
+
+A task's explicit harness wins, followed by its role's harness, then the run default. A project can set the default for new runs, overriding the machine setting. With the built-in `defaults.harness = "auto"`, Swarm chooses the first applicable option when a run needs a default.
+
+1. **Current assistant.** Prefer the lead's harness if it can run the work. OpenCode can direct a run but cannot execute a worker task.
+2. **Repository history.** Prefer the most recent successful explicit choice among eligible harnesses for this repository, including other worktrees. Only top-level tasks without a role count. Swarm ignores inherited choices, failures, scratch runs and older records that do not distinguish explicit choices. The history expires with the runs.
+3. **Only eligible harness.** Use it automatically. If several remain, choose one from the list. If none qualify, check `swarm doctor` and `swarm nodes` for setup or placement problems.
+
+Eligibility depends on worker logins, models and placement rules across the fleet. A busy worker can still qualify. A sleeping model can wake on demand. A confirmed offline model is ineligible. For Pi, supply a model on the task, role or `[defaults.pi]`, or configure `defaultProvider` and `defaultModel` in Pi's `settings.json`.
+
+Use `swarm status` or `swarm_status()` to check the selection and its reason. Preview a flow with `swarm flow implement-accept --dry-run "Add retry backoff"` before starting workers. The run keeps its chosen default across sessions and restarts, even if another assistant joins or a provider goes offline. Use a task override to choose a different worker intentionally. A role or task that already names a harness needs no automatic choice.
+
+To pin Codex for new runs, add this to your project or machine configuration.
+
+```toml
+[defaults]
+harness = "codex"
+```
+
+Use `swarm spawn --harness codex "…"` or `spawn_agent(task: "…", harness: "codex")` for one task. Only `defaults.harness` accepts `"auto"`. Omit the harness on a role or task to inherit the default. `swarm config show --origin` shows the configured policy.
 
 ---
 
@@ -45,6 +66,8 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 Keep using your usual coding assistant as the lead. The Swarm skill supplies the instructions for coordinating workers. The MCP server exposes the tools that actually run tasks, check results and apply patches. Where supported, hooks bring run updates back into the conversation.
 
 Preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. Use `--harness codex` to target one integration. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
+
+Managed MCP registrations pass `--lead-harness` so Swarm knows which assistant is directing the run. **After upgrading, rerun `swarm install` and restart your assistant** to refresh that registration. The `--skill-only` option leaves MCP settings unchanged.
 
 | Harness | Config root (env override) | MCP config | Skill file | Delta hook |
 |---|---|---|---|---|
@@ -66,6 +89,8 @@ Any harness that can start a local stdio MCP server can try directing Swarm. Con
 | Transport | Standard input and output (stdio) |
 | Command | Absolute path to the installed `swarm` executable |
 | Arguments | `["mcp"]` if the client starts in the checkout, otherwise `["mcp", "--dir", "/absolute/path/to/repo"]` |
+
+If you configure a supported lead manually, you can identify it with arguments such as `["mcp", "--lead-harness", "codex"]`. Use the lead's own name (`claude`, `codex`, `agy`, `pi` or `opencode`). For other clients, omit the hint. Without a hint, Swarm can recognize Claude Code, Codex or AgY from an unambiguous session environment, including in CLI calls.
 
 If the harness supports skills, copy the [Swarm skill](https://github.com/vitarb/swarm/blob/master/internal/install/assets/SKILL.md) at `internal/install/assets/SKILL.md` from the source checkout for your version into its skill directory as `swarm/SKILL.md`. Refresh manual copies when upgrading. The skill expects the MCP tools to be available. A client without skill support can still call the tools directly.
 

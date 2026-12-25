@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/client"
 )
 
@@ -297,6 +298,20 @@ func TestBadArguments(t *testing.T) {
 	}
 	if calls := f.Calls(); len(calls) != 0 {
 		t.Errorf("the Lead was called with bad arguments: %q", calls)
+	}
+}
+
+func TestAmbiguousWorkerToolError(t *testing.T) {
+	choice := &api.WorkerChoice{Eligible: []string{"claude", "codex"}, Problem: "multiple eligible worker harnesses"}
+	c := start(t, Options{Lead: &fakeLead{
+		spawn: func(context.Context, client.SpawnRequest) (*client.Agent, error) {
+			return nil, &client.WorkerSelectionError{Worker: choice}
+		},
+	}})
+	r := c.callTool("spawn_agent", map[string]any{"task": "inspect"})
+	want, err := json.Marshal(map[string]any{"worker": choice})
+	if err != nil || !r.IsError || r.text(t) != string(want) || !bytes.Equal(r.StructuredContent, want) {
+		t.Fatalf("ambiguous worker response: %+v, expected %s", r, want)
 	}
 }
 

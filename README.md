@@ -82,18 +82,13 @@ swarm install
 
 By default this configures all detected integrations. To target just one, add `--harness codex` to both commands, replacing `codex` with `claude`, `agy`, `pi` or `opencode` as needed. [Review the files Swarm manages](docs/operations.md#3-harness-integration).
 
-The **worker** is a separate choice. Swarm defaults to Claude Code, even if you direct the run from another assistant. To use Codex workers, set the following in `~/.config/swarm/swarm.toml`.
-
-```toml
-[defaults]
-harness = "codex"
-```
+**Swarm selects a worker harness automatically.** It prefers the assistant you're already using when it can run the task. You can [override the choice](docs/operations.md#automatic-worker-selection) per machine, project, role or task.
 
 ### Ask for a plan
 
 Check that `swarm doctor` shows a ready worker. Restart your assistant in a trusted Git repository and try a preview first.
 
-> Use the Swarm skill to check which workers are available. Preview a plan for adding retry backoff to this project. Show me the assignments, models and concurrency limits. Don't start any workers yet.
+> Use the Swarm skill to check which workers are available. Preview a plan for adding retry backoff to this project. Show me the assignments, models and concurrency limits. Explain your worker choices. Don't start any workers yet.
 
 Once you're happy with the plan, ask your assistant to start it and bring back the combined patch for review. Workers receive their assignments and declared inputs. Ask your assistant to include any decisions from your conversation that workers will need.
 
@@ -105,7 +100,7 @@ A **lead** is the assistant you talk to. A **worker** is a coding agent Swarm la
 
 | Harness | Skill + MCP | Worker | Worker setup |
 |---|---|---|---|
-| Claude Code | Yes | Yes | Default. Sign in with a `claude.ai` subscription. |
+| Claude Code | Yes | Yes | Sign in with a `claude.ai` subscription. |
 | Codex | Yes | Yes | Use file-backed ChatGPT login with `cli_auth_credentials_store = "file"`. |
 | AgY (Antigravity CLI) | Yes | Yes | Run `swarm login agy` on each machine. Requires systemd 256+. |
 | Pi | Yes | Yes | Configure Pi with a provider login or a local model server. |

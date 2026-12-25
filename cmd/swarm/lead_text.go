@@ -8,12 +8,36 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/client"
 )
 
 // shaLen is how much of a patch sha text output shows; apply accepts any
 // prefix of 8 or more.
 const shaLen = 12
+
+// Keep the same default-worker explanation across status, doctor and previews.
+func printWorkerChoice(w io.Writer, choice *api.WorkerChoice) {
+	if choice == nil {
+		return
+	}
+	harness := choice.Harness
+	if harness == "" {
+		harness = "unresolved"
+	}
+	fmt.Fprintf(w, "default worker: %s", harness)
+	if choice.Reason != "" {
+		fmt.Fprintf(w, "  %s", choice.Reason)
+	}
+	// Ambiguity messages already list the eligible harnesses.
+	if choice.Harness != "" && len(choice.Eligible) > 0 {
+		fmt.Fprintf(w, "  eligible: %s", strings.Join(choice.Eligible, ", "))
+	}
+	if choice.Problem != "" {
+		fmt.Fprintf(w, "  %s", choice.Problem)
+	}
+	fmt.Fprintln(w)
+}
 
 // agentTable prints one aligned line per agent.
 func agentTable(w io.Writer, agents []client.Agent) {

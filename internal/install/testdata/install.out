@@ -1,4 +1,4 @@
-claude   mcp     registered swarm -> /opt/sw/bin/swarm mcp
+claude   mcp     registered swarm -> /opt/sw/bin/swarm mcp --lead-harness claude
 claude   skill   wrote ~/.claude/skills/swarm/SKILL.md
 claude   hook    registered UserPromptSubmit in ~/.claude/settings.json
 codex    mcp     registered swarm in ~/.codex/config.toml

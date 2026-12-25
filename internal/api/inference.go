@@ -14,6 +14,48 @@ const TitleBudget = 750 * time.Millisecond
 // TitleInterval limits offers for the same run across all viewers.
 const TitleInterval = 30 * time.Second
 
+// ResolveModel matches a selector against this node's aliases and inventory.
+// An empty selector requires a concrete Pi default. A bare ID shared by
+// multiple providers returns the matching names instead of guessing.
+func (h HarnessStatus) ResolveModel(want string) (concrete string, ambiguous []string, ok bool) {
+	if want == "" {
+		want = h.DefaultModel
+		provider, id, _ := strings.Cut(want, "/")
+		if provider == "" || id == "" || strings.ContainsAny(want, "* \t\r\n") {
+			return "", nil, false
+		}
+	} else if target, isAlias := h.Aliases[want]; isAlias {
+		want = target
+	}
+	models := h.Models
+	if len(models) == 0 {
+		return want, nil, true
+	}
+	if p, _, hasSlash := strings.Cut(want, "/"); hasSlash {
+		if slices.Contains(models, want) || slices.Contains(models, p+"/*") {
+			return want, nil, true
+		}
+		return "", nil, false
+	}
+	if slices.Contains(models, want) {
+		return want, nil, true
+	}
+	var matches []string
+	for _, m := range models {
+		if strings.HasSuffix(m, "/"+want) && !slices.Contains(matches, m) {
+			matches = append(matches, m)
+		}
+	}
+	slices.Sort(matches)
+	if len(matches) == 1 {
+		return matches[0], nil, true
+	}
+	if len(matches) > 1 {
+		return "", matches, false
+	}
+	return "", nil, false
+}
+
 // InferenceModel describes one Pi selector at the last node poll. An
 // inventory entry in HarnessStatus.Models alone does not imply residency.
 // Slots measure inference requests, independently of node agent slots.

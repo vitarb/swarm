@@ -426,6 +426,7 @@ func runStatus(c *cli, args []string) int {
 		}
 		fmt.Fprintf(c.stdout, "run %s (%s)%s%s%s  %s\n", st.Run.ID, st.Run.Status, mode, primary, stages, quote(st.Run.Goal, 60))
 	}
+	printWorkerChoice(c.stdout, st.Worker)
 	showMembers := len(st.Members) > 1
 	if !showMembers && len(st.Members) == 1 {
 		m := st.Members[0]

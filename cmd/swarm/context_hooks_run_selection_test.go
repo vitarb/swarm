@@ -56,6 +56,8 @@ func TestV5ContextAndHooks(t *testing.T) {
 
 	// 2. Active run on a live server, probed from a sibling git worktree!
 	e := newLeadEnv(t)
+	// Pick an explicit default for the dry run. Only the fake worker is installed.
+	write(t, filepath.Join(e.repo, "swarm.toml"), "[workspace]\ndeps = \"none\"\n[defaults]\nharness = \"codex\"\n")
 	wtB := filepath.Join(t.TempDir(), "wt-b")
 	if cmdOut, err := exec.Command("git", "-C", e.repo, "worktree", "add", "-b", "hook-b", wtB).CombinedOutput(); err != nil {
 		t.Fatalf("git worktree add: %v\n%s", err, cmdOut)
@@ -108,7 +110,8 @@ func TestV5ContextAndHooks(t *testing.T) {
 		t.Fatalf("swarm join = %q", joinOut)
 	}
 	flowPreview := e.mustIn(wtB, "flow", "implement-accept", "--prefix", "ia", "--dry-run", "design caching")
-	if !strings.Contains(flowPreview, "preview flow implement-accept") || !strings.Contains(flowPreview, "ia-impl") || !strings.Contains(flowPreview, "ia-accept") {
+	if !strings.Contains(flowPreview, "default worker: codex") || strings.Count(flowPreview, "harness=codex") != 2 ||
+		!strings.Contains(flowPreview, "preview flow implement-accept") || !strings.Contains(flowPreview, "ia-impl") || !strings.Contains(flowPreview, "ia-accept") {
 		t.Fatalf("swarm flow --dry-run = %q", flowPreview)
 	}
 	promptOut := e.mustIn(wtB, "inspect", "w1", "prompt")

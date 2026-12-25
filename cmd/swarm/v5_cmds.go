@@ -303,6 +303,7 @@ func runFlow(c *cli, args []string) int {
 		}
 		fmt.Fprintf(c.stdout, "preview flow %s (prefix=%s, run=%s, tasks=%d, remaining_budget=%d)\n",
 			res.Flow, res.Prefix, runLabel, res.TaskCount, res.RemainingBudget)
+		printWorkerChoice(c.stdout, res.Worker)
 		tw := tabwriter.NewWriter(c.stdout, 0, 0, 2, ' ', 0)
 		for _, t := range res.Tasks {
 			var flags []string
@@ -311,6 +312,9 @@ func runFlow(c *cli, args []string) int {
 			}
 			if t.Role != "" {
 				flags = append(flags, "role="+t.Role)
+			}
+			if t.Harness != "" {
+				flags = append(flags, "harness="+t.Harness)
 			}
 			if t.ReadOnly {
 				flags = append(flags, "ro")

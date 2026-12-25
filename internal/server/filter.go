@@ -7,37 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
 )
-
-// EligibleNodes reports where a default agent could run on the current
-// machines, ignoring transient load. Doctor uses the scheduler's own filter.
-func EligibleNodes(spec model.RunSpec, views []api.NodeView) (names, reason string) {
-	run := model.Run{Spec: spec}
-	task := model.Task{Spec: model.ResolveTask(&spec, model.TaskSpec{})}
-	nodes := make([]Offer, 0, len(views))
-	for _, v := range views {
-		nodes = append(nodes, Offer{
-			ID: v.ID, Info: v.Info, Inference: v.Inference,
-			Live: v.State != api.NodeOffline, Draining: v.State == api.NodeDraining, Updating: v.Updating,
-		})
-	}
-	eligible, why := filter(wantFor(&run, &task, 0, ""), nodes)
-	if len(eligible) == 0 {
-		return "", why
-	}
-	ready := slices.DeleteFunc(slices.Clone(eligible), func(n Offer) bool { return n.Updating })
-	if len(ready) == 0 {
-		return "", "waiting for " + nodeNames(eligible) + " to finish updating"
-	}
-	w := wantFor(&run, &task, 0, "")
-	onlineCands, offlineWhy := assessOnlineCandidates(w, ready)
-	if len(onlineCands) == 0 {
-		return "", offlineWhy
-	}
-	return nodeNames(uniqueCandidateNodes(onlineCands)), ""
-}
 
 // assessOnlineCandidates filters expanded candidates against confirmed
 // api.ModelOffline probes. Models that are ready, sleeping (auto-wakeable),
@@ -191,6 +162,17 @@ func steps(w Want) []step {
 					why:  func(before []Offer) string { return modelsReason(h, ms, before) },
 					next: func([]Offer) string { return "drop the model, or pass one that is advertised" },
 				})
+		} else if h == "pi" {
+			out = append(out, step{
+				keep: func(n Offer) bool {
+					_, ok := resolveNodeModel(n, h, "")
+					return ok
+				},
+				why: func(before []Offer) string { return "no usable Pi default model on " + nodeNames(before) },
+				next: func([]Offer) string {
+					return "pass a provider/model selector or configure Pi's defaultProvider and defaultModel"
+				},
+			})
 		}
 	}
 	return append(out,
@@ -213,61 +195,14 @@ func steps(w Want) []step {
 		})
 }
 
-// resolveNodeModel resolves a task's requested model on node n for harness h.
-// Returns (canonicalModel, ok). An alias matches only when its target resolves
-// cleanly against the harness's advertised inventory. A bare model ID matching
-// one advertised "provider/id" canonicalizes to that concrete selector; if it
-// matches multiple providers on the same node, it is rejected as ambiguous.
+// Pi resolves an omitted selector to a concrete model per node. Other
+// harnesses have their own implicit defaults and need no model check.
 func resolveNodeModel(n Offer, harness, want string) (string, bool) {
-	concrete, _, ok := resolveNodeModelDetailed(n, harness, want)
+	if harness == "" || (want == "" && harness != "pi") {
+		return want, true
+	}
+	concrete, _, ok := n.Info.Harnesses[harness].ResolveModel(want)
 	return concrete, ok
-}
-
-func resolveNodeModelDetailed(n Offer, harness, want string) (concrete string, ambiguous []string, ok bool) {
-	if harness == "" || want == "" {
-		return want, nil, true
-	}
-	hs := n.Info.Harnesses[harness]
-	if target, isAlias := hs.Aliases[want]; isAlias {
-		return resolveHarnessModelDetailed(hs.Models, target)
-	}
-	return resolveHarnessModelDetailed(hs.Models, want)
-}
-
-func resolveHarnessModelDetailed(models []string, want string) (concrete string, ambiguous []string, ok bool) {
-	if len(models) == 0 {
-		return want, nil, true
-	}
-	if p, _, hasSlash := strings.Cut(want, "/"); hasSlash {
-		if slices.Contains(models, want) || slices.Contains(models, p+"/*") {
-			return want, nil, true
-		}
-		return "", nil, false
-	}
-	if slices.Contains(models, want) {
-		return want, nil, true
-	}
-	var matches []string
-	for _, m := range models {
-		if strings.HasSuffix(m, "/"+want) && !slices.Contains(matches, m) {
-			matches = append(matches, m)
-		}
-	}
-	slices.Sort(matches)
-	if len(matches) == 1 {
-		return matches[0], nil, true
-	}
-	if len(matches) > 1 {
-		return "", matches, false
-	}
-	return "", nil, false
-}
-
-// harnessHasModel reports whether a node advertising models can unambiguously
-// take a task that asks for want.
-func harnessHasModel(models []string, want string) bool {
-	_, _, ok := resolveHarnessModelDetailed(models, want)
-	return ok
 }
 
 // modelsReason names the requested model(s) and every distinct model (and valid
@@ -281,13 +216,13 @@ func modelsReason(h string, ms []string, before []Offer) string {
 		for _, s := range hs.Models {
 			seen[s] = true
 		}
-		for a, target := range hs.Aliases {
-			if harnessHasModel(hs.Models, target) {
+		for a := range hs.Aliases {
+			if _, _, ok := hs.ResolveModel(a); ok {
 				aliases[a] = true
 			}
 		}
 		for _, want := range ms {
-			if _, matches, ok := resolveNodeModelDetailed(n, h, want); !ok && len(matches) > 1 {
+			if _, matches, ok := hs.ResolveModel(want); !ok && len(matches) > 1 {
 				for _, m := range matches {
 					ambig[m] = true
 				}

@@ -46,7 +46,7 @@ type testEnv struct {
 
 // defaultProject is the swarm.toml of test checkouts: no dependency mode, so
 // runs are not pinned to this machine's node name.
-const defaultProject = "[workspace]\ndeps = \"none\"\n[defaults]\ntimeout_seconds = 120\nmemory_mib = 256\n"
+const defaultProject = "[workspace]\ndeps = \"none\"\n[defaults]\nharness = \"claude\"\ntimeout_seconds = 120\nmemory_mib = 256\n"
 
 func newEnv(t *testing.T, files map[string]string) *testEnv {
 	t.Helper()

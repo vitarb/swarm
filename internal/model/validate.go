@@ -61,7 +61,7 @@ func validateRoles(roles map[string]RoleSpec) error {
 			r.Resources == (Resources{}) && r.Placement.Node == "" && len(r.Placement.Labels) == 0 {
 			return invalid("roles.%s: empty role has no settings", name)
 		}
-		if r.Harness != "" && !ValidName(r.Harness) {
+		if r.Harness == AutoHarness || (r.Harness != "" && !ValidName(r.Harness)) {
 			return invalid("roles.%s: harness %q is not a valid name", name, r.Harness)
 		}
 		if err := validateModelList("roles."+name, r.Model, r.Models); err != nil {
@@ -237,7 +237,7 @@ func (s *TaskSpec) validateAgent() error {
 		return invalid("agent task %s: role %q is not a valid name", s.ID, s.Role)
 	case s.ChildRole != "" && !ValidName(s.ChildRole):
 		return invalid("agent task %s: child_role %q is not a valid name", s.ID, s.ChildRole)
-	case !ValidName(s.Harness):
+	case s.Harness == AutoHarness || !ValidName(s.Harness):
 		return invalid("agent task %s: harness %q is not a valid name", s.ID, s.Harness)
 	case !s.Prompt.Valid():
 		return invalid("agent task %s: prompt %q is not a sha256 digest", s.ID, s.Prompt)

@@ -399,7 +399,7 @@ func (pi) Probe(_ context.Context, o ProbeOptions) Status {
 		return st
 	}
 	agentDir := piAgentDir(getenv)
-	provider, _ := piProviderModel("", piSettings(agentDir))
+	provider, modelID := piProviderModel("", piSettings(agentDir))
 	models, _ := readLogin(filepath.Join(agentDir, "models.json"), "Pi models", "pi")
 	auth, _ := readLogin(filepath.Join(agentDir, "auth.json"), "Pi", "pi")
 	st.Models = piAdvertised(models, auth)
@@ -422,6 +422,9 @@ func (pi) Probe(_ context.Context, o ProbeOptions) Status {
 				st.Ready, st.Detail = false, fmt.Sprintf("the Pi login for %s expires in less than 3 minutes; run `pi` once to refresh it", provider)
 			}
 		}
+	}
+	if st.Ready && modelID != "" && !strings.ContainsAny(provider+modelID, "* \t\r\n") {
+		st.DefaultModel = provider + "/" + modelID
 	}
 	if !st.Ready && st.Detail == "" {
 		st.Detail = fmt.Sprintf("Pi's default provider %s is not configured in %s; run `pi` and sign in", provider, agentDir)

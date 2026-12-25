@@ -7,7 +7,9 @@
     "swarm": {
       "command": "/opt/sw/bin/swarm",
       "args": [
-        "mcp"
+        "mcp",
+        "--lead-harness",
+        "pi"
       ],
       "exposure": "direct"
     }

@@ -48,7 +48,7 @@ func (n *Node) describe(ctx context.Context) api.NodeInfo {
 		}
 		info.Harnesses[name] = api.HarnessStatus{
 			Installed: st.Installed, Ready: st.Ready, Version: st.Version, Detail: st.Detail,
-			Models: st.Models, Aliases: aliases, MaxConcurrent: hcfg.MaxConcurrent,
+			Models: st.Models, DefaultModel: st.DefaultModel, Aliases: aliases, MaxConcurrent: hcfg.MaxConcurrent,
 		}
 	}
 	// Seed authoritative GPU topology from local-model profiles before applying

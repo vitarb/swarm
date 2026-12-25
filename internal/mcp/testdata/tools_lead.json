@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "swarm_status",
-      "description": "Return compact status for the focused/joined run (or a named run), repo_runs across worktrees, cluster runs on other repos, joined members, unacknowledged peer_updates, scope overlaps, unread messages, agents, configured roles, built-in/preset flows, and live fleet capacity/models. Call first before planning or editing repo code to coordinate with active local runs.",
+      "description": "Return compact status for the focused/joined run (or a named run), repo_runs across worktrees, cluster runs on other repos, joined members, unacknowledged peer_updates, scope overlaps, unread messages, agents, configured roles, built-in/preset flows, and live fleet capacity/models. The worker field explains the default harness choice or why it is unresolved. Call first before planning or editing repo code to coordinate with active local runs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -12,7 +12,7 @@
           },
           "view": {
             "type": "string",
-            "description": "Projection: \"full\" (default: discovery, roles, flows, fleet, alerts) or \"progress\" (compact run/agent/board monitoring without static fleet/role/economics payloads).",
+            "description": "Projection: \"full\" (default: discovery, worker, roles, flows, fleet, alerts) or \"progress\" (compact run/agent/board monitoring without static fleet/role/economics payloads).",
             "enum": [
               "full",
               "progress"
@@ -142,7 +142,7 @@
           },
           "harness": {
             "type": "string",
-            "description": "Agent CLI to run: claude, codex, agy or pi."
+            "description": "Worker harness override (claude, codex, agy or pi). Omit to inherit the role or run default. See swarm_status.worker."
           },
           "model": {
             "type": "string",
@@ -330,7 +330,7 @@
                 },
                 "harness": {
                   "type": "string",
-                  "description": "Agent CLI to run: claude, codex, agy or pi."
+                  "description": "Worker harness override (claude, codex, agy or pi). Omit to inherit the role or run default. See swarm_status.worker."
                 },
                 "model": {
                   "type": "string",
@@ -463,7 +463,7 @@
     },
     {
       "name": "spawn_flow",
-      "description": "Expand a built-in DAG recipe (implement-accept, implement-concurrent) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect expanded tasks, budget impact, and bounded warm-slot capacity advice without creating a run or uploading snapshots. Pass slices for parallel implementation workers (implement-accept, with peers coordination) or advisory work items (implement-concurrent).",
+      "description": "Expand a built-in DAG recipe (implement-accept, implement-concurrent) or [flows.<name>] preset into an atomic multi-agent graph. Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. Pass preview: true to inspect task harnesses, budget impact, and bounded warm-slot capacity advice without creating a run or uploading snapshots. Pass slices for parallel implementation workers (implement-accept, with peers coordination) or advisory work items (implement-concurrent).",
       "inputSchema": {
         "type": "object",
         "properties": {

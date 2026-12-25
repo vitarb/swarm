@@ -54,6 +54,7 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 	selection, err := s.selectOrCreateRun(ctx, views, runSelectOpts{
 		Goal:                r.Goal,
 		DefaultGoal:         title,
+		WorkerTasks:         []BatchTaskSpec{{Harness: r.Harness, Role: r.Role, Model: r.Model, CPU: r.CPU, MemoryMiB: r.MemoryMiB, Node: r.Node, Labels: r.Labels}},
 		NewRun:              r.NewRun,
 		Run:                 r.Run,
 		MaxTasks:            r.MaxTasks,
@@ -126,7 +127,7 @@ func (s *Session) Spawn(ctx context.Context, r SpawnRequest) (_ *Agent, retErr e
 		if req.ID == "" {
 			req.ID = s.nextIDWith(views, nil)
 		}
-		declared, err = op.api.Declare(ctx, v.Run.ID, api.DeclareRequest{Tasks: []api.TaskRequest{req}, Key: key})
+		declared, err = op.api.Declare(ctx, v.Run.ID, api.DeclareRequest{LeadHarness: s.LeadHarness(), Tasks: []api.TaskRequest{req}, Key: key})
 		rejected = declarationRejected(err)
 		var ae *api.Error
 		if try < spawnTries && r.ID == "" && errors.As(err, &ae) && ae.Code == api.CodeConflict && strings.Contains(ae.Message, string(req.ID)) {
@@ -213,6 +214,7 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 	selection, err := s.selectOrCreateRun(ctx, views, runSelectOpts{
 		Goal:                r.Goal,
 		DefaultGoal:         defaultGoal,
+		WorkerTasks:         r.Tasks,
 		NewRun:              r.NewRun,
 		Run:                 r.Run,
 		MaxTasks:            r.MaxTasks,
@@ -280,13 +282,15 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 	if err != nil {
 		return nil, err
 	}
-	var capWarnings []string
+	// Snapshot capacity before the batch consumes any slots. Interpret it
+	// against the worker actually chosen at declaration.
+	var nodes []api.NodeView
+	var econ *api.EconomicsResponse
 	if s.attempt == nil && len(r.Tasks) >= 2 {
 		advCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-		if nodes, nerr := s.api.Nodes(advCtx); nerr == nil && len(nodes) > 0 {
-			if econ, eerr := s.api.Economics(advCtx, v.Run.ID, s.repoKey); eerr == nil && econ != nil {
-				capWarnings = batchCapacityWarnings(resolveFlowSpecs(&v.Run.Spec, r.Tasks), nodes, econ)
-			}
+		nodes, _ = s.api.Nodes(advCtx)
+		if len(nodes) > 0 {
+			econ, _ = s.api.Economics(advCtx, v.Run.ID, s.repoKey)
 		}
 		cancel()
 	}
@@ -337,7 +341,7 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 				Placement: model.Placement{Node: model.NodeID(t.Node), Labels: t.Labels},
 			}
 		}
-		declared, err = op.api.Declare(ctx, v.Run.ID, api.DeclareRequest{Tasks: reqs, Key: key})
+		declared, err = op.api.Declare(ctx, v.Run.ID, api.DeclareRequest{LeadHarness: s.LeadHarness(), Tasks: reqs, Key: key})
 		rejected = declarationRejected(err)
 		var ae *api.Error
 		if try < spawnTries && hasGenerated && errors.As(err, &ae) && ae.Code == api.CodeConflict {
@@ -364,7 +368,9 @@ func (s *Session) SpawnBatch(ctx context.Context, r SpawnBatchRequest) (_ *Spawn
 		agents[idx] = projectAgent(nv, nv.Run.Tasks[declared.Tasks[pos]], answers, op.actor, s.checkoutID, now, s.hints)
 	}
 	warnings := append(s.spawnWarnings(nv, op, selection.autoAttach), declared.Warnings...)
-	warnings = append(warnings, capWarnings...)
+	if econ != nil {
+		warnings = append(warnings, batchCapacityWarnings(resolveFlowSpecs(&nv.Run.Spec, r.Tasks), nodes, econ)...)
+	}
 	return &SpawnBatchResult{
 		Run:      string(nv.Run.ID),
 		Agents:   agents,

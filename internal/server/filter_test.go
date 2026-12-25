@@ -14,13 +14,21 @@ func piNode(id model.NodeID, models []string) Offer {
 	})
 }
 
+func piNodeWithDefault(id model.NodeID, selector string, models []string) Offer {
+	n := piNode(id, models)
+	h := n.Info.Harnesses["pi"]
+	h.DefaultModel = selector
+	n.Info.Harnesses["pi"] = h
+	return n
+}
+
 func modelWant(a model.AttemptID, model string) Want {
 	w := want(a, 1, 1024)
 	w.Harness, w.Model = "pi", model
 	return w
 }
 
-func TestHarnessHasModel(t *testing.T) {
+func TestResolveNodeModelInventory(t *testing.T) {
 	models := []string{"openai/gpt-5", "openai/o3", "ollama/*"}
 	tests := []struct {
 		models []string
@@ -41,8 +49,8 @@ func TestHarnessHasModel(t *testing.T) {
 		{[]string{"gpt-5"}, "gpt-5", true},
 	}
 	for _, tt := range tests {
-		if got := harnessHasModel(tt.models, tt.want); got != tt.ok {
-			t.Errorf("harnessHasModel(%q, %q) = %v, want %v", tt.models, tt.want, got, tt.ok)
+		if _, got := resolveNodeModel(piNode("n", tt.models), "pi", tt.want); got != tt.ok {
+			t.Errorf("resolveNodeModel(%q, %q) = %v, want %v", tt.models, tt.want, got, tt.ok)
 		}
 	}
 }
@@ -74,10 +82,19 @@ func TestFilterModel(t *testing.T) {
 			placed: []string{"a@n1"},
 		},
 		{
-			name:   "no model request ignores advertised models",
-			nodes:  []Offer{piNode("n1", []string{"openai/gpt-5"})},
-			model:  "",
+			name:   "a configured Pi default with unrestricted inventory can run",
+			nodes:  []Offer{piNodeWithDefault("n1", "cloud/demo", nil)},
 			placed: []string{"a@n1"},
+		},
+		{
+			name:   "a default outside the advertised inventory cannot run",
+			nodes:  []Offer{piNodeWithDefault("n1", "local/absent", []string{"local/demo"})},
+			missed: "no usable Pi default model on n1",
+		},
+		{
+			name:   "an inventory alone does not select a default model",
+			nodes:  []Offer{piNode("n1", []string{"openai/gpt-5"})},
+			missed: "no usable Pi default model on n1",
 		},
 		{
 			name:  "unadvertised model is refused with the models on offer",
@@ -192,5 +209,39 @@ func TestPiPlacementUsesLatestPoll(t *testing.T) {
 	}
 	if got := h.task(run, task.ID).Spec.Model; got != selector {
 		t.Fatalf("model changed to %q, want %q", got, selector)
+	}
+}
+
+func TestPlacePiNodeDefault(t *testing.T) {
+	host := func(id model.NodeID, m string, state string) Offer {
+		n := piNodeWithDefault(id, m, []string{"local/*"})
+		n.Inference = []api.InferenceModel{{Model: m, State: state}}
+		return n
+	}
+	a := host("a", "local/first", api.ModelOffline)
+	b := host("b", "local/second", api.ModelSleeping)
+	w := modelWant("w", "")
+	s := testSpec()
+	s.Defaults.Harness = "pi"
+	if names, why := workerNodes(s, []model.TaskSpec{{}}, []Offer{a, b}); len(names) != 1 || names[0] != "b" || why != "" {
+		t.Fatalf("eligible nodes %q, reason %q, want only b", names, why)
+	}
+	p := Place([]Want{w}, nil, []Offer{a, b}, nil)
+	if len(p.Placed) != 1 || p.Placed[0].Node != b.ID || p.Placed[0].Model != "local/second" {
+		t.Fatalf("expected b's concrete default, got %+v", p)
+	}
+	p = Place([]Want{w}, nil, []Offer{a}, nil)
+	if len(p.Placed) != 0 || !strings.Contains(p.Missed["w"].Reason, "local/first is offline") {
+		t.Fatalf("expected offline reason naming the default, got %+v", p)
+	}
+	b.Info.ModelLimits = map[string]int{"local/second": 1}
+	p = Place([]Want{w, modelWant("w2", "")}, nil, []Offer{b}, nil)
+	if len(p.Placed) != 1 || !strings.Contains(p.Missed["w2"].Reason, "local/second max_concurrent = 1") {
+		t.Fatalf("expected a single model slot and a waiting second task, got %+v", p)
+	}
+	w.Model = "local/override"
+	p = Place([]Want{w}, nil, []Offer{a}, nil)
+	if len(p.Placed) != 1 || p.Placed[0].Model != "" {
+		t.Fatalf("explicit model should override offline host default, got %+v", p)
 	}
 }

@@ -6,7 +6,9 @@ Use the CLI on its own or inspect a run that your assistant started. [Install th
 
 ## Review your first patch
 
-This example starts one worker using your configured account. The worker needs Python 3. Start in a disposable Git repository with a broken addition function and a required check.
+This example starts one worker using your configured account. If Swarm lists several eligible harnesses and needs a choice, add `--harness codex` (or another listed harness) to `swarm spawn`. See [automatic worker selection](operations.md#automatic-worker-selection).
+
+The worker needs Python 3. Start in a disposable Git repository with a broken addition function and a required check.
 
 ```sh
 demo=$(mktemp -d)

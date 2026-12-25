@@ -70,3 +70,54 @@ func TestGPUFlowPreviewSequentialVsParallelAndBusyUnknown(t *testing.T) {
 		t.Fatalf("expected parallel GPU conflict warning, got: %v", pWarns)
 	}
 }
+
+func TestPiDefaultsInFlowAdvice(t *testing.T) {
+	const a, b = "local/a", "local/b"
+	node := func(id model.NodeID, defaultModel string, models ...string) api.NodeView {
+		return api.NodeView{
+			ID: id, State: api.NodeReady,
+			Info: api.NodeInfo{
+				Harnesses: map[string]api.HarnessStatus{
+					"pi": {Installed: true, Ready: true, Models: models, DefaultModel: defaultModel},
+				},
+				ModelTopology: map[string]api.ModelTopology{
+					a: {Slots: []string{"0"}}, b: {Slots: []string{"0"}},
+				},
+			},
+		}
+	}
+	nodes := []api.NodeView{node("x", a, a, b), node("y", b, "local/*"), node("missing", "", a), node("stale", b, a)}
+	fleet := fleetInfosWithEconomics(nodes[:2], nil)
+	if fleet[0].Harnesses["pi"].DefaultModel != a || fleet[1].Harnesses["pi"].DefaultModel != b {
+		t.Errorf("fleet dropped Pi defaults: %+v", fleet)
+	}
+	task := model.TaskSpec{ID: "one", Kind: model.KindAgent, Harness: "pi", Stage: "build"}
+	got := resolveFlowTaskCandidates(task, nodes)
+	if len(got) != 2 || got[0].node != "x" || got[0].model != a || got[1].node != "y" || got[1].model != b {
+		t.Errorf("expected each node's own usable Pi default, got %+v", got)
+	}
+
+	second := task
+	second.ID = "two"
+	one := 1
+	econ := &api.EconomicsResponse{Candidates: []api.CandidateEconomics{{
+		Node: "x", Harness: "pi", Model: a, Locality: "local",
+		Capacity: api.CandidateCapacity{InferenceState: api.ModelReady, EffectiveFreeSlots: &one},
+	}}}
+	roles := []RoleInfo{{}, {Harness: "pi", Model: b}}
+	enrichRolesWithEconomics(roles, nodes, econ, &api.WorkerChoice{Harness: "pi"})
+	if got := roles[0].Candidates; len(got) != 1 || got[0].Node != "x" || got[0].Model != a || len(roles[1].Candidates) != 0 {
+		t.Errorf("role economics ignored Pi defaults or overrode the explicit model: %+v", roles)
+	}
+	builds := []model.TaskSpec{task, second}
+	for _, warnings := range [][]string{previewCapacityWarnings(builds, nodes[:1], econ), batchCapacityWarnings(builds, nodes[:1], econ)} {
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "exceed 1 bounded warm local free slot(s)") {
+			t.Errorf("expected capacity advice for implicit Pi models, got %v", warnings)
+		}
+	}
+
+	second.Model = b
+	if warnings := gpuFlowWarnings([]model.TaskSpec{task, second}, nodes[:1], nil, "", ""); len(warnings) != 1 || !strings.Contains(warnings[0], "GPU conflict") {
+		t.Errorf("expected a GPU conflict between implicit %s and explicit %s, got %v", a, b, warnings)
+	}
+}

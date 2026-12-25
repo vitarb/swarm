@@ -89,25 +89,28 @@ func (j *job) run(ctx context.Context) bool {
 		}
 		dir := j.harnessDir(h)
 		if !j.SkillOnly {
+			// The host may clear its environment or inherit another harness's
+			// session IDs. Identify it directly in the MCP registration.
+			args := []string{"mcp", "--lead-harness", h}
 			switch h {
 			case "claude":
-				j.claude(ctx, dir)
+				j.claude(ctx, args)
 			case "codex":
-				j.codex(dir)
+				j.codex(dir, args)
 			case "agy":
 				j.jsonMCP(h, filepath.Join(dir, "mcp_config.json"), agyEntry{
-					Command: j.Binary, Args: []string{"mcp"}, TimeoutSeconds: 3600,
+					Command: j.Binary, Args: args, TimeoutSeconds: 3600,
 					// wait_agents blocks for long stretches by design; AgY must not
 					// move it to the background and lose the result.
 					Tools: map[string]map[string]string{"wait_agents": {"background": "off"}},
 				})
 			case "pi":
 				j.jsonMCP(h, filepath.Join(dir, "mcp.json"), piEntry{
-					Command: j.Binary, Args: []string{"mcp"}, Exposure: "direct",
+					Command: j.Binary, Args: args, Exposure: "direct",
 				})
 			case "opencode":
 				j.jsonMCPAt(h, filepath.Join(dir, "opencode.json"), []string{"mcp", "servers"}, opencodeEntry{
-					Type: "local", Command: []string{j.Binary, "mcp"},
+					Type: "local", Command: append([]string{j.Binary}, args...),
 					// wait_agents blocks for long stretches by design; give MCP
 					// tool execution a 1-hour ceiling to match AgY.
 					Timeout: &opencodeTimeout{Execution: 3600000},

@@ -13,11 +13,12 @@ import (
 // Claude Code owns its config file and rewrites it constantly, so we go
 // through its CLI to change it and only read the file to skip a no-op.
 
-func (j *job) claude(ctx context.Context, dir string) {
-	add := []string{"mcp", "add", "--scope", "user", "--transport", "stdio", j.server, "--", j.Binary, "mcp"}
+func (j *job) claude(ctx context.Context, mcpArgs []string) {
+	command := append([]string{j.Binary}, mcpArgs...)
+	add := append([]string{"mcp", "add", "--scope", "user", "--transport", "stdio", j.server, "--"}, command...)
 	remove := []string{"mcp", "remove", j.server, "--scope", "user"}
 	registered, known := j.claudeRegistered()
-	target := j.Binary + " mcp"
+	target := strings.Join(command, " ")
 
 	if j.remove {
 		if known && registered == "" {

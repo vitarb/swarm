@@ -26,7 +26,6 @@ import (
 	"github.com/vitarb/swarm/internal/node/spool"
 	"github.com/vitarb/swarm/internal/node/supervisor"
 	"github.com/vitarb/swarm/internal/runtime"
-	"github.com/vitarb/swarm/internal/server"
 )
 
 // hidden are the programs swarm runs as itself inside units and sandboxes.
@@ -176,10 +175,12 @@ func runAgyServe(c *cli, args []string) int {
 }
 
 type doctorReport struct {
-	OK        bool            `json:"ok"`
-	Server    doctorFinding   `json:"server"`
-	Host      []doctorFinding `json:"host"`
-	Harnesses []doctorHarness `json:"harnesses"`
+	OK        bool              `json:"ok"`
+	Server    doctorFinding     `json:"server"`
+	Host      []doctorFinding   `json:"host"`
+	Harnesses []doctorHarness   `json:"harnesses"`
+	Worker    *api.WorkerChoice `json:"worker,omitempty"`
+	Placement string            `json:"placement,omitempty"`
 }
 
 type doctorFinding struct {
@@ -244,61 +245,58 @@ func runDoctor(c *cli, args []string) int {
 			Detail: fmt.Sprintf("%s is outdated (%s != %s); run `swarm install --skill-only`", d.Path, d.InstalledSHA, d.ExpectedSHA),
 		})
 	}
-	code := report.write(c, *asJSON)
-	if !*asJSON {
-		if placement := doctorPlacement(ctx, c, server.Level == runtime.LevelOK); placement != "" {
-			fmt.Fprintln(c.stdout, "placement:", placement)
-		}
-	}
-	return code
+	report.Worker, report.Placement = doctorPlacement(ctx, c, cfg, server.Level == runtime.LevelOK)
+	return report.write(c, *asJSON)
 }
 
-// Only inspect this checkout and the node list. Opening a Lead session here
+// Preview a new run against the current configuration. Opening a Lead session
 // would start a stopped server or restart one running a different version.
-func doctorPlacement(ctx context.Context, c *cli, serverOK bool) string {
-	root := client.RepoRoot(ctx, c.cwd)
-	if root == "" {
-		return ""
+func doctorPlacement(ctx context.Context, c *cli, cfg *config.Config, serverOK bool) (*api.WorkerChoice, string) {
+	var spec model.RunSpec
+	var detail string
+	if root := client.RepoRoot(ctx, c.cwd); root != "" {
+		var err error
+		cfg, err = config.Load(config.Options{Env: c.env, ProjectFile: config.FindProjectFile(root)})
+		if err != nil {
+			return &api.WorkerChoice{Problem: err.Error()}, ""
+		}
+		here, err := config.NodeID(cfg.Node.Name)
+		if err != nil {
+			return &api.WorkerChoice{Problem: err.Error()}, ""
+		}
+		var why string
+		spec, why = cfg.CheckoutSpec(model.Origin{Node: here, Path: root})
+		spec.Repo = filepath.Base(root)
+		spec.RepoKey = client.DetectRepoKey(ctx, root, here)
+		if spec.Workspace.Deps == model.DepsBind {
+			why += ", pinned to " + string(here)
+		}
+		detail = fmt.Sprintf("deps=%s (%s)", spec.Workspace.Deps, why)
+	} else {
+		spec = cfg.ScratchSpec()
 	}
-	cfg, err := config.Load(config.Options{Env: c.env, ProjectFile: config.FindProjectFile(root)})
-	if err != nil {
-		return err.Error()
-	}
-	here, err := config.NodeID(cfg.Node.Name)
-	if err != nil {
-		return err.Error()
-	}
-	spec, why := cfg.CheckoutSpec(model.Origin{Node: here, Path: root})
-	if spec.Workspace.Deps == model.DepsBind {
-		why += ", pinned to " + string(here)
-	}
-	detail := fmt.Sprintf("deps=%s (%s), eligible nodes for %s", spec.Workspace.Deps, why, spec.Defaults.Harness)
 	if !serverOK {
-		return detail + " unavailable (server check failed)"
+		return &api.WorkerChoice{Problem: "server check failed"}, detail
 	}
 	if cfg.Client.TokenFile == "" && exists(nodeTokenFile(cfg, c.env)) {
-		return detail + " unavailable (enrolled worker does not hold operator fleet view)"
+		return &api.WorkerChoice{Problem: "enrolled worker does not hold operator fleet view"}, detail
 	}
 	token, err := readToken(cfg.TokenFile())
 	if err != nil && !loopbackURL(cfg.Client.Server) {
-		return detail + " unavailable (cannot read server token)"
+		return &api.WorkerChoice{Problem: "cannot read server token"}, detail
 	}
 	cl, err := api.New(cfg.Client.Server, token, api.WithTimeout(5*time.Second))
 	if err != nil {
-		return detail + " unavailable (invalid server address)"
+		return &api.WorkerChoice{Problem: "invalid server address"}, detail
 	}
-	nodes, err := cl.Nodes(ctx)
+	worker, err := cl.ResolveWorker(ctx, api.WorkerRequest{Spec: spec, LeadHarness: client.DetectLeadHarness(c.env)})
 	if err != nil {
 		if errors.Is(err, syscall.ECONNREFUSED) {
-			return detail + " unavailable (server not running)"
+			return &api.WorkerChoice{Problem: "server not running, selection deferred until first use"}, detail
 		}
-		return detail + " unavailable (swarm nodes could not be read)"
+		return &api.WorkerChoice{Problem: err.Error()}, detail
 	}
-	names, reason := server.EligibleNodes(spec, nodes)
-	if names == "" {
-		return detail + ": none (" + reason + ")"
-	}
-	return detail + ": " + names
+	return worker, detail
 }
 
 // doctorConfigFindings warns about node-local alias targets or [node.model.*]
@@ -426,6 +424,17 @@ func (r doctorReport) writeText(w io.Writer) {
 	}
 	if !installed {
 		fmt.Fprintln(w, "No agent CLI is installed here: install claude, codex, agy or pi and log in to it, and this machine can run agents.")
+	}
+	printWorkerChoice(w, r.Worker)
+	if r.Placement != "" {
+		fmt.Fprintln(w, "placement:", r.Placement)
+	}
+	if r.Worker != nil && r.Worker.Harness != "" {
+		names := strings.Join(r.Worker.Nodes, ", ")
+		if names == "" {
+			names = "none"
+		}
+		fmt.Fprintf(w, "eligible nodes for %s: %s\n", r.Worker.Harness, names)
 	}
 }
 

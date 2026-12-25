@@ -234,6 +234,39 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		}
 	}
 
+	var worker *api.WorkerChoice
+	var batchRes *SpawnBatchResult
+	if r.Preview {
+		worker, err = s.workerForTasks(ctx, targetInfo, tasks, false)
+		if err != nil {
+			return nil, err
+		}
+		if worker != nil {
+			targetSpec.Defaults.Harness = worker.Harness
+		}
+	} else {
+		// SpawnBatch performs the preflight. Use the committed choice for
+		// warnings in case another lead bound the run at the same time.
+		batchRes, err = s.SpawnBatch(ctx, SpawnBatchRequest{
+			Goal:        r.Goal,
+			NewRun:      r.NewRun,
+			Run:         r.Run,
+			MaxTasks:    r.MaxTasks,
+			MaxParallel: r.MaxParallel,
+			Workspace:   r.Workspace,
+			Lease:       r.Lease,
+			Key:         r.Key,
+			Tasks:       tasks,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		targetRunID = batchRes.Run
+		if nv := s.view(model.RunID(batchRes.Run)); nv != nil {
+			targetSpec = nv.Run.Spec
+		}
+	}
 	resolved := resolveFlowSpecs(&targetSpec, tasks)
 	warnings := append([]string{}, roleWarnings...)
 	warnings = append(warnings, crossFamilyWarnings(resolved)...)
@@ -309,6 +342,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 			}
 		}
 		return &SpawnFlowResult{
+			Worker:                    worker,
 			Run:                       targetRunID,
 			Flow:                      flowName,
 			Prefix:                    prefix,
@@ -322,20 +356,6 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 		}, nil
 	}
 
-	batchRes, err := s.SpawnBatch(ctx, SpawnBatchRequest{
-		Goal:        r.Goal,
-		NewRun:      r.NewRun,
-		Run:         r.Run,
-		MaxTasks:    r.MaxTasks,
-		MaxParallel: r.MaxParallel,
-		Workspace:   r.Workspace,
-		Lease:       r.Lease,
-		Key:         r.Key,
-		Tasks:       tasks,
-	})
-	if err != nil {
-		return nil, err
-	}
 	allWarnings := append([]string{}, warnings...)
 	for _, w := range batchRes.Warnings {
 		if !slices.Contains(allWarnings, w) {
@@ -1120,6 +1140,15 @@ func gpuFlowWarnings(specs []model.TaskSpec, nodes []api.NodeView, leases []api.
 	return out
 }
 
+// flowModelKey keeps an omitted Pi selector in its own cohort. Its concrete
+// model can differ by node and is resolved when computing available slots.
+func flowModelKey(sp model.TaskSpec) string {
+	if len(sp.Models) > 0 {
+		return strings.Join(sp.Models, ",")
+	}
+	return sp.Model
+}
+
 // previewCapacityWarnings emits bounded, preview-only capacity advice when a
 // homogeneous parallel local Pi build wave exceeds bounded warm free slots
 // reported by /v1/economics. Abstains on unknown occupancy, queues, mixed
@@ -1142,18 +1171,12 @@ func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ 
 	if first.Harness != "pi" {
 		return nil
 	}
-	wantKey := func(sp model.TaskSpec) string {
-		if len(sp.Models) > 0 {
-			return strings.Join(sp.Models, ",")
-		}
-		return sp.Model
-	}
-	cohortKey := wantKey(first)
-	if cohortKey == "" || strings.Contains(cohortKey, "*") {
+	cohortKey := flowModelKey(first)
+	if strings.Contains(cohortKey, "*") {
 		return nil
 	}
 	for _, sp := range builds[1:] {
-		if sp.Harness != "pi" || wantKey(sp) != cohortKey || sp.Placement.Node != first.Placement.Node || !maps.Equal(sp.Placement.Labels, first.Placement.Labels) {
+		if sp.Harness != "pi" || flowModelKey(sp) != cohortKey || sp.Placement.Node != first.Placement.Node || !maps.Equal(sp.Placement.Labels, first.Placement.Labels) {
 			return nil
 		}
 	}
@@ -1165,7 +1188,7 @@ func previewCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ 
 	if len(builds) > totalFree {
 		return []string{fmt.Sprintf(
 			"capacity advice: %d parallel build slices exceed %d bounded warm local free slot(s) for %s (subject to CPU/memory and max_parallel caps); excess slices will queue",
-			len(builds), totalFree, cohortKey,
+			len(builds), totalFree, cmpOr(cohortKey, "Pi node defaults"),
 		)}
 	}
 	return nil
@@ -1189,11 +1212,8 @@ func batchCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ *a
 		if sp.Kind != model.KindAgent || sp.Hold || len(sp.From) > 0 || len(sp.Ref) > 0 || sp.Harness != "pi" {
 			continue
 		}
-		mk := sp.Model
-		if len(sp.Models) > 0 {
-			mk = strings.Join(sp.Models, ",")
-		}
-		if mk == "" || strings.Contains(mk, "*") {
+		mk := flowModelKey(sp)
+		if strings.Contains(mk, "*") {
 			continue
 		}
 		var lparts []string
@@ -1218,16 +1238,17 @@ func batchCapacityWarnings(specs []model.TaskSpec, nodes []api.NodeView, econ *a
 		if !ok || len(group) <= totalFree {
 			continue
 		}
+		label := cmpOr(cid.modelKey, "Pi node defaults")
 		if totalFree > 0 {
 			waves := (len(group) + totalFree - 1) / totalFree
 			out = append(out, fmt.Sprintf(
 				"capacity advice: %d concurrent ready task(s) exceed %d bounded warm local free slot(s) for %s (~%d waves; excess tasks will queue)",
-				len(group), totalFree, cid.modelKey, waves,
+				len(group), totalFree, label, waves,
 			))
 		} else {
 			out = append(out, fmt.Sprintf(
 				"capacity advice: %d concurrent ready task(s) for %s have 0 bounded warm local free slots right now (excess tasks will queue)",
-				len(group), cid.modelKey,
+				len(group), label,
 			))
 		}
 	}
@@ -1301,18 +1322,13 @@ func resolveFlowTaskCandidates(sp model.TaskSpec, nodes []api.NodeView) []flowCa
 	if sp.Kind != model.KindAgent || sp.Harness != "pi" {
 		return nil
 	}
-	var wants []string
-	if len(sp.Models) > 0 {
-		wants = sp.Models
-	} else if sp.Model != "" {
-		wants = []string{sp.Model}
-	}
+	wants := sp.Models
 	if len(wants) == 0 {
-		return nil
+		wants = []string{sp.Model}
 	}
 	var out []flowCandidate
 	for _, n := range nodes {
-		if n.State != api.NodeReady || len(n.Info.ModelTopology) == 0 {
+		if n.State != api.NodeReady {
 			continue
 		}
 		if sp.Placement.Node != "" && n.ID != sp.Placement.Node {
@@ -1333,25 +1349,13 @@ func resolveFlowTaskCandidates(sp model.TaskSpec, nodes []api.NodeView) []flowCa
 			continue
 		}
 		for _, want := range wants {
-			concrete := want
-			if target, ok := hs.Aliases[want]; ok {
-				concrete = target
-			} else if !strings.Contains(want, "/") {
-				var matches []string
-				for _, m := range hs.Models {
-					if strings.HasSuffix(m, "/"+want) {
-						matches = append(matches, m)
-					}
-				}
-				if len(matches) == 1 {
-					concrete = matches[0]
-				} else {
-					continue
-				}
+			concrete, _, ok := hs.ResolveModel(want)
+			if !ok {
+				continue
 			}
-			if _, hasTopo := n.Info.ModelTopology[concrete]; hasTopo {
-				out = append(out, flowCandidate{node: n.ID, model: concrete, topo: n.Info.ModelTopology})
-			}
+			// Slot counts can be known without GPU topology. Only GPU
+			// conflict checks require that extra information.
+			out = append(out, flowCandidate{node: n.ID, model: concrete, topo: n.Info.ModelTopology})
 		}
 	}
 	return out

@@ -88,7 +88,7 @@ func TestDefaultRunSpec(t *testing.T) {
 	}
 	want := model.RunSpec{
 		Defaults: model.Defaults{
-			Harness:   "claude",
+			Harness:   "auto",
 			Resources: model.Resources{CPU: 1, MemoryMiB: 4096, PIDs: 256, TimeoutSeconds: 1800},
 		},
 		Workspace: model.Workspace{
@@ -142,6 +142,9 @@ func TestPrecedenceAndOrigin(t *testing.T) {
 		layer Layer
 	}{
 		{"default", setup{}, "defaults.cpu", 1.0, LayerDefault},
+		{"default harness", setup{}, "defaults.harness", "auto", LayerDefault},
+		{"explicit harness", setup{machine: "defaults.harness = 'claude'"}, "defaults.harness", "claude", LayerMachine},
+		{"project opts into auto", setup{machine: "defaults.harness = 'codex'", project: "defaults.harness = 'auto'"}, "defaults.harness", "auto", LayerProject},
 		{"default wait_stall_seconds", setup{}, "defaults.wait_stall_seconds", int64(0), LayerDefault},
 		{"machine wait_stall_seconds", setup{machine: "[defaults]\nwait_stall_seconds = 180"}, "defaults.wait_stall_seconds", int64(180), LayerMachine},
 		{"machine over default", setup{machine: "[defaults]\ncpu = 2"}, "defaults.cpu", 2.0, LayerMachine},
@@ -606,6 +609,7 @@ labels = { tier = "cloud" }
 	}{
 		{"empty role", setup{project: `[roles.empty]`}, "[roles.empty] has no settings"},
 		{"description-only role", setup{project: "[roles.empty]\ndescription = \"only desc\""}, "[roles.empty] has no settings"},
+		{"auto is not a role harness", setup{project: "roles.x.harness = 'auto'"}, "roles.x.harness"},
 		{"bad role harness", setup{project: "[roles.x]\nharness = \"bogus\""}, "roles.x.harness"},
 		{"bad role name", setup{project: "[roles.\"Bad Role\"]\nharness = \"pi\""}, "not a valid role name"},
 		{"negative node model limit", setup{machine: "[node.model.\"a/b\"]\nmax_concurrent = -1"}, `node.model."a/b".max_concurrent`},

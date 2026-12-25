@@ -9,59 +9,109 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/harness"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/runtime"
 )
 
 func TestDoctorPlacement(t *testing.T) {
-	node := func(id model.NodeID) api.NodeView {
-		return api.NodeView{ID: id, State: api.NodeReady, Info: api.NodeInfo{
-			CPU: 4, MemoryMiB: 8192, Labels: map[string]string{"os": "linux"},
-			Harnesses: map[string]api.HarnessStatus{"codex": {Installed: true, Ready: true}},
-		}}
+	url, token := testServer(t)
+	cl, err := api.New(url, token)
+	if err != nil {
+		t.Fatal(err)
 	}
-	local, remote, broken, other := node("home"), node("worker"), node("broken"), node("other")
-	broken.Info.Problems = []string{"no systemd"}
-	other.Info.Labels = nil
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != api.RouteNodes.Path {
-			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+	for _, id := range []model.NodeID{"home", "worker", "broken", "other"} {
+		info := api.NodeInfo{
+			Protocol: api.ProtocolVersion, Epoch: 1, CPU: 4, MemoryMiB: 8192, Labels: map[string]string{"os": "linux"},
+			Harnesses: map[string]api.HarnessStatus{
+				"codex":  {Installed: true, Ready: true},
+				"claude": {Installed: true, Ready: true},
+			},
 		}
-		json.NewEncoder(w).Encode([]api.NodeView{local, remote, broken, other})
-	}))
-	defer srv.Close()
-	repo, machine := t.TempDir(), filepath.Join(t.TempDir(), "swarm.toml")
+		switch id {
+		case "broken":
+			info.Problems = []string{"no systemd"}
+		case "other":
+			info.Labels = nil
+		}
+		if _, err := cl.Register(t.Context(), id, info); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := newMachine(t, t.TempDir())
+	m.file(m.conf(), fmt.Sprintf("[client]\nserver = %q\n[node]\nname = 'home'\n", url))
+	m.file(m.token(), token)
+	cfg, err := config.Load(config.Options{Env: m.env})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// No checkout: consult the fleet and lead identity, not local CLI installation.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(m.home))
+	c := &cli{cwd: m.home, env: m.env}
+	choice, detail := doctorPlacement(t.Context(), c, cfg, true)
+	if choice.Harness != "" || choice.Problem == "" || len(choice.Eligible) != 2 || detail != "" {
+		t.Fatalf("ambiguous selection: %+v, %s", choice, detail)
+	}
+	m.vars["CLAUDE_CODE_SESSION_ID"] = "session"
+	_, data := m.sh("doctor", "--json") // Host readiness varies across machines.
+	var result struct {
+		Worker api.WorkerChoice `json:"worker"`
+	}
+	if err := json.Unmarshal([]byte(data), &result); err != nil {
+		t.Fatalf("decode doctor --json: %v, got %q", err, data)
+	}
+	choice = &result.Worker
+	if choice.Harness != "claude" || choice.Reason == "" || !slices.Contains(choice.Eligible, "codex") {
+		t.Fatalf("lead selection: %+v", choice)
+	}
+	repo := t.TempDir()
 	if err := exec.Command("git", "-C", repo, "init", "-q").Run(); err != nil {
 		t.Fatal(err)
 	}
-	write(t, machine, fmt.Sprintf("[client]\nserver = %q\n[node]\nname = \"home\"\n", srv.URL))
-	write(t, filepath.Join(repo, "swarm.toml"), "[defaults]\nharness = \"codex\"\n[placement.labels]\nos = \"linux\"\n")
-	env := map[string]string{"SWARM_CONFIG": machine}
-	c := &cli{cwd: filepath.Join(repo, "src"), env: func(k string) string { return env[k] }}
+	m.file(filepath.Join(repo, "swarm.toml"), "[defaults]\nharness = 'codex'\n[placement.labels]\nos = 'linux'\n")
+	c.cwd = filepath.Join(repo, "src")
 	if err := os.Mkdir(c.cwd, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	outside := &cli{cwd: t.TempDir(), env: c.env}
-	if got := doctorPlacement(t.Context(), outside, true); got != "" {
-		t.Errorf("outside a checkout: %s", got)
-	}
-	if got := doctorPlacement(t.Context(), c, true); got != "deps=none (no bind directories present), eligible nodes for codex: home, worker" {
-		t.Errorf("portable placement = %s", got)
+	choice, detail = doctorPlacement(t.Context(), c, cfg, true)
+	if choice.Harness != "codex" || !slices.Equal(choice.Nodes, []string{"home", "worker"}) || detail != "deps=none (no bind directories present)" {
+		t.Fatalf("portable placement = %+v, %s", choice, detail)
 	}
 	if err := os.Mkdir(filepath.Join(repo, ".venv"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := doctorPlacement(t.Context(), c, true); got != "deps=bind (found .venv, pinned to home), eligible nodes for codex: home" {
-		t.Errorf("bound placement = %s", got)
+	choice, detail = doctorPlacement(t.Context(), c, cfg, true)
+	if choice.Harness != "codex" || !slices.Equal(choice.Nodes, []string{"home"}) || detail != "deps=bind (found .venv, pinned to home)" {
+		t.Fatalf("bound placement = %+v, %s", choice, detail)
 	}
-	srv.Close()
-	if got := doctorPlacement(t.Context(), c, true); !strings.Contains(got, "server not running") {
-		t.Errorf("stopped server = %s", got)
+	report := doctorReport{OK: true, Worker: choice, Placement: detail}
+	var out bytes.Buffer
+	report.writeText(&out)
+	for _, want := range []string{"default worker: codex", choice.Reason, "claude", detail, "eligible nodes for codex: home"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("doctor text %q lacks %q", out.String(), want)
+		}
+	}
+}
+
+func TestDoctorPlacementServerStopped(t *testing.T) {
+	m := newMachine(t, t.TempDir())
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(m.home))
+	m.file(m.conf(), fmt.Sprintf("[client]\nserver = %q\n", unusedURL(t)))
+	cfg, err := config.Load(config.Options{Env: m.env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice, _ := doctorPlacement(t.Context(), &cli{cwd: m.home, env: m.env}, cfg, true)
+	if choice.Harness != "" || !strings.Contains(choice.Problem, "server not running") {
+		t.Fatalf("stopped server: %+v", choice)
 	}
 }
 
@@ -217,6 +267,9 @@ func TestDoctorJSON(t *testing.T) {
 	if report.OK || report.Server.Name != "server" || report.Server.Level != runtime.LevelFail ||
 		!strings.Contains(report.Server.Detail, "doctor-test") {
 		t.Errorf("want failed report with a server protocol finding, got OK=%t, server=%+v", report.OK, report.Server)
+	}
+	if report.Worker == nil || report.Worker.Problem != "server check failed" {
+		t.Errorf("expected worker selection to stop at protocol mismatch, got %+v", report.Worker)
 	}
 	if len(report.Host) == 0 {
 		t.Error("expected host findings")

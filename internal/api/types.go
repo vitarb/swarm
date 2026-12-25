@@ -10,10 +10,9 @@ import (
 )
 
 // ProtocolVersion must match exactly between a node and the server. A node
-// with another version is refused at registration. Version 7 adds structured
-// live edit telemetry (EditedFiles/EditCount), observed BoardRead metrics, and
-// attempt-scoped board notifications with an ordered placement delivery barrier.
-const ProtocolVersion = 7
+// with another version is refused at registration. Version 8 adds worker
+// selection and requires nodes to advertise the configured Pi default model.
+const ProtocolVersion = 8
 
 const (
 	// HeaderAttempt scopes a request to one attempt. A node agent sets it when
@@ -79,6 +78,8 @@ type HarnessStatus struct {
 	// "openai/gpt-5" or the wildcard "ollama/*". Empty means the node does
 	// not restrict which models the harness runs.
 	Models []string `json:"models,omitempty"`
+	// DefaultModel is the concrete provider/model Pi uses for an omitted selector.
+	DefaultModel string `json:"default_model,omitempty"`
 	// Aliases maps logical single-segment model names (e.g. "fast") to this
 	// node's concrete provider/model selector (e.g. "local/fast-coder").
 	Aliases map[string]string `json:"aliases,omitempty"`
@@ -502,6 +503,25 @@ type LogEvent struct {
 
 // ---- Runs and tasks -------------------------------------------------------
 
+// WorkerRequest previews a run default. Tasks supply placement constraints
+// for agents that need that default, never prompt text or artifacts.
+type WorkerRequest struct {
+	Run         model.RunID      `json:"run,omitempty"`
+	Spec        model.RunSpec    `json:"spec"`
+	LeadHarness string           `json:"lead_harness,omitempty"`
+	Tasks       []model.TaskSpec `json:"tasks,omitempty"`
+}
+
+// WorkerChoice explains a decision or why a choice isn't possible.
+type WorkerChoice struct {
+	Harness  string   `json:"harness,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
+	Eligible []string `json:"eligible,omitempty"`
+	Nodes    []string `json:"nodes,omitempty"`
+	Problem  string   `json:"problem,omitempty"`
+	Waiting  bool     `json:"waiting,omitempty"`
+}
+
 type CreateRunRequest struct {
 	Spec    model.RunSpec       `json:"spec"`
 	Base    model.Base          `json:"base"`              // the commit must already be in the server's object store
@@ -694,6 +714,7 @@ type CloseRunRequest struct {
 
 // UpdateTaskRequest updates an unstarted agent task in place.
 type UpdateTaskRequest struct {
+	LeadHarness    string          `json:"lead_harness,omitempty"`
 	ExpectedRev    uint64          `json:"expected_rev"`
 	Title          *string         `json:"title,omitempty"`
 	Role           *string         `json:"role,omitempty"`
@@ -722,6 +743,7 @@ type UpdateTaskRequest struct {
 // RetryRequest retries a terminal non-done task, optionally applying spec
 // overrides atomically with attempt creation.
 type RetryRequest struct {
+	LeadHarness  string          `json:"lead_harness,omitempty"`
 	ExpectedRev  uint64          `json:"expected_rev,omitempty"`
 	Title        *string         `json:"title,omitempty"`
 	Role         *string         `json:"role,omitempty"`
@@ -831,8 +853,9 @@ type StatsResponse struct {
 
 // DeclareRequest declares one or more tasks. All are declared or none.
 type DeclareRequest struct {
-	Tasks []TaskRequest `json:"tasks"`
-	Key   string        `json:"key,omitempty"`
+	LeadHarness string        `json:"lead_harness,omitempty"`
+	Tasks       []TaskRequest `json:"tasks"`
+	Key         string        `json:"key,omitempty"`
 }
 
 type DeclareResponse struct {

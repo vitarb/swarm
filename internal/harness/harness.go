@@ -37,6 +37,8 @@ type Status struct {
 	// does not restrict which models it runs, and any model may be routed
 	// to it.
 	Models []string `json:"models,omitempty"`
+	// DefaultModel is the concrete provider/model Pi uses for an omitted selector.
+	DefaultModel string `json:"default_model,omitempty"`
 }
 
 // Request is what the node knows about one attempt when it prepares it.

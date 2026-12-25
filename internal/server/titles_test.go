@@ -32,7 +32,7 @@ func titleRun(t *testing.T, titles ...string) (*harness, model.RunID, *fakeNode)
 		tasks = append(tasks, task)
 	}
 	h.declare(run, Caller{}, tasks...)
-	return h, run, h.node("b", piNode("b", []string{idleModel.Model}).Info)
+	return h, run, h.node("b", piNodeWithDefault("b", idleModel.Model, []string{idleModel.Model}).Info)
 }
 
 func (n *fakeNode) titlePoll(m api.InferenceModel, reply *api.TitleResult) api.PollResponse {

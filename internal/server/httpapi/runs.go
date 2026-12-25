@@ -12,6 +12,20 @@ import (
 	"github.com/vitarb/swarm/internal/server"
 )
 
+func (s *Server) resolveWorker(w http.ResponseWriter, r *http.Request) {
+	var req api.WorkerRequest
+	if err := decode(w, r, &req); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	result, err := s.eng.ResolveWorker(req)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	reply(w, result)
+}
+
 func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	var req api.CreateRunRequest
 	if err := s.eng.Authorize("", caller(r), server.ActCreateRun); err != nil {

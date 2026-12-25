@@ -47,17 +47,13 @@ var codexApproved = []string{
 	"close_run",
 }
 
-func codexBlock(server, binary string) string {
+func codexBlock(server, binary string, args []string) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, codexBegin)
 	fmt.Fprintf(&b, "[mcp_servers.%s]\n", server)
 	fmt.Fprintf(&b, "command = %s\n", tomlString(binary))
-	fmt.Fprintln(&b, `args = ["mcp"]`)
-	quoted := make([]string, len(codexEnv))
-	for i, v := range codexEnv {
-		quoted[i] = tomlString(v)
-	}
-	fmt.Fprintf(&b, "env_vars = [%s]\n", strings.Join(quoted, ", "))
+	fmt.Fprintf(&b, "args = %s\n", tomlArray(args))
+	fmt.Fprintf(&b, "env_vars = %s\n", tomlArray(codexEnv))
 	fmt.Fprintln(&b, "startup_timeout_sec = 30")
 	fmt.Fprintln(&b, "tool_timeout_sec = 3600")
 	for _, tool := range codexApproved {
@@ -71,6 +67,14 @@ func codexBlock(server, binary string) string {
 func tomlString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func tomlArray(values []string) string {
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		quoted[i] = tomlString(v)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
 // cutBlock returns text without our block and where it was, or at=-1.
@@ -95,7 +99,7 @@ func cutBlock(text string) (rest string, at int) {
 	return text[:start] + text[end:], start
 }
 
-func (j *job) codex(dir string) {
+func (j *job) codex(dir string, args []string) {
 	path := filepath.Join(dir, "config.toml")
 	data, exists, err := readOptional(path)
 	if err != nil {
@@ -131,7 +135,7 @@ func (j *job) codex(dir string) {
 		j.say("codex", "mcp", fmt.Sprintf("left alone %s: it already has an unmarked [mcp_servers.%s]; remove it and rerun", j.short(path), j.server))
 		return
 	}
-	block := codexBlock(j.server, j.Binary)
+	block := codexBlock(j.server, j.Binary, args)
 	var out string
 	switch {
 	case at >= 0:

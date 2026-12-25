@@ -5,7 +5,9 @@
         "type": "local",
         "command": [
           "/opt/sw/bin/swarm",
-          "mcp"
+          "mcp",
+          "--lead-harness",
+          "opencode"
         ],
         "timeout": {
           "execution": 3600000

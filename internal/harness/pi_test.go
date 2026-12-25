@@ -292,7 +292,7 @@ func TestPiProblems(t *testing.T) {
 	t.Run("clamped oauth in seconds", func(t *testing.T) {
 		e, agent := piEnv(t)
 		writeJSON(t, filepath.Join(agent, "auth.json"), map[string]any{
-			"anthropic": map[string]any{"type": "oauth", "access": "fake-a-0123456789", "expires": time.Now().Add(20 * time.Minute).Unix()}})
+			"anthropic": map[string]any{"type": "oauth", "access": "fake-a", "expires": time.Now().Add(20 * time.Minute).Unix()}})
 		plan, err := pi{}.Prepare(context.Background(), e.request("", "", time.Hour))
 		if err != nil {
 			t.Fatal(err)
@@ -363,6 +363,26 @@ func TestPiProbeModels(t *testing.T) {
 			t.Errorf("cloud-only: %+v", st)
 		}
 	})
+}
+
+func TestPiProbeDefaultModel(t *testing.T) {
+	for _, tc := range []struct{ provider, model, want string }{
+		{"anthropic", "claude-z", "anthropic/claude-z"},
+		{"anthropic", "openai/o3", "openai/o3"},
+		{"", "localllm/demo", "localllm/demo"},
+		{"", "demo", ""},
+		{"anthropic", "", ""},
+		{"anthropic", "*", ""},
+	} {
+		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
+			e, agent := piEnv(t)
+			writeJSON(t, filepath.Join(agent, "settings.json"), map[string]any{"defaultProvider": tc.provider, "defaultModel": tc.model})
+			st := pi{}.Probe(context.Background(), ProbeOptions{Getenv: e.getenv})
+			if !st.Ready || st.DefaultModel != tc.want {
+				t.Fatalf("probe = %+v, want ready for explicit selections, default %q", st, tc.want)
+			}
+		})
+	}
 }
 
 func TestPiProbe(t *testing.T) {

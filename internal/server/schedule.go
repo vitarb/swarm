@@ -436,13 +436,9 @@ type candidate struct {
 func expandCandidates(nodes []Offer, w Want) []candidate {
 	ms := w.candidateModels()
 	if len(ms) == 0 {
-		out := make([]candidate, len(nodes))
-		for i, n := range nodes {
-			out[i] = candidate{node: n}
-		}
-		return out
+		ms = []string{""} // Resolve the harness default independently on each node.
 	}
-	var out []candidate
+	out := make([]candidate, 0, len(nodes))
 	for _, n := range nodes {
 		for rank, m := range ms {
 			if concrete, ok := resolveNodeModel(n, w.Harness, m); ok {
@@ -550,7 +546,12 @@ func offlineModelReason(cand []Offer, w Want) string {
 		return fmt.Sprintf("models [%s] are offline on %s (start a local model or pick a ready model)", strings.Join(w.Models, ", "), nodeNames(cand))
 	}
 	label := w.Model
-	if len(cand) == 1 {
+	if label == "" {
+		label = "Pi default"
+		if len(cand) == 1 {
+			label = cand[0].resolvedModel(w)
+		}
+	} else if len(cand) == 1 {
 		if resolved := cand[0].resolvedModel(w); resolved != "" && resolved != w.Model {
 			label = fmt.Sprintf("%s (%s)", w.Model, resolved)
 		}
@@ -880,9 +881,6 @@ func (ld *load) nodeHarnessSummary(id model.NodeID) string {
 }
 
 func (ld *load) modelCapReason(cands []candidate, w Want) string {
-	if len(w.candidateModels()) == 0 {
-		return ""
-	}
 	seen := map[model.NodeID]bool{}
 	var blocked []Offer
 	limit := 0
@@ -898,7 +896,7 @@ func (ld *load) modelCapReason(cands []candidate, w Want) string {
 				limit = ml
 			}
 			if label == "" {
-				label = c.reqModel
+				label = cmp.Or(c.reqModel, c.concrete)
 			}
 		}
 	}

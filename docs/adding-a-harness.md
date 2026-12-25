@@ -17,7 +17,7 @@ All Lead-registration logic lives in `internal/install` (which depends only on `
    - a managed TOML block (see `internal/install/codex.go`), or
    - the vendor CLI (see `internal/install/claude.go`).
    - **Important:** `wait_agents` blocks for long stretches by design. Configure a long tool execution timeout (e.g. 1 hour) if the harness enforces a short MCP request timeout.
-3. Update `--harness` help text in `cmd/swarm/install.go`.
+3. Register `swarm mcp --lead-harness <name>` so automatic worker selection can identify the lead. Update `--harness` help text in `cmd/swarm/install.go`.
 4. Add unit and golden-file coverage in `internal/install/install_test.go`, `internal/install/rig_test.go`, and `cmd/swarm/install_test.go`.
 
 ---

@@ -107,7 +107,6 @@ func resolveLeaseModel(n *NodeState, reqModel string) (string, error) {
 	if strings.ContainsAny(want, "* \t\r\n") {
 		return "", invalid("model %q must name one concrete model or alias (wildcards are not allowed; use exclusive_node for whole-node locks)", want)
 	}
-	offer := Offer{ID: n.ID, Info: n.Info, Inference: n.Inference, Live: true}
 	// Prefer pi first since local inference reservations predominantly target pi models.
 	order := make([]string, 0, len(n.Info.Harnesses))
 	if _, ok := n.Info.Harnesses["pi"]; ok {
@@ -121,8 +120,8 @@ func resolveLeaseModel(n *NodeState, reqModel string) (string, error) {
 	slices.Sort(order[min(1, len(order)):])
 	for _, h := range order {
 		hs := n.Info.Harnesses[h]
-		if target, isAlias := hs.Aliases[want]; isAlias {
-			if concrete, ambig, ok := resolveHarnessModelDetailed(hs.Models, target); ok {
+		if _, isAlias := hs.Aliases[want]; isAlias {
+			if concrete, ambig, ok := hs.ResolveModel(want); ok {
 				return concrete, nil
 			} else if len(ambig) > 1 {
 				return "", invalid("alias %q on node %s is ambiguous (matches %s)", want, n.ID, strings.Join(ambig, ", "))
@@ -134,7 +133,7 @@ func resolveLeaseModel(n *NodeState, reqModel string) (string, error) {
 		if len(hs.Models) == 0 {
 			continue // never accept arbitrary unadvertised names via an empty cloud allowlist
 		}
-		if concrete, ambig, ok := resolveNodeModelDetailed(offer, h, want); ok && concrete != "" {
+		if concrete, ambig, ok := hs.ResolveModel(want); ok && concrete != "" {
 			return concrete, nil
 		} else if len(ambig) > 1 {
 			return "", invalid("model %q on node %s is ambiguous (matches %s); specify provider/model", want, n.ID, strings.Join(ambig, ", "))

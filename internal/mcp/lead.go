@@ -26,7 +26,7 @@ func batchTaskParams() []param {
 		{name: "hold", kind: kBool, desc: "Hold at a gate until released via update_agent(id, hold: false)."},
 		{name: "diff_base", kind: kString, desc: "Git ref or \"run_base\" whose diff against this task's base is mounted under /inputs/_diff/ (tasks without from)."},
 		{name: "input_files", kind: kStrings, desc: "Host files (PATH or DEST=PATH) uploaded as immutable artifacts and mounted read-only under /inputs/_files/."},
-		{name: "harness", kind: kString, desc: "Agent CLI to run: claude, codex, agy or pi."},
+		{name: "harness", kind: kString, desc: "Worker harness override (claude, codex, agy or pi). Omit to inherit the role or run default. See swarm_status.worker."},
 		{name: "model", kind: kString, desc: "Model name for that harness."},
 		{name: "effort", kind: kString, desc: "Reasoning effort for that harness."},
 		{name: "from", kind: kStrings, desc: "Agent ids (in this batch or run) to build on: one to continue/fix its work, several to merge."},
@@ -76,10 +76,11 @@ func leadTools(l client.Lead) []*tool {
 			desc: "Return compact status for the focused/joined run (or a named run), repo_runs across worktrees, " +
 				"cluster runs on other repos, joined members, unacknowledged peer_updates, scope overlaps, unread messages, " +
 				"agents, configured roles, built-in/preset flows, and live fleet capacity/models. " +
+				"The worker field explains the default harness choice or why it is unresolved. " +
 				"Call first before planning or editing repo code to coordinate with active local runs.",
 			params: []param{
 				{name: "run", kind: kString, desc: "Optional run id to inspect. Default: joined or active open run."},
-				{name: "view", kind: kString, desc: "Projection: \"full\" (default: discovery, roles, flows, fleet, alerts) or \"progress\" (compact run/agent/board monitoring without static fleet/role/economics payloads).", enum: []string{"full", "progress"}},
+				{name: "view", kind: kString, desc: "Projection: \"full\" (default: discovery, worker, roles, flows, fleet, alerts) or \"progress\" (compact run/agent/board monitoring without static fleet/role/economics payloads).", enum: []string{"full", "progress"}},
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},
@@ -124,7 +125,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "isolated", kind: kBool, desc: "Opt this agent out of sibling peers discovery and broadcast notes."},
 				{name: "hold", kind: kBool, desc: "Hold at a gate until released via update_agent(id, hold: false)."},
 				{name: "key", kind: kString, desc: "Optional idempotency key for safe declaration retries."},
-				{name: "harness", kind: kString, desc: "Agent CLI to run: claude, codex, agy or pi."},
+				{name: "harness", kind: kString, desc: "Worker harness override (claude, codex, agy or pi). Omit to inherit the role or run default. See swarm_status.worker."},
 				{name: "model", kind: kString, desc: "Model name for that harness."},
 				{name: "effort", kind: kString, desc: "Reasoning effort for that harness."},
 				{name: "from", kind: kStrings, desc: "Agent ids to build on: one to continue or fix its work, several to start from their merge."},
@@ -184,7 +185,7 @@ func leadTools(l client.Lead) []*tool {
 			name: "spawn_flow",
 			desc: "Expand a built-in DAG recipe (implement-accept, implement-concurrent) or [flows.<name>] preset into an atomic multi-agent graph. " +
 				"Attaches to the joined run, or the sole open run on this repository, unless new_run is true for a separate run. " +
-				"Pass preview: true to inspect expanded tasks, budget impact, and bounded warm-slot capacity advice without creating a run or uploading snapshots. " +
+				"Pass preview: true to inspect task harnesses, budget impact, and bounded warm-slot capacity advice without creating a run or uploading snapshots. " +
 				"Pass slices for parallel implementation workers (implement-accept, with peers coordination) or advisory work items (implement-concurrent).",
 			params: []param{
 				{name: "flow", kind: kString, desc: "Built-in recipe (implement-accept, implement-concurrent) or [flows.<name>] preset."},

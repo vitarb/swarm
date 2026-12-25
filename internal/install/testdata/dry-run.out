@@ -1,4 +1,4 @@
-claude   mcp     would register swarm -> /opt/sw/bin/swarm mcp
+claude   mcp     would register swarm -> /opt/sw/bin/swarm mcp --lead-harness claude
 claude   skill   would write ~/.claude/skills/swarm/SKILL.md
 claude   hook    would register UserPromptSubmit in ~/.claude/settings.json
 codex    mcp     would register swarm in ~/.codex/config.toml

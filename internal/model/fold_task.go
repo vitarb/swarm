@@ -7,6 +7,9 @@ func (r *Run) checkDeclare(b *TaskDeclared) error {
 		return err
 	}
 	s := &b.Spec
+	if b.DefaultReason != "" && !r.canFreezeHarness(s) {
+		return invalid("task %s cannot select the run default", s.ID)
+	}
 	if err := s.Validate(); err != nil {
 		return err
 	}
@@ -131,6 +134,7 @@ func (r *Run) agentChildren(t *Task) int {
 }
 
 func (r *Run) declare(e Event, b *TaskDeclared) {
+	r.freezeHarness(b.Spec, b.DefaultReason)
 	s := b.Spec.Clone()
 	r.Tasks[s.ID] = &Task{Spec: s, SpecRev: e.Seq, Depth: r.depth(&s), By: e.Actor, Declared: e.Time}
 	r.Order = append(r.Order, s.ID)
@@ -178,6 +182,9 @@ func (r *Run) checkUpdate(b *TaskUpdated) error {
 		return invalid("task %s: read_only is immutable", t.Spec.ID)
 	case t.HasStartedAttempt() && s.Hold:
 		return invalid("task %s: cannot hold a task after it has already run", t.Spec.ID)
+	}
+	if b.DefaultReason != "" && !r.canFreezeHarness(s) {
+		return invalid("task %s cannot select the run default", s.ID)
 	}
 	if err := s.Validate(); err != nil {
 		return err
@@ -240,7 +247,22 @@ func (r *Run) checkUpdate(b *TaskUpdated) error {
 	return nil
 }
 
+func (r *Run) canFreezeHarness(s *TaskSpec) bool {
+	return r.Spec.Defaults.Harness == AutoHarness && s.Kind == KindAgent &&
+		!s.HarnessExplicit && r.Spec.Roles[s.Role].Harness == ""
+}
+
+// The declaring event carries both the selected harness and its provenance.
+// Replay never consults live node or session state.
+func (r *Run) freezeHarness(spec TaskSpec, reason string) {
+	if reason != "" && r.Spec.Defaults.Harness == AutoHarness {
+		r.Spec.Defaults.Harness = spec.Harness
+		r.Spec.Defaults.HarnessReason = reason
+	}
+}
+
 func (r *Run) update(e Event, b *TaskUpdated) {
+	r.freezeHarness(b.Spec, b.DefaultReason)
 	t := r.Tasks[b.Task]
 	t.PriorSpecs = append(t.PriorSpecs, SpecRevision{Seq: t.SpecRev, Spec: t.Spec.Clone()})
 	t.Spec = b.Spec.Clone()

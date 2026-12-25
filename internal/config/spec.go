@@ -36,6 +36,21 @@ func (c *Config) CheckoutSpec(origin model.Origin) (model.RunSpec, string) {
 	return spec, "no bind directories present"
 }
 
+// ScratchSpec applies the machine's worker and cache settings without a checkout.
+func (c *Config) ScratchSpec() model.RunSpec {
+	spec := c.RunSpec()
+	spec.Workspace = model.Workspace{
+		Deps:          model.DepsNone,
+		Scratch:       true,
+		AllowBinaries: spec.Workspace.AllowBinaries,
+		IsolateCaches: spec.Workspace.IsolateCaches,
+		RunBuildCache: spec.Workspace.RunBuildCache,
+	}
+	spec.Checks = nil
+	spec.Repo = "scratch"
+	return spec
+}
+
 // RunSpec resolves the run sections into a spec. It is deterministic: checks
 // are sorted by name and nothing aliases the Config. Goal, Repo and
 // Workspace.Origin are the caller's to fill.
@@ -209,8 +224,8 @@ func (c *Config) validate() error {
 		return fmt.Errorf(`%s: workspace.deps = "setup" needs the command that installs the dependencies: set [workspace.setup] command`,
 			c.leaves["workspace.deps"].origin.where())
 	}
-	if !ValidHarness(c.Defaults.Harness) {
-		return fail("defaults.harness", "%q is not one of claude, codex, agy, pi", c.Defaults.Harness)
+	if c.Defaults.Harness != model.AutoHarness && !ValidHarness(c.Defaults.Harness) {
+		return fail("defaults.harness", "%q is not one of auto, claude, codex, agy, pi", c.Defaults.Harness)
 	}
 	if c.Defaults.WaitStallSeconds < 0 {
 		return fail("defaults.wait_stall_seconds", "must not be negative")

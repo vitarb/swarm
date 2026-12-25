@@ -22,6 +22,7 @@ type Options struct {
 	Dir           string         // the Lead's working directory; empty = the current one
 	Session       string         // empty = detected from the environment or the repository
 	Instance      string         // empty = detected from harness env vars (plain terminal when "")
+	LeadHarness   string         // MCP host name, including lead-only hosts. Empty infers it from the environment.
 	Config        *config.Config // nil = config.Load for Dir
 	API           *api.Client    // nil = from the config, starting the local server when needed
 	Cache         string         // snapshot stores; empty = $XDG_CACHE_HOME/<AppName>/snapshots
@@ -45,6 +46,7 @@ type Options struct {
 type Session struct {
 	id           string
 	instance     string       // the Lead instance whose cursors this is; "" for a plain terminal
+	leadHarness  string       // the host's worker harness, if any
 	dir          string       // the working directory
 	root         string       // repository root; empty when Dir is not in a repository
 	repoKey      string       // canonical cross-worktree/cross-host repo identifier
@@ -165,6 +167,11 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	if s.instance == "" && o.Instance != "" {
 		s.instance = model.NameFrom(o.Instance)
 	}
+	if o.LeadHarness == "" {
+		s.leadHarness = DetectLeadHarness(o.Getenv)
+	} else if config.ValidHarness(o.LeadHarness) {
+		s.leadHarness = o.LeadHarness
+	}
 	if s.state = o.State; s.state == "" {
 		if sd := config.StateDir(o.Getenv); sd != "" {
 			s.state = filepath.Join(sd, "sessions")
@@ -191,6 +198,10 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 
 // ID is the session id: the label every run of this session carries.
 func (s *Session) ID() string { return s.id }
+
+// LeadHarness returns the initiating harness as a worker preference. Unknown
+// and lead-only hosts, such as OpenCode, have no worker preference.
+func (s *Session) LeadHarness() string { return s.leadHarness }
 
 // RepoKey is the canonical cross-worktree repository key, or "" outside git.
 func (s *Session) RepoKey() string { return s.repoKey }

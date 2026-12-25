@@ -24,25 +24,41 @@ func DetectSession(getenv func(string) string, root string, node model.NodeID) s
 	return "dir-" + hex.EncodeToString(sum[:])[:12]
 }
 
-// instanceEnv lists the variables the harnesses set to their own session id,
-// first wins.
-var instanceEnv = []string{
-	"SWARM_INSTANCE",
-	"CLAUDE_CODE_SESSION_ID",
-	"CODEX_THREAD_ID",
-	"AGY_CONVERSATION_ID",
+var harnessSessionIDs = []struct{ key, harness string }{
+	{"CLAUDE_CODE_SESSION_ID", "claude"},
+	{"CODEX_THREAD_ID", "codex"},
+	{"AGY_CONVERSATION_ID", "agy"},
 }
 
 // DetectInstance names the Lead instance within a session: one harness
 // conversation, or "" for a plain terminal. Only what an instance has been
 // told is kept per instance.
 func DetectInstance(getenv func(string) string) string {
-	for _, k := range instanceEnv {
-		if id := model.NameFrom(getenv(k)); id != "" {
+	if id := model.NameFrom(getenv("SWARM_INSTANCE")); id != "" {
+		return id
+	}
+	for _, v := range harnessSessionIDs {
+		if id := model.NameFrom(getenv(v.key)); id != "" {
 			return id
 		}
 	}
 	return ""
+}
+
+// DetectLeadHarness infers the host for CLI and untagged MCP calls. Nested
+// assistants can expose multiple session IDs, so only trust a single signal.
+func DetectLeadHarness(getenv func(string) string) string {
+	var lead string
+	for _, v := range harnessSessionIDs {
+		if model.NameFrom(getenv(v.key)) == "" {
+			continue
+		}
+		if lead != "" {
+			return ""
+		}
+		lead = v.harness
+	}
+	return lead
 }
 
 // DetectRepoKey returns a canonical repository key shared across git worktrees

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/vitarb/swarm/internal/client"
 )
 
 // kind is a parameter's logical JSON type.
@@ -102,6 +104,15 @@ func (s *server) run(ctx context.Context, t *tool, args json.RawMessage, progres
 	}
 	out, err := t.run(ctx, &call{args: args, progress: progress})
 	if err != nil {
+		var choice *client.WorkerSelectionError
+		if errors.As(err, &choice) {
+			b, _ := compact(choice)
+			res = errorResult(string(b))
+			if s.structured() {
+				res.StructuredContent = b
+			}
+			return res
+		}
 		return errorResult(err.Error())
 	}
 	if out.data == nil {

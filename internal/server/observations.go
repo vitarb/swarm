@@ -566,11 +566,14 @@ func (e *Engine) Economics(targetRun model.RunID, repoKey string) api.EconomicsR
 			if !hs.Installed {
 				continue
 			}
-			if len(hs.Models) > 0 {
-				for _, m := range hs.Models {
-					if strings.HasSuffix(m, "/*") {
-						continue
-					}
+			for _, m := range hs.Models {
+				if !strings.HasSuffix(m, "/*") {
+					candSet[candKey{string(n.ID), h, m}] = struct{}{}
+				}
+			}
+			// A wildcard or unrestricted inventory may still have a concrete default.
+			if h == "pi" {
+				if m, _, ok := hs.ResolveModel(""); ok {
 					candSet[candKey{string(n.ID), h, m}] = struct{}{}
 				}
 			}

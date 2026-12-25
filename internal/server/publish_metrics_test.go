@@ -517,9 +517,9 @@ func TestUpdatingSingleNodeDoesNotStarveQueuedTasks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// EligibleNodes (used by swarm doctor) must reflect updating status cleanly.
-	if names, why := EligibleNodes(spec, h.e.Nodes()); names != "" || !strings.Contains(why, "waiting for n1 to finish updating") {
-		t.Fatalf("EligibleNodes while sole node updating = (%q, %q)", names, why)
+	choice, err := h.e.ResolveWorker(api.WorkerRequest{Spec: spec})
+	if err != nil || len(choice.Nodes) != 0 || !strings.Contains(choice.Problem, "waiting for n1 to finish updating") {
+		t.Fatalf("worker choice while sole node updating = %+v, %v", choice, err)
 	}
 
 	// Advance clock well past PendingTimeoutSeconds while t1 runs & n1 updates

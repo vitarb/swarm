@@ -83,13 +83,23 @@ type HarnessDefaults struct {
 	Effort string `json:"effort,omitempty"`
 }
 
+// AutoHarness is a selection policy, never an executable worker.
+const AutoHarness = "auto"
+
+// NeedsWorker reports whether an agent must inherit the run's harness.
+func (s *RunSpec) NeedsWorker(t TaskSpec) bool {
+	return (t.Kind == "" || t.Kind == KindAgent) && t.Harness == "" && s.Roles[t.Role].Harness == ""
+}
+
 // Defaults fill the fields a task declaration leaves empty. They live in the
 // run spec so that a task declared from inside a sandbox, where no project
 // configuration is visible, resolves exactly like one declared by the Lead.
 type Defaults struct {
-	Harness   string                     `json:"harness,omitempty"`
-	Harnesses map[string]HarnessDefaults `json:"harnesses,omitempty"`
-	Resources Resources                  `json:"resources"`
+	// HarnessReason records why an automatic default was fixed on first use.
+	HarnessReason string                     `json:"harness_reason,omitempty"`
+	Harness       string                     `json:"harness,omitempty"`
+	Harnesses     map[string]HarnessDefaults `json:"harnesses,omitempty"`
+	Resources     Resources                  `json:"resources"`
 }
 
 // RoleSpec is a named preset of agent execution defaults carried in RunSpec so
@@ -107,7 +117,8 @@ type RoleSpec struct {
 	Placement   Placement `json:"placement,omitempty"`
 }
 
-// RunSpec is the immutable description of a run.
+// RunSpec fixes the run configuration at creation. An automatic worker
+// default becomes concrete on first use and stays fixed thereafter.
 type RunSpec struct {
 	Goal      string              `json:"goal,omitempty"`
 	Repo      string              `json:"repo,omitempty"`     // display name of the repository
@@ -155,6 +166,8 @@ type TaskSpec struct {
 	InputFiles   []File   `json:"input_files,omitempty"`   // immutable read-only input files mounted under /inputs/_files/
 
 	// Agent tasks.
+	HarnessExplicit bool `json:"harness_explicit,omitempty"` // This revision carries a task-level choice, even when it matches the default.
+
 	Harness        string    `json:"harness,omitempty"`
 	Model          string    `json:"model,omitempty"`
 	Models         []string  `json:"models,omitempty"`

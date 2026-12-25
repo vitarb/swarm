@@ -3,7 +3,9 @@
     "swarm": {
       "command": "/opt/sw/bin/swarm",
       "args": [
-        "mcp"
+        "mcp",
+        "--lead-harness",
+        "agy"
       ],
       "timeoutSeconds": 3600,
       "tools": {
