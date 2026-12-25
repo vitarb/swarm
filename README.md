@@ -1,21 +1,37 @@
 # Swarm
 
-**Run coding agents in parallel and review the combined patch before it reaches your checkout.**
+**Run local and cloud coding agents together. Review the combined patch before it reaches your checkout.**
 
-Give one agent the storage change and another the HTTP client. A third can merge both patches, run your checks and write a review. You can keep editing while they work. When you're satisfied, apply the patch you reviewed by its SHA.
+Give one worker the storage layer and another the HTTP client. Have a third agent integrate their changes, resolve conflicts and run your checks. Keep editing while they work, then apply the exact patch you reviewed.
 
-Swarm runs on one Linux machine or across your own fleet. Use the CLI directly or delegate from Claude Code, Codex, AgY, Pi or OpenCode.
+Swarm runs on one Linux machine or across your fleet. Use the CLI directly or delegate from Claude Code, Codex, AgY, Pi or OpenCode.
 
-[Quick start](#quick-start) · [Parallel work](#parallel-work) · [Live monitoring](#live-monitoring) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Parallel work](#parallel-work) · [Live monitoring](#live-monitoring) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 [![Swarm web dashboard with a grouped timeline, live worker output and host capacity](docs/assets/swarm-scale.png)](docs/assets/swarm-scale.png)
 
 *`swarm ui` showing 2,000 simulated agents. The [monitor tests](CONTRIBUTING.md#testing-the-monitors-at-scale) generate this workload locally without calling model providers.*
 
+## Why Swarm?
+
+- **Choose a model for each role.** Run builders locally, send integration to a cloud model or keep the full workflow on your machines. Set concurrency and resource limits for your hardware.
+- **Choose who splits the work.** Assign the pieces yourself, let an owner delegate as it goes or [define a custom workflow](docs/patterns.md#map-the-code-before-parallel-changes) with dependencies, independent reviews and approval gates.
+- **Stay in control of the merge.** Inspect diffs, test results and published files. Required checks block a normal apply if they fail.
+
+## Benchmarks
+
+We compared four ways to add path values, metrics, dynamic handlers and route priority to the [Chi Go router](docs/benchmarks.md#four-changes-to-one-go-router). **Four local Muse agents and one Neon integrator delivered a patch in 8m 32s**, compared with 12m 36s for direct Codex. Two AI reviewers split first place. Their combined scores were 69/80 for the team and 70/80 for Codex.
+
+[![Router benchmark. The Swarm team used 32% less time and had 23% lower estimated token cost than direct Codex. Direct Neon finished fastest at 7m 49s and scored 46/80.](docs/assets/router-benchmark.svg)](docs/assets/router-benchmark.svg)
+
+*One run per workflow. The team received explicit assignments. All four patches passed the seven original checks and four of six follow-up checks. [See the scores, cost assumptions and limitations](docs/benchmarks.md).*
+
+**How you split the work matters.** On a [Go incident analyzer](docs/benchmarks.md#how-much-work-per-agent), four local workers took 97–99 seconds to build 40 reports as separate jobs. Grouping ten reports per worker cut that to 27 seconds. One local agent finished the whole job in 19–29 seconds. Every build passed 480 hidden checks.
+
 ## How it works
 
-- **Each worker gets a private workspace.** Swarm snapshots tracked edits and non-ignored untracked files. Workers can share patches and reports through explicit [dependencies](docs/patterns.md). Submodules and nested repositories are unsupported.
-- **Review the result in context.** Inspect a worker's diff, check output and published files. Required checks block a normal apply if they fail. Multiple sessions can [share a run](docs/operations.md#sharing-a-run) across Git worktrees.
+- **Each worker gets a private workspace.** Swarm snapshots tracked edits and non-ignored untracked files. Submodules and nested repositories are unsupported.
+- **Each task declares its inputs.** Use `from` to build on another worker's patch and `ref` to read its reports or diff. Multiple sessions can [share a run](docs/operations.md#sharing-a-run) across Git worktrees.
 - **Keep your local edits.** A single `swarm apply` merges the reviewed patch into your working tree. A merge conflict leaves your files untouched. Your index and `HEAD` stay where they were. [Batch applies](docs/operations.md#applying-more-than-one-patch) keep earlier successes if a later patch fails.
 
 > [!IMPORTANT]
@@ -161,6 +177,7 @@ To delegate from a Lead, preview the [integration changes](docs/operations.md#3-
 
 | I want to… | Guide |
 |---|---|
+| Compare workflows and size a run | [Benchmarks](docs/benchmarks.md) · [Monitor and worker capacity](docs/benchmarks.md#monitor-and-worker-capacity) |
 | Configure a project, roles or checks | [Configuration](docs/operations.md#2-configuration-layers) · [Example roles](docs/patterns.md#2-roles-and-model-limits) |
 | Delegate from a coding assistant | [CLI and MCP commands](docs/operations.md#cli-and-mcp-commands) · [Workflows](docs/patterns.md) |
 | Add another machine | [Transport security](SECURITY.md#remote-nodes-and-transport-security) · [Node setup](docs/operations.md#add-drain-revoke-or-remove-a-remote-machine) |

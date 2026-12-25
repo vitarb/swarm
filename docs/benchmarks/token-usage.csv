@@ -1,0 +1,17 @@
+workload,workflow,trial,model,agents,fresh_input,cache_read,output,reference_usd,no_discount_usd
+Router,Direct Neon,1,gemini-4-neon-high,1,114233,835060,63211,1.15401000,2.65711800
+Router,Neon owner,1,gemini-4-neon-high,1,118588,957974,61442,1.16607480,2.89042800
+Router,4 Muse + Neon,1,muse-local/muse-glimmer-1.5,4,54832,693202,22047,0.02013167,0.08251985
+Router,4 Muse + Neon,1,gemini-4-neon-high,1,118497,939586,54976,1.08462320,2.77587800
+Router,Direct Codex,1,gpt-6.2-sol,1,97409,2702918,34519,1.43703700,7.51860250
+Analyzer,40 jobs at 1,1,muse-local/muse-glimmer-1.5,40,247912,1272234,55819,0.05705019,0.17155125
+Analyzer,40 jobs at 4,1,muse-local/muse-glimmer-1.5,40,245717,1167502,51041,0.05411107,0.15918625
+Analyzer,40 jobs at 4,2,muse-local/muse-glimmer-1.5,40,246542,1153383,52167,0.05444648,0.15825095
+Analyzer,40 jobs at 6,1,muse-local/muse-glimmer-1.5,40,247439,1179015,52745,0.05499480,0.16110615
+Analyzer,40 jobs at 8 on two hosts,1,muse-local/muse-glimmer-1.5,40,250409,1215490,54496,0.05626940,0.16566350
+Analyzer,Whole job,1,muse-local/muse-glimmer-1.5,1,7393,96407,6982,0.00414707,0.01282370
+Analyzer,Whole job,2,muse-local/muse-glimmer-1.5,1,10634,257184,9866,0.00708834,0.03023490
+Analyzer,4 jobs of 10,1,muse-local/muse-glimmer-1.5,4,28128,185786,16400,0.01041066,0.02713140
+Analyzer,40 Helium jobs at 4,1,gemini-helium-high,40,1207500,3143558,146555,1.20059290,2.61519400
+Analyzer,Direct Codex,1,gpt-6.2-sol,1,48739,827854,13084,0.52507100,2.38774250
+Analyzer,Direct Neon,1,gemini-4-neon-high,1,93306,447100,37474,0.72572000,1.53050000

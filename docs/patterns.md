@@ -10,7 +10,15 @@ The first three workflows use the [sample roles](#2-roles-and-model-limits). Con
 
 ### Map the code before parallel changes
 
-Have a read-only scout map the code before either worker starts. Use the map to refine the assignments and release each worker when ready.
+A read-only scout maps the code. Two builders use the report, then an architect combines their patches. Only the architect's patch needs to reach your checkout.
+
+```text
+scout ──┬── ref ──→ limiter ── from ──┐
+        ├── ref ──→ wire ───── from ──┼──→ integrate
+        └────────────── ref ──────────┘
+```
+
+Use `ref` for a report or diff and `from` to start with changes applied. Declare dependencies before their consumers. A plan can branch and join at any stage, as long as the dependencies have no cycles. Use `hold` to pause an assignment for approval.
 
 ```json
 {
@@ -35,7 +43,14 @@ Have a read-only scout map the code before either worker starts. Use the map to 
       "stage": "build",
       "ref": ["scout"],
       "hold": true,
-      "task": "Read /inputs/scout/map.md and wire rate-limiter config parsing and error metrics."
+      "task": "Read /inputs/scout/map.md and implement rate-limiter config parsing and error metrics."
+    },
+    {
+      "id": "integrate",
+      "role": "architect",
+      "from": ["limiter", "wire"],
+      "ref": ["scout"],
+      "task": "Use /inputs/scout/map.md to connect the limiter to the HTTP middleware. Verify the configuration and metrics, add a request-level test and run the relevant test suite."
     }
   ]
 }
@@ -44,7 +59,8 @@ Have a read-only scout map the code before either worker starts. Use the map to 
 1. Save the JSON as `plan.json` and run `swarm plan --file plan.json`, or pass it to `spawn_agents`.
 2. Run `swarm wait scout` and confirm that the scout succeeded. Read its report with `swarm inspect scout files map.md`.
 3. Refine the assignments if needed, then run `swarm update limiter --release` and `swarm update wire --release`. Release each gate separately.
-4. Wait for both workers, inspect their changes and check results, and apply the reviewed patches by SHA. Run the final review in the same run.
+4. Run `swarm wait integrate`. Both builders must finish before integration starts. If their inputs conflict, see [resolve conflicts](#resolve-conflicts-and-reuse-partial-results).
+5. Review `swarm inspect integrate diff` and `swarm inspect integrate checks`. If satisfied, [apply the combined patch by SHA](../README.md#review-your-first-patch).
 
 ---
 
@@ -153,7 +169,7 @@ Swarm groups attempts across worktrees by repository key. Each attempt uses the 
 
 ## 3. Built-in recipes
 
-Choose a recipe based on who splits the work. Both use `spawn_flow` or `swarm flow` and share the same run and task model as custom plans.
+Choose a recipe based on who splits the work. The [router benchmark](benchmarks.md#four-changes-to-one-go-router) compares the two approaches. Both use `spawn_flow` or `swarm flow` and share the same run and task model as custom plans.
 
 - **`implement-accept`** lets you define the slices. The builders run in parallel, then a writable acceptance agent integrates their patches, resolves conflicts, and writes `/publish/acceptance_review.md`. Without slices, one builder handles the task.
 - **`implement-concurrent`** lets the owner decide which work to delegate. The owner can pull completed changes with `swarm pull` and handles acceptance. Use `roles.impl` and `step_resources.impl` to set child defaults. The owner can start up to six children by default, subject to the run budget. Set `roles.finalize` for a separate final pass.
