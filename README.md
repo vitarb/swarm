@@ -1,10 +1,12 @@
 # Swarm
 
-**Give your coding assistant a team of local and cloud agents.**
+**Keep your favorite coding harness. Give it a team.**
 
-Swarm is an orchestration layer for the coding harness you already use. Stay in Claude Code, Codex, AgY, Pi, OpenCode or [another compatible assistant](docs/operations.md#other-assistants) and ask for help in plain language. The **Swarm skill** guides your assistant through delegation and review. **MCP tools** let it start workers, inspect their changes and apply the patch you approve.
+Swarm is an orchestration layer for your coding assistant. Install the Swarm skill and MCP tools, then delegate work across harnesses from the conversation you're already in. There's no new harness to learn.
 
-> Use Swarm to add retry backoff. Have one worker handle persistence and another update the HTTP client. Ask a third to integrate both changes and run the tests. Show me the combined diff and wait for my approval before applying it.
+**Use the AI subscriptions you already have.** Codex workers use your ChatGPT subscription and Claude Code workers use your Claude subscription. Each provider's usage limits still apply. You can mix in local models through Pi.
+
+> Use Swarm to add retry backoff. Ask Codex to handle persistence and Claude Code to update the HTTP client in parallel. Have a third agent integrate both changes and run the tests. Show me the combined diff and wait for my approval before applying it.
 
 [Quick start](#quick-start) · [Supported harnesses](#supported-harnesses) · [Benchmarks](#benchmarks) · [Live monitoring](#live-monitoring) · [Documentation](#documentation) · [MIT license](LICENSE)
 
@@ -14,7 +16,7 @@ Swarm is an orchestration layer for the coding harness you already use. Stay in 
 
 ## Why Swarm?
 
-- **Mix harnesses and models.** Direct a run from Codex, build with local models through Pi and ask Claude Code to review the result. Run on one machine or across your fleet.
+- **Choose a model for each role.** Give builders, reviewers and integrators different [models and resource limits](docs/patterns.md#2-roles-and-model-limits). Run on one machine or across your fleet.
 - **Choose who splits the work.** Assign tasks yourself, let an owner delegate or [build a custom workflow](docs/patterns.md#map-the-code-before-parallel-changes) with dependencies, independent reviews and approval gates.
 - **Keep working in your checkout.** Each worker starts from a private snapshot that includes your tracked edits and non-ignored untracked files. Inspect the combined patch and checks before applying it. If a single patch conflicts, Swarm leaves your files untouched.
 - **Share a run across sessions.** Assistants in different Git worktrees can [coordinate work](docs/operations.md#sharing-a-run), exchange findings and spot overlapping assignments.
@@ -71,7 +73,7 @@ For tagged builds, download the Linux archive for your CPU and `SHA256SUMS.txt` 
 
 ### Connect your assistant
 
-Choose the harness where you want to **direct** the work. Preview the changes, then install the skill, MCP tools and any supported hooks.
+Swarm includes integrations for Claude Code, Codex, AgY, Pi and OpenCode. The skill guides your assistant through delegation and review. MCP tools let it launch workers and inspect the results. Preview the changes, then install the integration.
 
 ```sh
 swarm install --dry-run
