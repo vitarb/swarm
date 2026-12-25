@@ -19,6 +19,7 @@ jobs:
     # Save private-repo minutes until publication. Always verify release tags.
     if: github.event.repository.private == false || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,18 +30,6 @@ jobs:
       - run: make vet
       - run: CGO_ENABLED=1 go test -short -race ./...
       - run: make build
-
-  sandbox-smoke:
-    # Save private-repo minutes until publication. Always verify release tags.
-    if: github.event.repository.private == false || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
       - name: Install bubblewrap and passt
         run: |
           sudo apt-get update
@@ -59,9 +48,16 @@ jobs:
           if grep -q '^--- SKIP: TestSandbox' "$RUNNER_TEMP/sandbox.log"; then
             exit 1
           fi
-      - name: Build and verify doctor JSON output
+      - name: Verify the built CLI
         run: |
-          make build
           ./bin/swarm version
-          ./bin/swarm doctor --json > /tmp/doctor.json || true
-          python3 -c 'import json; d=json.load(open("/tmp/doctor.json")); assert "host" in d and "harnesses" in d, d.keys()'
+          # A host without a running server or provider can report unhealthy.
+          status=0
+          ./bin/swarm doctor --json > "$RUNNER_TEMP/doctor.json" || status=$?
+          python3 - "$RUNNER_TEMP/doctor.json" "$status" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1]) as report:
+              d = json.load(report)
+          assert {"host", "harnesses", "server", "worker"} <= d.keys(), d.keys()
+          assert int(sys.argv[2]) == (0 if d["ok"] else 1)
+          PYTHON

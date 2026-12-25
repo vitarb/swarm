@@ -1,9 +1,7 @@
 package install
 
 import (
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,55 +9,6 @@ import (
 
 	"github.com/vitarb/swarm/internal/config"
 )
-
-// SkillDrift describes a managed installed SKILL.md whose contents differ from
-// the current binary's rendered skill text.
-type SkillDrift struct {
-	Harness      string `json:"harness"`
-	Path         string `json:"path"`
-	InstalledSHA string `json:"installed_sha"`
-	ExpectedSHA  string `json:"expected_sha"`
-}
-
-// CheckSkillDrift inspects installed skill files read-only across present
-// harnesses and returns every managed SKILL.md that differs from renderSkill().
-func CheckSkillDrift(o Options) []SkillDrift {
-	if o.Home == "" {
-		return nil
-	}
-	if o.Getenv == nil {
-		o.Getenv = func(string) string { return "" }
-	}
-	if o.LookPath == nil {
-		o.LookPath = PathLookup(o.Getenv)
-	}
-	j := newJob(o, false)
-	want := renderSkill()
-	wantSum := sha256.Sum256([]byte(want))
-	wantHex := hex.EncodeToString(wantSum[:])[:12]
-	var out []SkillDrift
-	for _, h := range Harnesses {
-		if !j.present(h) {
-			continue
-		}
-		p := filepath.Join(j.harnessDir(h), "skills", config.AppName, "SKILL.md")
-		data, exists, err := readOptional(p)
-		if err != nil || !exists || !isOurSkill(data) {
-			continue
-		}
-		if string(data) == want {
-			continue
-		}
-		gotSum := sha256.Sum256(data)
-		out = append(out, SkillDrift{
-			Harness:      h,
-			Path:         j.short(p),
-			InstalledSHA: hex.EncodeToString(gotSum[:])[:12],
-			ExpectedSHA:  wantHex,
-		})
-	}
-	return out
-}
 
 //go:embed assets/SKILL.md
 var skillText string

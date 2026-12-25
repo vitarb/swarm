@@ -34,7 +34,7 @@ func installCmd(c *cli, name string, args []string) int {
 	fs.Var(&only, "harness", "only this harness: claude, codex, agy, pi or opencode (repeatable)")
 	dry := fs.Bool("dry-run", false, "print what would change; write and run nothing")
 	service := fs.Bool("service", false, "also manage the systemd user service that keeps the server running")
-	noHooks := fs.Bool("no-hooks", false, "skip installing or removing SessionStart discovery hooks")
+	noHooks := fs.Bool("no-hooks", false, "skip installing or removing context hooks")
 	force := false
 	skillOnly := false
 	if name == "install" {

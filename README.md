@@ -33,12 +33,12 @@ Four local Muse agents and one Neon integrator delivered a patch in 8m 32s. That
 
 ## Quick start
 
-Check the [platform requirements](#platform-support) and sign in to at least one [worker CLI](#supported-harnesses). Cloud workers need no local GPU.
+Check the [platform requirements](#platform-support) and set up at least one [worker CLI](#supported-harnesses). One signed-in harness can both direct and execute tasks. Cloud workers need no local GPU.
 
 > [!IMPORTANT]
 > Use Swarm with trusted projects on machines you control. Workers can access the network, shared package caches and your configured provider accounts. Review the project's `swarm.toml` before starting work. Repository snapshots don't support submodules or nested repositories. See the [trust model](SECURITY.md).
 
-**Upgrading a pre-release installation?** An unversioned event database requires a fresh state directory. Read [upgrades and recovery](docs/operations.md#upgrades-and-recovery) before replacing the binary.
+**Already using Swarm?** Read [upgrades and recovery](docs/operations.md#upgrades-and-recovery) before replacing the binary.
 
 ### Install the binary
 
@@ -48,6 +48,8 @@ With Go 1.26+ and your Go binary directory on `PATH`, install Swarm and check yo
 CGO_ENABLED=0 go install github.com/vitarb/swarm/cmd/swarm@latest
 swarm doctor
 ```
+
+For local work, look for `ok` next to your worker under `harnesses`. A stopped server and deferred worker selection are normal on first use. Your assistant's first `swarm_status` call starts the local server.
 
 <details>
 <summary>Linux packages, source builds and release archives</summary>
@@ -65,9 +67,9 @@ sudo dnf install bubblewrap passt
 sudo pacman -S bubblewrap passt
 ```
 
-To build from a clone with Go 1.26+ and Make, run `make build` at the repository root, then `export PATH="$PWD/bin:$PATH"` for this shell.
+From a source checkout, run `CGO_ENABLED=0 go install ./cmd/swarm` at the repository root. Keep the installed binary in a stable location. Assistant integrations store its absolute path.
 
-For tagged builds, download the Linux archive for your CPU and `SHA256SUMS.txt` from [Releases](https://github.com/vitarb/swarm/releases). In the download directory, run `sha256sum --check --ignore-missing SHA256SUMS.txt`. Confirm your archive is listed as `OK`, then extract it and put the `swarm` executable on `PATH`.
+If a tagged build is available on [Releases](https://github.com/vitarb/swarm/releases), download the Linux archive for your CPU and `SHA256SUMS.txt`. In the download directory, run `sha256sum --check --ignore-missing SHA256SUMS.txt`. Confirm your archive is listed as `OK`, then extract it and put the `swarm` executable on `PATH`.
 
 </details>
 
@@ -80,13 +82,13 @@ swarm install --dry-run
 swarm install
 ```
 
-By default this configures all detected integrations. To target just one, add `--harness codex` to both commands, replacing `codex` with `claude`, `agy`, `pi` or `opencode` as needed. [Review the files Swarm manages](docs/operations.md#3-harness-integration).
+By default all detected assistants get the tools. To connect just one, add `--harness codex` to both commands, replacing `codex` with `claude`, `agy`, `pi` or `opencode` as needed. [Review the files Swarm manages](docs/operations.md#3-harness-integration).
 
 **Swarm selects a worker harness automatically.** It prefers the assistant you're already using when it can run the task. You can [override the choice](docs/operations.md#automatic-worker-selection) per machine, project, role or task.
 
 ### Ask for a plan
 
-Check that `swarm doctor` shows a ready worker. Restart your assistant in a trusted Git repository and try a preview first.
+Restart your assistant in a trusted Git repository and ask for a preview.
 
 > Use the Swarm skill to check which workers are available. Preview a plan for adding retry backoff to this project. Show me the assignments, models and concurrency limits. Explain your worker choices. Don't start any workers yet.
 

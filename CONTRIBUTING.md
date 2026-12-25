@@ -17,6 +17,8 @@ go test -short -race ./...
 make check
 ```
 
+GitHub Actions runs one Linux job for public pull requests and pushes to `master`. It checks formatting and vet, runs the short race suite, builds the CLI once, then exercises the real sandbox and checks the CLI diagnostics. On a private repository, use **Actions → CI → Run workflow** to verify a specific branch after local checks pass. Release tags always run verification before packaging.
+
 For a focused end-to-end test with a scripted worker and real Linux sandbox, run `go test -v ./internal/client -run ^TestTeamSystemd$ -count=1`. This needs no model login. Check the verbose output for a pass or a skip on your host.
 
 Update golden files only for intentional output changes. Run the command for the affected package and review the diff.
@@ -54,7 +56,7 @@ Package layer boundaries from [docs/architecture.md](docs/architecture.md) are e
 - `internal/model` imports the Go standard library only.
 - `internal/harness` and `internal/stream` never import `server`, `node`, `store`, `runtime`, `repo`, or `config`.
 - `internal/server` never imports `node` or `runtime`.
-- `internal/install` depends only on `internal/config` and the standard library.
+- `internal/install` uses `internal/config` and the TOML parser. It stays independent of the server, workers and client.
 
 ## Pull requests
 

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -90,10 +89,7 @@ func (j *job) claudeRun(ctx context.Context, exe string, args ...string) error {
 // global config: "<command> <args>" or "", and whether the file could be
 // read at all.
 func (j *job) claudeRegistered() (cmdline string, known bool) {
-	path := filepath.Join(j.Home, ".claude.json")
-	if d := j.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		path = filepath.Join(j.expand(d), ".claude.json")
-	}
+	path, _ := j.jsonMCPPath("claude")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", os.IsNotExist(err)

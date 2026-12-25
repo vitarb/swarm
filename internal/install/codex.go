@@ -77,26 +77,26 @@ func tomlArray(values []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-// cutBlock returns text without our block and where it was, or at=-1.
-func cutBlock(text string) (rest string, at int) {
-	start := -1
+// codexBlockRange locates the installer-owned block or returns (-1,-1).
+func codexBlockRange(text string) (start, end int) {
+	start = -1
 	if strings.HasPrefix(text, codexBegin+"\n") {
 		start = 0
 	} else if i := strings.Index(text, "\n"+codexBegin+"\n"); i >= 0 {
 		start = i + 1
 	}
 	if start < 0 {
-		return text, -1
+		return -1, -1
 	}
 	n := strings.Index(text[start:], "\n"+codexEnd)
 	if n < 0 {
-		return text, -1
+		return -1, -1
 	}
-	end := start + n + 1 + len(codexEnd)
+	end = start + n + 1 + len(codexEnd)
 	if end < len(text) && text[end] == '\n' {
 		end++
 	}
-	return text[:start] + text[end:], start
+	return start, end
 }
 
 func (j *job) codex(dir string, args []string) {
@@ -107,7 +107,11 @@ func (j *job) codex(dir string, args []string) {
 		return
 	}
 	text := string(data)
-	rest, at := cutBlock(text)
+	at, end := codexBlockRange(text)
+	rest := text
+	if at >= 0 {
+		rest = text[:at] + text[end:]
+	}
 	if j.remove {
 		if at < 0 {
 			j.say("codex", "mcp", "absent "+j.short(path))

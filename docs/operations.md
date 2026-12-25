@@ -11,7 +11,7 @@ Swarm ships as one executable. `make build` writes `bin/swarm` in a source check
 
 | Component | How it runs | Lifecycle & notes |
 |---|---|---|
-| **Server + UI + local Node** (`swarm server`) | One process listening on `http://127.0.0.1:8743` by default. | Auto-started on demand by the first CLI/MCP call (or kept up from login with `swarm install --service`, which installs `~/.config/systemd/user/swarm.service`). Serves the HTTP API, the embedded web dashboard (`swarm ui`), and this machine's embedded node (`--no-node` gives a server-only hub). `swarm server stop` stops it gracefully while running workers keep executing and reconnect when the server restarts. |
+| **Server + UI + local Node** (`swarm server`) | One process listening on `http://127.0.0.1:8743` by default. | Starts on demand with the first CLI or MCP call that needs it, such as `swarm status`. To start it at login, run `swarm install --service` to install `~/.config/systemd/user/swarm.service`. Serves the HTTP API, the embedded web dashboard (`swarm ui`), and this machine's embedded node (`--no-node` gives a server-only hub). `swarm server stop` stops it gracefully while running workers keep executing and reconnect when the server restarts. |
 | **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. |
 | **MCP bridge** (`swarm mcp`) | The coding assistant starts the bridge over stdio. | Provides the [Lead tools](#cli-and-mcp-commands) for directing runs. |
 | **AgY auth sidecar** (`swarm-agy-auth.service`) | Transient `systemd --user` unit running `swarm _agy-serve`. | Hosts a private `dbus-daemon` + `gnome-keyring-daemon` under `$XDG_RUNTIME_DIR/swarm-agy/` so AgY workers get isolated credentials. Enrolled per machine via `swarm login agy`. Claude, Codex, and Pi do not use a sidecar; their tokens are projected per attempt. |
@@ -48,7 +48,9 @@ A task's explicit harness wins, followed by its role's harness, then the run def
 
 Eligibility depends on worker logins, models and placement rules across the fleet. A busy worker can still qualify. A sleeping model can wake on demand. A confirmed offline model is ineligible. For Pi, supply a model on the task, role or `[defaults.pi]`, or configure `defaultProvider` and `defaultModel` in Pi's `settings.json`.
 
-Use `swarm status` or `swarm_status()` to check the selection and its reason. Preview a flow with `swarm flow implement-accept --dry-run "Add retry backoff"` before starting workers. The run keeps its chosen default across sessions and restarts, even if another assistant joins or a provider goes offline. Use a task override to choose a different worker intentionally. A role or task that already names a harness needs no automatic choice.
+For a first run, check `swarm doctor` for host and login problems. It leaves a stopped server alone. Run `swarm status` or ask your assistant to call `swarm_status()` to start the local server and see the selection and its reason. A plain terminal can list several choices while a managed assistant selects its own harness.
+
+Preview a flow with `swarm flow implement-accept --dry-run "Add retry backoff"` before starting workers. The run keeps its chosen default across sessions and restarts, even if another assistant joins or a provider goes offline. Use a task override to choose a different worker intentionally. A role or task that already names a harness needs no automatic choice.
 
 To pin Codex for new runs, add this to your project or machine configuration.
 
@@ -65,13 +67,15 @@ Use `swarm spawn --harness codex "…"` or `spawn_agent(task: "…", harness: "c
 
 Keep using your usual coding assistant as the lead. The Swarm skill supplies the instructions for coordinating workers. The MCP server exposes the tools that actually run tasks, check results and apply patches. Where supported, hooks bring run updates back into the conversation.
 
-Preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. Use `--harness codex` to target one integration. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
+Preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. With `--harness codex`, only Codex gets the tools. You can still delegate to Claude Code workers. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
 
-Managed MCP registrations pass `--lead-harness` so Swarm knows which assistant is directing the run. **After upgrading, rerun `swarm install` and restart your assistant** to refresh that registration. The `--skill-only` option leaves MCP settings unchanged.
+Managed MCP registrations pass `--lead-harness` so Swarm knows which assistant is directing the run. If `swarm doctor` flags an outdated executable path or lead hint, refresh just the affected assistant. For example, preview `swarm install --harness codex --dry-run`, then repeat without `--dry-run` and restart Codex. Include `--no-hooks` if you originally skipped hooks. The `--skill-only` option leaves MCP settings unchanged.
+
+Swarm checks its marked Codex block. For JSON configurations, it checks only entries that match the installer’s layout alongside a managed skill. Review [manual registrations](#other-assistants) yourself before upgrading.
 
 | Harness | Config root (env override) | MCP config | Skill file | Delta hook |
 |---|---|---|---|---|
-| **Claude Code** | `~/.claude` (`$CLAUDE_CONFIG_DIR`) | `<root>/.claude.json` (via `claude mcp add`) | `<root>/skills/swarm/SKILL.md` | `<root>/settings.json` (`UserPromptSubmit`) |
+| **Claude Code** | `~/.claude` (`$CLAUDE_CONFIG_DIR`) | `~/.claude.json` or `$CLAUDE_CONFIG_DIR/.claude.json` (via `claude mcp add`) | `<root>/skills/swarm/SKILL.md` | `<root>/settings.json` (`UserPromptSubmit`) |
 | **Codex** | `~/.codex` (`$CODEX_HOME`) | `<root>/config.toml` | `<root>/skills/swarm/SKILL.md` | `<root>/hooks.json` (`UserPromptSubmit`) |
 | **AgY** | `~/.gemini/config` | `<root>/mcp_config.json` | `<root>/skills/swarm/SKILL.md` | `<root>/hooks.json` (`PreInvocation`) |
 | **Pi** | `~/.pi/agent` (`$PI_CODING_AGENT_DIR`) | `<root>/mcp.json` | `<root>/skills/swarm/SKILL.md` | `<root>/extensions/swarm-context.js` (`before_agent_start`) |
@@ -155,11 +159,22 @@ Finish outstanding work and close clients that might restart the server. For an 
 
 ### Upgrades and recovery
 
-**This preview starts with a fresh state directory.** Swarm records format `1` in a new event database. The server refuses populated databases with a missing or different marker before replay. There is no migration. The wire protocol in `swarm version --json` governs worker connections separately.
+#### Routine upgrades
+
+Keep the [state directory](#state-directory) when the database format matches. A wire protocol change alone requires no database reset.
+
+1. Finish active work and close assistant sessions. For an on-demand server, run `swarm server stop` before replacing the binary.
+2. Install the new binary at the same path. If you use the managed service, run `systemctl --user restart swarm.service`.
+3. Refresh [managed integrations](#3-harness-integration) with your original `swarm install` options, including any `--harness` and `--no-hooks` choices. Preview with `--dry-run` first. Update manual registrations by hand, then restart your assistant.
+4. Run `swarm nodes` to confirm workers reconnected. The protocol shown by `swarm version --json` must match across the fleet.
+
+#### Unsupported event store format
+
+Swarm writes format `1` to new databases. If the server reports a missing or different marker on a populated database, use the matching binary to access the old data. There is no migration. To start fresh, follow these steps.
 
 1. Finish active work and save any patches or results you still need. Quit CLI and MCP clients that might restart the server. Stop the old service with `systemctl --user stop swarm.service`, or use the old binary's `swarm server stop` for an on-demand server.
 2. Move the whole state directory aside privately while stopped, or point the server **and** its clients at a fresh directory with `SWARM_STATE_DIR`. A shell export only affects processes started from that shell. Configure the same path for the user service if you use one. Keep the previous binary and state together if you need to roll back.
-3. Install the matching build. Start the service if applicable and check `swarm nodes` and `swarm insights --json`. A fresh server starts with no runs, registrations or enrollment tokens. Reconnect remote clients, enroll workers again, and repeat `swarm login agy` if you used that login in the old state directory. Run `swarm install` to refresh integrations and restart MCP sessions.
+3. Install the matching build. Start the service if applicable and check `swarm nodes` and `swarm insights --json`. A fresh server starts with no runs, registrations or enrollment tokens. Reconnect remote clients, enroll workers again, and repeat `swarm login agy` if you used that login in the old state directory. Refresh integrations as in step 3 of [routine upgrades](#routine-upgrades).
 
 For databases with the current marker, check `replay_coverage` in `swarm insights --json` and look for run IDs and replay errors in `server.log` or `journalctl --user -u swarm.service`. To roll back, stop the server and restore the matching binary and whole state directory. Recheck worker access because an older copy predates any later enrollment and revocation changes.
 

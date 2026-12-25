@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 )
@@ -33,9 +34,48 @@ type opencodeEntry struct {
 	Timeout *opencodeTimeout `json:"timeout,omitempty"`
 }
 
-// jsonMCP sets or removes mcpServers.<server> in a harness's JSON file.
-func (j *job) jsonMCP(h, path string, entry any) {
-	j.jsonMCPAt(h, path, []string{"mcpServers"}, entry)
+// jsonMCPPath and jsonMCPEntry describe the profiles shared by install and doctor.
+func (j *job) jsonMCPPath(h string) (string, []string) {
+	dir := j.harnessDir(h)
+	keys := []string{"mcpServers"}
+	switch h {
+	case "claude":
+		if j.Getenv("CLAUDE_CONFIG_DIR") == "" {
+			dir = j.Home
+		}
+		return filepath.Join(dir, ".claude.json"), keys
+	case "agy":
+		return filepath.Join(dir, "mcp_config.json"), keys
+	case "pi":
+		return filepath.Join(dir, "mcp.json"), keys
+	case "opencode":
+		return filepath.Join(dir, "opencode.json"), []string{"mcp", "servers"}
+	}
+	panic("unknown JSON MCP harness: " + h)
+}
+
+func jsonMCPEntry(h, binary string, args []string) any {
+	switch h {
+	case "claude":
+		// The CLI writes this shape for a user-scope stdio registration.
+		return map[string]any{"type": "stdio", "command": binary, "args": args, "env": map[string]any{}}
+	case "agy":
+		return agyEntry{
+			Command: binary, Args: args, TimeoutSeconds: 3600,
+			// wait_agents blocks for long stretches by design; AgY must not
+			// move it to the background and lose the result.
+			Tools: map[string]map[string]string{"wait_agents": {"background": "off"}},
+		}
+	case "pi":
+		return piEntry{Command: binary, Args: args, Exposure: "direct"}
+	case "opencode":
+		return opencodeEntry{
+			Type: "local", Command: append([]string{binary}, args...),
+			// Give MCP tool execution the same one-hour ceiling as AgY.
+			Timeout: &opencodeTimeout{Execution: 3600000},
+		}
+	}
+	panic("unknown JSON MCP harness: " + h)
 }
 
 // jsonMCPAt sets or removes <keyPath>.<server> in a harness's JSON file. It

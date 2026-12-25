@@ -293,3 +293,42 @@ func TestDoctorJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorManagedMCPDrift(t *testing.T) {
+	home := t.TempDir()
+	env := map[string]string{"HOME": home, "PATH": home, "SWARM_CONFIG": filepath.Join(home, "swarm.toml"), "SWARM_AGENT_SOCKET": "off"}
+	getenv := func(k string) string { return env[k] }
+	var out, stderr bytes.Buffer
+	if code := run([]string{"install", "--harness", "codex", "--no-hooks"}, &out, &stderr, getenv, home); code != exitOK {
+		t.Fatalf("install: %d %s", code, stderr.String())
+	}
+	// Simulate the pre-auto registration and a stale skill at once. The
+	// suggested repair should refresh both without printing config values.
+	cfg := filepath.Join(home, ".codex", "config.toml")
+	b, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sentinel = "private-value-for-test"
+	old := strings.Replace(string(b), `"mcp", "--lead-harness", "codex"`, `"mcp"`, 1)
+	if old == string(b) {
+		t.Fatal("missing installer argument list")
+	}
+	write(t, cfg, "# "+sentinel+"\n"+old)
+	write(t, filepath.Join(home, ".codex", "skills", "swarm", "SKILL.md"), "<!-- written by `swarm install` -->\nold")
+	out.Reset()
+	run([]string{"doctor", "--json"}, &out, &stderr, getenv, home)
+	var report doctorReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), sentinel) || strings.Contains(out.String(), "--skill-only") {
+		t.Fatal("unexpected config text or incomplete repair")
+	}
+	for _, f := range report.Host {
+		if f.Name == "mcp:codex" && f.Level == runtime.LevelWarn && strings.Contains(f.Detail, "--lead-harness") && strings.Contains(f.Detail, "swarm install --harness codex") {
+			return
+		}
+	}
+	t.Fatal("missing targeted MCP registration repair")
+}

@@ -238,12 +238,17 @@ func runDoctor(c *cli, args []string) int {
 			Detail: d.Detail,
 		})
 	}
-	for _, d := range install.CheckSkillDrift(install.Options{Getenv: c.env, Home: c.env("HOME"), LookPath: install.PathLookup(c.env)}) {
-		report.Host = append(report.Host, doctorFinding{
-			Level:  runtime.LevelWarn,
-			Name:   "skill:" + d.Harness,
-			Detail: fmt.Sprintf("%s is outdated (%s != %s); run `swarm install --skill-only`", d.Path, d.InstalledSHA, d.ExpectedSHA),
-		})
+	bin, _ := installBinary()
+	for _, d := range install.CheckDrift(install.Options{Getenv: c.env, Home: c.env("HOME"), Binary: bin}) {
+		fix := fmt.Sprintf("`swarm install --harness %s` (keep `--no-hooks` if used before), then restart the assistant", d.Harness)
+		if d.MCP != "" {
+			report.Host = append(report.Host, doctorFinding{Level: runtime.LevelWarn, Name: "mcp:" + d.Harness, Detail: d.MCP + ". Run " + fix})
+		} else {
+			fix = "`swarm install --skill-only`"
+		}
+		if d.Skill != "" {
+			report.Host = append(report.Host, doctorFinding{Level: runtime.LevelWarn, Name: "skill:" + d.Harness, Detail: d.Skill + ". Run " + fix})
+		}
 	}
 	report.Worker, report.Placement = doctorPlacement(ctx, c, cfg, server.Level == runtime.LevelOK)
 	return report.write(c, *asJSON)

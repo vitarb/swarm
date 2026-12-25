@@ -43,7 +43,7 @@ type Options struct {
 	Force     bool     // replace skill/hook files we did not write
 	DryRun    bool
 	Service   bool
-	NoHooks   bool // --no-hooks: skip SessionStart discovery hook installation/removal
+	NoHooks   bool // --no-hooks: skip context hook installation/removal
 	SkillOnly bool // --skill-only: update managed SKILL.md files only (leave MCP, hooks, link, and service untouched)
 	Out       io.Writer
 }
@@ -71,6 +71,10 @@ func newJob(o Options, remove bool) *job {
 	return &job{Options: o, remove: remove, server: serverName()}
 }
 
+func mcpArgs(h string) []string {
+	return []string{"mcp", "--lead-harness", h}
+}
+
 func (j *job) run(ctx context.Context) bool {
 	if !j.SkillOnly && (j.Binary == "" || !filepath.IsAbs(j.Binary)) {
 		j.fail("-", "-", fmt.Errorf("the swarm binary path %q is not absolute", j.Binary))
@@ -91,30 +95,15 @@ func (j *job) run(ctx context.Context) bool {
 		if !j.SkillOnly {
 			// The host may clear its environment or inherit another harness's
 			// session IDs. Identify it directly in the MCP registration.
-			args := []string{"mcp", "--lead-harness", h}
+			args := mcpArgs(h)
 			switch h {
 			case "claude":
 				j.claude(ctx, args)
 			case "codex":
 				j.codex(dir, args)
-			case "agy":
-				j.jsonMCP(h, filepath.Join(dir, "mcp_config.json"), agyEntry{
-					Command: j.Binary, Args: args, TimeoutSeconds: 3600,
-					// wait_agents blocks for long stretches by design; AgY must not
-					// move it to the background and lose the result.
-					Tools: map[string]map[string]string{"wait_agents": {"background": "off"}},
-				})
-			case "pi":
-				j.jsonMCP(h, filepath.Join(dir, "mcp.json"), piEntry{
-					Command: j.Binary, Args: args, Exposure: "direct",
-				})
-			case "opencode":
-				j.jsonMCPAt(h, filepath.Join(dir, "opencode.json"), []string{"mcp", "servers"}, opencodeEntry{
-					Type: "local", Command: append([]string{j.Binary}, args...),
-					// wait_agents blocks for long stretches by design; give MCP
-					// tool execution a 1-hour ceiling to match AgY.
-					Timeout: &opencodeTimeout{Execution: 3600000},
-				})
+			default:
+				path, keys := j.jsonMCPPath(h)
+				j.jsonMCPAt(h, path, keys, jsonMCPEntry(h, j.Binary, args))
 			}
 		}
 		j.skill(h, filepath.Join(dir, "skills", config.AppName, "SKILL.md"))
