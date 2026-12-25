@@ -45,6 +45,7 @@ type command struct {
 // a function.
 var commands = []command{
 	{"version", "print the version", runVersion},
+	{"channel", "route sealed JSONL message batches in a private scratch run --members ID,ID,...", runChannel},
 	{"turns", "serve isolated single-response requests over JSONL --harness pi|agy --model MODEL --id ID [--effort VALUE]", runTurns},
 	{"config show", "print the effective configuration [--origin] [--project DIR] [--set key=value]...", runConfigShow},
 	{"config check", "check the configuration [--project DIR]", runConfigCheck},

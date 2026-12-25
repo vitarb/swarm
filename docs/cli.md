@@ -103,3 +103,34 @@ can also be `late`, `invalid` or `error`. A partial usage report gives a
 measured subtotal. It may omit spend on a cancelled request. The process
 handles requests sequentially. The timeout covers setup and inference, from
 1 to 3,600,000 milliseconds. Keep input lines under 1 MiB.
+
+## Exchange decisions at a turn boundary
+
+Keep one `swarm channel` subprocess per team. A trusted coordinator collects
+all on-time responses for the window, submits a single JSON line, then uses
+the reply to construct the next prompts.
+
+```sh
+swarm channel --members east,west <<'END'
+{"window":0,"posts":[{"from":"east","to":"west","text":"Ready?"},{"from":"west","text":"At the gate"}]}
+{"window":1,"posts":[{"from":"west","to":"east","text":"Yes"}]}
+{"window":2,"posts":[{"from":"west","text":"-"}]}
+END
+```
+
+The process creates a private scratch run with an in-memory Swarm server.
+Each name becomes a run member. Direct messages use Swarm's recipient routing.
+Omit `to` to replace the sender's board finding, or send `-` with no
+recipient to retract it. Findings persist until replaced, retracted or the
+process exits.
+
+Each reply includes `run`, `window`, newly delivered `messages` and the
+active `board`. Deliveries include a message ID and the original publication
+window. Give each member only its addressed messages and the shared board.
+The coordinator owns the member identities and can see all traffic. Keep
+this interface private and save the replies if you need an audit trail.
+
+Use strictly increasing integer windows, including negative values for
+practice. Keep input lines under 1 MiB. A rejected batch ends the channel
+with a nonzero exit and no reply for that window. The channel never contacts
+the installed Swarm service.
