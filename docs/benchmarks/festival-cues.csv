@@ -1,0 +1,33 @@
+profile,cue,start_s,end_s,first_upload_delay_s,response_s,below_threshold_s,over_limit_s
+native,Three lanterns,35,110,28,34.2,31.2,28.0
+native,Passing the torch,110,175,17,21.8,18.8,17.0
+native,Channel fault,175,230,20,23.0,20.0,0.0
+native,Join the stages,230,270,22,29.8,26.8,0.0
+native,Squall,270,335,14,20.4,16.4,0.0
+native,Return of the trio,335,405,18,26.6,23.6,18.0
+native,Signal loss,405,460,23,26.0,23.0,23.0
+native,Grand finale,460,540,22,29.4,26.4,0.0
+lean,Three lanterns,35,110,9,15.2,12.2,0.0
+lean,Passing the torch,110,175,9,20.6,16.2,9.0
+lean,Channel fault,175,230,20,23.0,20.0,0.0
+lean,Join the stages,230,270,19,27.0,24.0,0.0
+lean,Squall,270,335,13,19.4,15.4,0.0
+lean,Return of the trio,335,405,15,23.6,20.6,15.0
+lean,Signal loss,405,460,11,14.0,11.0,11.0
+lean,Grand finale,460,540,20,27.4,24.4,0.0
+mixed,Three lanterns,35,110,9,15.2,12.2,0.0
+mixed,Passing the torch,110,175,8,19.4,14.2,8.0
+mixed,Channel fault,175,230,16,19.0,16.0,0.0
+mixed,Join the stages,230,270,13,21.0,18.0,0.0
+mixed,Squall,270,335,38,44.4,40.4,0.0
+mixed,Return of the trio,335,405,9,19.4,16.4,9.0
+mixed,Signal loss,405,460,11,14.0,11.0,11.0
+mixed,Grand finale,460,540,11,20.2,17.2,0.0
+isolated,Three lanterns,35,110,26,32.4,29.4,26.0
+isolated,Passing the torch,110,175,27,35.0,32.0,27.0
+isolated,Channel fault,175,230,27,30.0,27.0,0.0
+isolated,Join the stages,230,270,26,33.8,30.8,0.0
+isolated,Squall,270,335,31,37.4,33.4,0.0
+isolated,Return of the trio,335,405,19,32.4,27.4,19.0
+isolated,Signal loss,405,460,32,35.0,32.0,32.0
+isolated,Grand finale,460,540,27,34.2,31.2,0.0

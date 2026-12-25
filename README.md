@@ -23,13 +23,15 @@ Swarm is an orchestration layer for your coding assistant. Install the Swarm ski
 
 ## Benchmarks
 
-In both release benchmarks, Swarm teams using four local workers beat standalone Codex on delivery time and estimated token cost. Both approaches passed every required check.
+In two coding benchmarks, Swarm teams using four local workers beat standalone Codex on delivery time and estimated token cost. Both approaches passed every required check.
 
 Four local Muse agents and one Neon integrator delivered a patch in 8m 32s. That’s **32% less time and 23% lower estimated token cost** than standalone Codex. Two AI reviewers evaluated the patches blind and split first place. Their scores totaled **69/80 for Swarm and 70/80 for Codex**.
 
 [![Four local Muse agents built features and Neon integrated and tested them in 8m 32s. With delegation available, Neon worked alone in Swarm and finished in 8m 15s. With delegation disabled, standalone Codex took 12m 36s and standalone Neon took 7m 49s.](docs/assets/router-benchmark.svg)](docs/assets/router-benchmark.svg)
 
-*One run per workflow in the chart. On the other task, a single local agent finished fastest. [Full results and pricing assumptions](docs/benchmarks.md).*
+*One run per workflow in the chart. On the second coding task, a single local agent finished fastest. [Full results and pricing assumptions](docs/benchmarks.md).*
+
+**How fast can a team react on a deadline?** In [Asterwake Festival](docs/benchmarks.md#asterwake-festival), Neon and three local Muse workers built software for a 1,000-drone simulation. Their show scored **82.91 vs 77.18** for native Neon and responded to cues **19% sooner** on average. Both leads had native subagents available. Each workflow ran once.
 
 ## Quick start
 

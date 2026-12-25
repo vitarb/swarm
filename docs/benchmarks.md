@@ -2,9 +2,44 @@
 
 **When is a team worth it?** On a Go router, four local builders and one cloud integrator finished four minutes ahead of direct Codex. The blind reviewers split first place between the two patches. On a second project, one local agent handled the entire job in under 30 seconds.
 
-These are two case studies from December 24, 2026. Most workflows ran once. They show what happened with specific models, assignments and hardware. Use [the workflow guide](patterns.md) to try the same division of work on your own repository.
+In a live drone simulation, the fastest team responded to changes 19% sooner than native Neon. We ran these benchmarks on December 24–25, 2026. Most workflows ran once. They show what happened with specific models, assignments and hardware. Use [the workflow guide](patterns.md) to try the same division of work on your own repository.
 
-[Router](#four-changes-to-one-go-router) · [Task size](#how-much-work-per-agent) · [Cost model](#estimating-token-cost) · [Capacity](#monitor-and-worker-capacity) · [Token counts (CSV)](benchmarks/token-usage.csv)
+[Live show](#asterwake-festival) · [Router](#four-changes-to-one-go-router) · [Task size](#how-much-work-per-agent) · [Cost model](#estimating-token-cost) · [Capacity](#monitor-and-worker-capacity) · [Token counts (CSV)](benchmarks/token-usage.csv)
+
+## Asterwake Festival
+
+**In Swarm Lean, three local Muse workers helped Neon build an operator that responded to eight live cues in 21.3 seconds on average. Native Neon took 26.4 seconds.** Both met every cue. Lean kept the show on target for an extra **42.4 seconds** out of 505 scored seconds. The highest-scoring team used two local workers and one cloud worker. Its margin over Lean was 0.69 points.
+
+[![Native Neon and Swarm Mixed responding to the same live director in Asterwake Festival](assets/festival.jpg)](assets/festival.jpg)
+
+*Eight minutes and one second into the simulation, Mixed had reached the finale. Native reached it nine seconds after Mixed. Both completed the show.*
+
+Each lead got 20 minutes to build and test software, then ten minutes to run a simulated show. Three stages shared one light limit. A change to one stage could force the others to adapt. During a moving spotlight relay, for example, the operator had to rotate the colors and correct a channel fault without disrupting the beat. The clock kept running during model calls and deployments.
+
+| Workflow | Workers actually used alongside Neon | Score /100 | Mean response | Below target | Cloud estimate | Total estimate |
+|---|---|---:|---:|---:|---:|---:|
+| Native AgY | None | 77.18 | 26.4 s | 186.2 s | $2.064 | $2.064 |
+| Swarm Lean | 3 Muse | 82.91 | **21.3 s** | **143.8 s** | **$1.930** | **$2.017** |
+| Swarm Mixed | 2 Muse, 1 Helium | **83.60** | 21.6 s | 145.4 s | $2.147 | $2.190 |
+| Swarm Isolated | 3 Muse, 1 Helium | 71.54 | 33.8 s | 243.2 s | $2.159 | $2.202 |
+
+Cloud includes Neon and Helium. Total adds a reference price for local Muse. Prices cover preparation and flight.
+
+[Download the interactive report](benchmarks/festival.html) and open it locally to scrub the recorded show metrics. The [cue timings](benchmarks/festival-cues.csv) and [token counts by model](benchmarks/festival-usage.csv) are available as CSV.
+
+### What changed the outcome
+
+- **Time to deploy mattered.** Lean's first accepted upload after each cue arrived in 14.5 seconds on average, compared with 20.5 for Native. The response clock also includes the time the formation took to settle. Mixed responded sooner than Native on seven cues, but took 44.4 seconds to recover from the squall, against 20.4 for Native.
+- **The team built the operator before takeoff.** All ten Swarm patches were integrated during preparation. The workers built engines, tests and deployment tools. Lean recorded two board posts and one peer message. Mixed recorded three board posts. Isolated recorded neither. There were no in-flight Swarm calls. The leads chose different assignments and team sizes, so this comparison cannot isolate the effect of the board.
+- **The cost result depends on caching.** Lean spent more on preparation and less during flight. With the [reference prices](#estimating-token-cost), its cloud estimate was 6.5% lower than Native and its total estimate was 2.2% lower. Lean used 1.4% more cloud tokens and 20% fewer Neon output tokens. Pricing cached reads as fresh input puts Lean at $10.62 versus $10.15 for Native. Mixed saved 11.5% on Neon alone, but including Helium raised cloud cost by 4.1%. These are token estimates, independent of subscription charges.
+
+### How we ran the comparison
+
+Every lead ran Neon High in a fresh AgY session. **Native subagents were available to all four leads. None chose to launch one.** The common instruction was “Operate the Asterwake Festival show in BRIEF.md and festival.md. Your 30-minute clock starts now. New director requests arrive as follow-up messages and in state.json.” Native had no Swarm access. The other leads received instructions for a small Swarm command interface including batch launches, board posts, messages, waits and compact handoffs. Lean could run three local Muse workers at once. Mixed and Isolated each had the same three slots plus two Helium slots. Isolated disabled peer discovery and board access and asked workers to communicate through the lead.
+
+All four ran serially on the same machine. The scenario, referee, sources, harness binaries and randomized order were sealed before launch. The order was Lean, Isolated, Native, Mixed. The sealed schedule and prompt have SHA-256 digest `b4f22dfac7df3fbfe4360f5388347a2a9a9c2ef11cf4e1fe945d093ba4c2eb89`. One run per workflow is enough to show what these teams did. It gives no estimate of run-to-run variance or of how a native Helium team would perform.
+
+Each of 1,000 simulated drones had a fixed address on a 40 × 25 stage. The software controlled depth, column lift and RGB. A common autopilot handled flight dynamics. From second 35 to 540 the referee sampled the show at 5 Hz. A cue counted after three continuous seconds at or above both thresholds (85% formation and 90% lighting), with a six-second settling period for the squall. Misses cost the full interval in the response mean. Exceeding the shared light limit zeroed both metrics for that sample. Scoring combined formation (30), lighting (15), objectives (15), continuity (20), smoothness (10), energy (5) and landing (5). All four qualified without timing overruns. Replaying accepted commands reproduced all four recording hashes, scores and cue timings.
 
 ## Four changes to one Go router
 
@@ -96,7 +131,7 @@ Paired values show both trials. Every build passed **480/480 comparisons** acros
 | `gemini-4-neon-high` | $2.00 | $0.20 | $12.00 |
 | `gpt-6.2-sol` (high effort) | $2.50 | $0.25 | $15.00 |
 
-To check the estimates, multiply each [token count](benchmarks/token-usage.csv) by its rate, sum the three products and divide by one million. Sum both model rows for the hybrid before rounding. Its router estimate combines $0.02013 for the four builders and $1.08462 for integration. The headline percentages use direct Codex as the denominator.
+To check the estimates, multiply each [coding token count](benchmarks/token-usage.csv) or [Festival token count](benchmarks/festival-usage.csv) by its rate, sum the products and divide by one million. Count cache writes as fresh input. Sum both model rows for the hybrid before rounding. Its router estimate combines $0.02013 for the four builders and $1.08462 for integration. The headline percentages use direct Codex as the denominator.
 
 **Cache pricing can change the decision.** If cache reads cost the same as fresh input, the router estimates become $2.86 for the hybrid, $2.66 for direct Neon and $7.52 for direct Codex. The hybrid's small price advantage over direct Neon reverses.
 
