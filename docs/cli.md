@@ -1,0 +1,74 @@
+# Run Swarm from the terminal
+
+Use the CLI on its own or inspect a run that your assistant started. [Install the binary and configure a worker](../README.md#quick-start) first. You can skip `swarm install` for terminal-only use.
+
+[Review a first patch](#review-your-first-patch) · [Preview parallel work](#parallel-work) · [CLI and MCP command reference](operations.md#cli-and-mcp-commands)
+
+## Review your first patch
+
+This example starts one worker using your configured account. The worker needs Python 3. Start in a disposable Git repository with a broken addition function and a required check.
+
+```sh
+demo=$(mktemp -d)
+cd "$demo"
+git init -q
+printf 'def add(a, b):\n    return a - b\n' > calc.py
+cat > swarm.toml <<'TOML'
+[checks.sum]
+command = """python3 -c 'from calc import add; assert add(3, 2)==5 and add(-1, 1)==0'"""
+required = true
+TOML
+git add calc.py swarm.toml
+git -c user.name=Demo -c user.email=demo@example.invalid commit -qm "Add calculator"
+```
+
+Ask a worker to fix the function. Swarm starts its local server on demand.
+
+```sh
+swarm spawn --id sum "Fix the add function in calc.py so it returns the sum. Only change calc.py. No commits."
+swarm wait --all sum
+swarm inspect sum diff
+swarm inspect sum checks
+git status --short
+```
+
+Look for `return a + b`, a passing check and **no output from Git**. If the wait ends early, run `swarm status sum` to check for questions or failures, then wait again as needed.
+
+[![Reviewing the one-line change to calc.py alongside the required check in Swarm](assets/patch-review.png)](assets/patch-review.png)
+
+*Example review in the current dashboard. The fixture uses a real Git diff and passing Python assertions.*
+
+Copy the patch SHA from `swarm wait` or `swarm status sum` into the first line. Preview the merge, then apply it.
+
+```sh
+sha=PASTE_REVIEWED_SHA_HERE
+swarm apply sum "$sha" --dry-run &&
+  swarm apply sum "$sha"
+git diff
+```
+
+The fix is now an uncommitted edit. A single apply leaves the index and `HEAD` unchanged. If the patch conflicts, Swarm leaves your files untouched. [Batch applies](operations.md#applying-more-than-one-patch) keep earlier successes if a later patch fails.
+
+Run `swarm runs close` to close the run and `cd -` to return to your previous directory.
+
+## Parallel work
+
+In your own Git repository, preview a three-agent workflow. This command shows the assignments without creating a run or starting workers.
+
+```sh
+swarm flow implement-accept --dry-run --prefix retry "Add retry backoff" \
+  --slice "store=Persist retry metadata" \
+  --slice "client=Use exponential backoff in the HTTP client"
+```
+
+Adapt the task to your project and remove `--dry-run` to launch it. The two builders can run in parallel. The acceptance agent integrates their changes and publishes a review.
+
+```sh
+swarm wait --all retry-accept
+swarm inspect retry-accept files acceptance_review.md
+swarm inspect retry-accept diff
+swarm inspect retry-accept checks
+swarm status retry-accept
+```
+
+Read the verdict. A completed review can still say `NEEDS_WORK`. If you approve the combined change, apply `retry-accept` by its patch SHA. The [workflow guide](patterns.md) covers independent reviewers, approval gates, retries and scratch runs outside Git.

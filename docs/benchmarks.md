@@ -119,7 +119,7 @@ The server test used four logical CPUs. A simulated node reported all attempts o
 ### Check your own setup
 
 - [Run the browser, terminal and server fixtures](../CONTRIBUTING.md#testing-the-monitors-at-scale) without provider calls. The 10,000-attempt result used an expanded test driver. The standard scenarios go up to 5,000.
-- [Preview an implementation workflow](../README.md#parallel-work) before spending tokens. Compare one owner against a few grouped assignments using the same starting commit and acceptance tests. Measure through the integrated patch.
+- [Preview an implementation workflow](cli.md#parallel-work) before spending tokens. Compare one owner against a few grouped assignments using the same starting commit and acceptance tests. Measure through the integrated patch.
 - [Inspect run statistics](patterns.md#reviewing-run-statistics) and check whether builders, integration or queue time dominate. Count failed deliveries when comparing cost per successful result.
 
 Most Swarm runs used Git tree `92dd8628da66`. The Neon owner ran just before the scheduler optimization for runs with no queued tasks. The analyzer table uses the updated build for every Swarm row. The model comparison used an external harness. The tables and CSV contain the measurements, while the prompts, generated patches and full grading harness are outside this distribution.

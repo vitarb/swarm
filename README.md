@@ -1,12 +1,12 @@
 # Swarm
 
-**Run local and cloud coding agents together. Review the combined patch before it reaches your checkout.**
+**Give your coding assistant a team of local and cloud agents.**
 
-Give one worker the storage layer and another the HTTP client. Have a third agent integrate their changes, resolve conflicts and run your checks. Keep editing while they work, then apply the exact patch you reviewed.
+Swarm is an orchestration layer for the coding harness you already use. Stay in Claude Code, Codex, AgY, Pi, OpenCode or [another compatible assistant](docs/operations.md#other-assistants) and ask for help in plain language. The **Swarm skill** guides your assistant through delegation and review. **MCP tools** let it start workers, inspect their changes and apply the patch you approve.
 
-Swarm runs on one Linux machine or across your fleet. Use the CLI directly or delegate from Claude Code, Codex, AgY, Pi or OpenCode.
+> Use Swarm to add retry backoff. Have one worker handle persistence and another update the HTTP client. Ask a third to integrate both changes and run the tests. Show me the combined diff and wait for my approval before applying it.
 
-[Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Parallel work](#parallel-work) · [Live monitoring](#live-monitoring) · [Documentation](#documentation) · [MIT license](LICENSE)
+[Quick start](#quick-start) · [Supported harnesses](#supported-harnesses) · [Benchmarks](#benchmarks) · [Live monitoring](#live-monitoring) · [Documentation](#documentation) · [MIT license](LICENSE)
 
 [![Swarm web dashboard with a grouped timeline, live worker output and host capacity](docs/assets/swarm-scale.png)](docs/assets/swarm-scale.png)
 
@@ -14,9 +14,10 @@ Swarm runs on one Linux machine or across your fleet. Use the CLI directly or de
 
 ## Why Swarm?
 
-- **Choose a model for each role.** Run builders locally, send integration to a cloud model or keep the full workflow on your machines. Set concurrency and resource limits for your hardware.
-- **Choose who splits the work.** Assign the pieces yourself, let an owner delegate as it goes or [define a custom workflow](docs/patterns.md#map-the-code-before-parallel-changes) with dependencies, independent reviews and approval gates.
-- **Stay in control of the merge.** Inspect diffs, test results and published files. Required checks block a normal apply if they fail.
+- **Mix harnesses and models.** Direct a run from Codex, build with local models through Pi and ask Claude Code to review the result. Run on one Linux machine or across your fleet.
+- **Choose who splits the work.** Assign tasks yourself, let an owner delegate or [build a custom workflow](docs/patterns.md#map-the-code-before-parallel-changes) with dependencies, independent reviews and approval gates.
+- **Keep working in your checkout.** Each worker starts from a private snapshot that includes your tracked edits and non-ignored untracked files. Inspect the combined patch and checks before applying it. If a single patch conflicts, Swarm leaves your files untouched.
+- **Share a run across sessions.** Assistants in different Git worktrees can [coordinate work](docs/operations.md#sharing-a-run), exchange findings and spot overlapping assignments.
 
 ## Benchmarks
 
@@ -28,28 +29,21 @@ We compared four ways to add path values, metrics, dynamic handlers and route pr
 
 **How you split the work matters.** On a [Go incident analyzer](docs/benchmarks.md#how-much-work-per-agent), four local workers took 97–99 seconds to build 40 reports as separate jobs. Grouping ten reports per worker cut that to 27 seconds. One local agent finished the whole job in 19–29 seconds. Every build passed 480 hidden checks.
 
-## How it works
-
-- **Each worker gets a private workspace.** Swarm snapshots tracked edits and non-ignored untracked files. Submodules and nested repositories are unsupported.
-- **Each task declares its inputs.** Use `from` to build on another worker's patch and `ref` to read its reports or diff. Multiple sessions can [share a run](docs/operations.md#sharing-a-run) across Git worktrees.
-- **Keep your local edits.** A single `swarm apply` merges the reviewed patch into your working tree. A merge conflict leaves your files untouched. Your index and `HEAD` stay where they were. [Batch applies](docs/operations.md#applying-more-than-one-patch) keep earlier successes if a later patch fails.
-
-> [!IMPORTANT]
-> Use Swarm with trusted projects on machines you control. Workers can access the network, shared package caches and your configured provider accounts. Review the project's `swarm.toml` before starting work. See the [trust model](SECURITY.md).
-
 ## Quick start
 
-You'll need Linux on x86-64 or ARM64, `systemd --user` with cgroup v2, Git 2.40+, `bubblewrap`, `passt` (for `pasta`) and one signed-in [worker CLI](#supported-harnesses). Cloud-backed workers need no local GPU.
+You'll need Linux on x86-64 or ARM64, `systemd --user` with cgroup v2, Git 2.40+, `bubblewrap`, `passt` (for `pasta`) and one signed-in [worker CLI](#supported-harnesses). Cloud workers need no local GPU.
+
+> [!IMPORTANT]
+> Use Swarm with trusted projects on machines you control. Workers can access the network, shared package caches and your configured provider accounts. Review the project's `swarm.toml` before starting work. Repository snapshots don't support submodules or nested repositories. See the [trust model](SECURITY.md).
 
 **Upgrading a pre-release installation?** An unversioned event database requires a fresh state directory. Read [upgrades and recovery](docs/operations.md#upgrades-and-recovery) before replacing the binary.
 
-### Install
+### Install the binary
 
-With Go 1.26+ and your Go binary directory on `PATH`, install Swarm and check the host.
+With Go 1.26+ and your Go binary directory on `PATH`, install Swarm and check your host.
 
 ```sh
 CGO_ENABLED=0 go install github.com/vitarb/swarm/cmd/swarm@latest
-swarm version --json
 swarm doctor
 ```
 
@@ -75,79 +69,47 @@ For tagged builds, download the Linux archive for your CPU and `SHA256SUMS.txt` 
 
 </details>
 
-Check that `swarm doctor` shows a ready worker. Swarm defaults to Claude Code. To use Codex instead, set the following in `~/.config/swarm/swarm.toml`.
+### Connect your assistant
+
+Choose the harness where you want to **direct** the work. Preview the changes, then install the skill, MCP tools and any supported hooks.
+
+```sh
+swarm install --dry-run
+swarm install
+```
+
+By default this configures all detected integrations. To target just one, add `--harness codex` to both commands, replacing `codex` with `claude`, `agy`, `pi` or `opencode` as needed. [Review the files Swarm manages](docs/operations.md#3-harness-integration).
+
+The **worker** is a separate choice. Swarm defaults to Claude Code, even if you direct the run from another assistant. To use Codex workers, set the following in `~/.config/swarm/swarm.toml`.
 
 ```toml
 [defaults]
 harness = "codex"
 ```
 
-### Review your first patch
+### Ask for a plan
 
-This example starts one worker using your configured account. The worker needs Python 3. Start in a disposable Git repository with a broken addition function and a required check.
+Check that `swarm doctor` shows a ready worker. Restart your assistant in a trusted Git repository and try a preview first.
 
-```sh
-demo=$(mktemp -d)
-cd "$demo"
-git init -q
-printf 'def add(a, b):\n    return a - b\n' > calc.py
-cat > swarm.toml <<'TOML'
-[checks.sum]
-command = """python3 -c 'from calc import add; assert add(3, 2)==5 and add(-1, 1)==0'"""
-required = true
-TOML
-git add calc.py swarm.toml
-git -c user.name=Demo -c user.email=demo@example.invalid commit -qm "Add calculator"
-```
+> Use the Swarm skill to check which workers are available. Preview a plan for adding retry backoff to this project. Show me the assignments, models and concurrency limits. Don't start any workers yet.
 
-Ask a worker to fix the function. Swarm starts its local server on demand.
+Once you're happy with the plan, ask your assistant to start it and bring back the combined patch for review. Workers receive their assignments and declared inputs. Ask your assistant to include any decisions from your conversation that workers will need.
 
-```sh
-swarm spawn --id sum "Fix the add function in calc.py so it returns the sum. Only change calc.py. No commits."
-swarm wait --all sum
-swarm inspect sum diff
-swarm inspect sum checks
-git status --short
-```
+Prefer a terminal or a script? The [standalone CLI walkthrough](docs/cli.md) covers your first patch, parallel work and applying a reviewed change by SHA.
 
-Look for `return a + b`, a passing check and **no output from Git**. If the wait ends early, run `swarm status sum` to check for questions or failures, then wait again as needed.
+## Supported harnesses
 
-[![Reviewing the one-line change to calc.py alongside the required check in Swarm](docs/assets/patch-review.png)](docs/assets/patch-review.png)
+A **lead** is the assistant you talk to. A **worker** is a coding agent Swarm launches in a sandbox. The same harness can fill both roles.
 
-*Example review in the current dashboard. The fixture uses a real Git diff and passing Python assertions.*
+| Harness | Skill + MCP | Worker | Worker setup |
+|---|---|---|---|
+| Claude Code | Yes | Yes | Default. Sign in with a `claude.ai` subscription. |
+| Codex | Yes | Yes | Use file-backed ChatGPT login with `cli_auth_credentials_store = "file"`. |
+| AgY (Antigravity CLI) | Yes | Yes | Run `swarm login agy` on each machine. Requires systemd 256+. |
+| Pi | Yes | Yes | Configure Pi with a provider login or a local model server. |
+| OpenCode | Yes | No | MCP and skill integration only. |
 
-Copy the patch SHA from `swarm wait` or `swarm status sum` into the first line. Preview the merge, then apply it.
-
-```sh
-sha=PASTE_REVIEWED_SHA_HERE
-swarm apply sum "$sha" --dry-run &&
-  swarm apply sum "$sha"
-git diff
-```
-
-The fix is now an uncommitted edit. Run `swarm runs close` to close the run and `cd -` to return to your previous directory.
-
-## Parallel work
-
-In your own Git repository, preview a three-agent workflow. This command shows the assignments without creating a run or starting workers.
-
-```sh
-swarm flow implement-accept --dry-run --prefix retry "Add retry backoff" \
-  --slice "store=Persist retry metadata" \
-  --slice "client=Use exponential backoff in the HTTP client"
-```
-
-Adapt the task to your project and remove `--dry-run` to launch it. The two builders can run in parallel. The acceptance agent integrates their changes and publishes a review.
-
-```sh
-swarm wait --all retry-accept
-swarm inspect retry-accept files acceptance_review.md
-swarm inspect retry-accept diff
-swarm inspect retry-accept checks
-swarm status retry-accept
-```
-
-Read the verdict. A completed review can still say `NEEDS_WORK`. If you approve the combined change, apply `retry-accept` by its patch SHA. The [workflow guide](docs/patterns.md) covers independent reviewers, approval gates, retries and scratch runs outside Git.
+Other assistants that support local MCP servers can [connect to `swarm mcp`](docs/operations.md#other-assistants). If your harness also loads `SKILL.md` files, you can give it the same Swarm skill. Adding a new worker requires a [worker adapter](docs/adding-a-harness.md).
 
 ## Live monitoring
 
@@ -157,29 +119,14 @@ Run [`swarm top`](docs/operations.md#terminal-monitor) in a terminal or [`swarm 
 
 Above 64 agents, both monitors group work by track, manager or state. Press **z** for a flat view. Search with **Ctrl K** in the browser or **/** in the terminal. The default run budget is 64 agent tasks with four concurrent attempts. See [sizing and navigating large runs](docs/operations.md#navigating-large-runs) before raising those limits.
 
-## Supported harnesses
-
-A **Lead** directs a run through MCP. A **worker** executes a task. The standalone Swarm CLI can direct any supported worker.
-
-| CLI | Lead | Worker | Worker setup |
-|---|---|---|---|
-| Claude Code | Yes | Yes | Default. Sign in with a `claude.ai` subscription. |
-| Codex | Yes | Yes | Use file-backed ChatGPT login with `cli_auth_credentials_store = "file"`. |
-| AgY (Antigravity CLI) | Yes | Yes | Run `swarm login agy` on each machine. Requires systemd 256+. |
-| Pi | Yes | Yes | Configure Pi with a provider login or a local model server. |
-| OpenCode | Yes | No | MCP and skill integration only. |
-
-To delegate from a Lead, preview the [integration changes](docs/operations.md#3-harness-integration) with `swarm install --dry-run`. Run `swarm install` to write them and restart your coding sessions. Try asking your assistant to do the following.
-
-> Use Swarm to add retry backoff. Have one worker handle persistence and another change the HTTP client. Review their combined diff, run the tests and show me the result before applying anything.
-
 ## Documentation
 
 | I want to… | Guide |
 |---|---|
 | Compare workflows and size a run | [Benchmarks](docs/benchmarks.md) · [Monitor and worker capacity](docs/benchmarks.md#monitor-and-worker-capacity) |
 | Configure a project, roles or checks | [Configuration](docs/operations.md#2-configuration-layers) · [Example roles](docs/patterns.md#2-roles-and-model-limits) |
-| Delegate from a coding assistant | [CLI and MCP commands](docs/operations.md#cli-and-mcp-commands) · [Workflows](docs/patterns.md) |
+| Delegate from a coding assistant | [Harness integration](docs/operations.md#3-harness-integration) · [Workflows](docs/patterns.md) |
+| Run Swarm from the terminal | [CLI walkthrough](docs/cli.md) · [CLI and MCP commands](docs/operations.md#cli-and-mcp-commands) |
 | Add another machine | [Transport security](SECURITY.md#remote-nodes-and-transport-security) · [Node setup](docs/operations.md#add-drain-revoke-or-remove-a-remote-machine) |
 | Understand where data lives | [Architecture](docs/architecture.md) · [Operations](docs/operations.md) · [Uninstall](docs/operations.md#uninstalling) |
 | Run tests or add a worker | [Contributing](CONTRIBUTING.md) · [Adding a harness](docs/adding-a-harness.md) |

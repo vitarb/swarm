@@ -60,7 +60,7 @@ Use `ref` for a report or diff and `from` to start with changes applied. Declare
 2. Run `swarm wait scout` and confirm that the scout succeeded. Read its report with `swarm inspect scout files map.md`.
 3. Refine the assignments if needed, then run `swarm update limiter --release` and `swarm update wire --release`. Release each gate separately.
 4. Run `swarm wait integrate`. Both builders must finish before integration starts. If their inputs conflict, see [resolve conflicts](#resolve-conflicts-and-reuse-partial-results).
-5. Review `swarm inspect integrate diff` and `swarm inspect integrate checks`. If satisfied, [apply the combined patch by SHA](../README.md#review-your-first-patch).
+5. Review `swarm inspect integrate diff` and `swarm inspect integrate checks`. If satisfied, [apply the combined patch by SHA](cli.md#review-your-first-patch).
 
 ---
 

@@ -42,7 +42,9 @@ Layers merge per key (later wins); arrays and label tables replace whole; `[chec
 
 ## 3. Harness integration
 
-The CLI works on its own. To let an assistant direct runs, preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. Use `--harness codex` to target one integration. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
+Keep using your usual coding assistant as the lead. The Swarm skill supplies the instructions for coordinating workers. The MCP server exposes the tools that actually run tasks, check results and apply patches. Where supported, hooks bring run updates back into the conversation.
+
+Preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. Use `--harness codex` to target one integration. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
 
 | Harness | Config root (env override) | MCP config | Skill file | Delta hook |
 |---|---|---|---|---|
@@ -54,6 +56,20 @@ The CLI works on its own. To let an assistant direct runs, preview the changes w
 
 - `swarm install --no-hooks` skips installing or removing discovery hooks.
 - `swarm install --service` additionally installs and enables `~/.config/systemd/user/swarm.service`.
+
+### Other assistants
+
+Any harness that can start a local stdio MCP server can try directing Swarm. Configure a server named `swarm` with the following settings in your client's own format.
+
+| Setting | Value |
+|---|---|
+| Transport | Standard input and output (stdio) |
+| Command | Absolute path to the installed `swarm` executable |
+| Arguments | `["mcp"]` if the client starts in the checkout, otherwise `["mcp", "--dir", "/absolute/path/to/repo"]` |
+
+If the harness supports skills, copy the [Swarm skill](https://github.com/vitarb/swarm/blob/master/internal/install/assets/SKILL.md) at `internal/install/assets/SKILL.md` from the source checkout for your version into its skill directory as `swarm/SKILL.md`. Refresh manual copies when upgrading. The skill expects the MCP tools to be available. A client without skill support can still call the tools directly.
+
+Restart the client and ask it to call `swarm_status` and list the available workers without starting a task. If your client only supports shell commands, use the [CLI walkthrough](cli.md). To run the harness itself as a worker, see [adding a harness](adding-a-harness.md).
 
 ### CLI and MCP commands
 
