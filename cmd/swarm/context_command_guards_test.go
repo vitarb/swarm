@@ -10,13 +10,13 @@ import (
 func TestFormatContextTextSeparatesLocalAndCloudModels(t *testing.T) {
 	p := contextProbe{
 		Available:       true,
-		BusyLocalModels: map[string]int{"local-fast/fast-small": 2},
+		BusyLocalModels: map[string]int{"fast-local/fast-small": 2},
 		BusyCloudModels: map[string]int{"gpt-6.2-sol": 4},
 		BusyModels:      map[string]int{"bare-pi-model": 1},
 	}
 	got := formatContextText(p)
 	for _, want := range []string{
-		"busy local models: local-fast/fast-small×2",
+		"busy local models: fast-local/fast-small×2",
 		"busy cloud models: gpt-6.2-sol×4",
 		"busy models: bare-pi-model×1",
 	} {

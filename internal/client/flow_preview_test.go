@@ -17,7 +17,7 @@ harness = "codex"
 
 [roles.worker]
 harness = "pi"
-model = "local-fast/fast-small"
+model = "fast-local/fast-small"
 
 [roles.owner]
 harness = "agy"

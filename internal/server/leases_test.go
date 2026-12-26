@@ -15,15 +15,15 @@ func piNodeInfo(epoch uint64, limit int) api.NodeInfo {
 	info.Harnesses["pi"] = api.HarnessStatus{
 		Installed: true,
 		Ready:     true,
-		Models:    []string{"local-fast/fast-small", "local-mid/coder-32b"},
+		Models:    []string{"fast-local/fast-small", "mid-local/coder-32b"},
 		Aliases: map[string]string{
-			"mistral": "local-fast/fast-small",
-			"qwen4":   "local-mid/coder-32b",
+			"mistral": "fast-local/fast-small",
+			"qwen4":   "mid-local/coder-32b",
 		},
 	}
 	info.ModelLimits = map[string]int{
-		"local-fast/fast-small": limit,
-		"local-mid/coder-32b":   4,
+		"fast-local/fast-small": limit,
+		"mid-local/coder-32b":   4,
 	}
 	return info
 }
@@ -47,7 +47,7 @@ func TestPlaceReservedCapacityAcrossRuns(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("node-a", piNodeInfo(1, 6))
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
 	}
 	n.poll()
 
@@ -61,7 +61,7 @@ func TestPlaceReservedCapacityAcrossRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AcquireLease: %v", err)
 	}
-	if lease.Model != "local-fast/fast-small" {
+	if lease.Model != "fast-local/fast-small" {
 		t.Fatalf("expected alias resolved to concrete selector, got %q", lease.Model)
 	}
 
@@ -109,8 +109,8 @@ func TestPlaceLeaseAliasAndFallback(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("node-a", piNodeInfo(1, 2))
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
-		{Model: "local-mid/coder-32b", State: api.ModelReady, Slots: 8},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16},
+		{Model: "mid-local/coder-32b", State: api.ModelReady, Slots: 8},
 	}
 	n.poll()
 
@@ -123,7 +123,7 @@ func TestPlaceLeaseAliasAndFallback(t *testing.T) {
 
 	run := h.run(piSpec(4))
 	// Exact concrete selector must be blocked by alias lease.
-	h.declare(run, Caller{}, piTask("exact", "local-fast/fast-small"))
+	h.declare(run, Caller{}, piTask("exact", "fast-local/fast-small"))
 	if got := n.assigned(); len(got) != 0 {
 		t.Fatalf("exact selector bypassed alias lease: placed %v", got)
 	}
@@ -132,7 +132,7 @@ func TestPlaceLeaseAliasAndFallback(t *testing.T) {
 		ID: "fb", Role: "fallback", Prompt: "fallback",
 	})
 	resp := n.poll()
-	if len(resp.Assignments) != 1 || resp.Assignments[0].Task.Model != "local-mid/coder-32b" {
+	if len(resp.Assignments) != 1 || resp.Assignments[0].Task.Model != "mid-local/coder-32b" {
 		t.Fatalf("expected fallback to qwen4, got %+v", resp.Assignments)
 	}
 }
@@ -143,12 +143,12 @@ func TestLeaseBusyDoesNotDoubleCount(t *testing.T) {
 			ID:   "node-a",
 			Info: piNodeInfo(1, 6),
 			Inference: []api.InferenceModel{
-				{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: busy},
+				{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Busy: busy},
 			},
 			Live: true,
 		}
 		leases := []api.Lease{{
-			ID: "l-1", Node: "node-a", Model: "local-fast/fast-small", Slots: 4, Run: "rA",
+			ID: "l-1", Node: "node-a", Model: "fast-local/fast-small", Slots: 4, Run: "rA",
 		}}
 		wants := []Want{
 			{Run: "rB", Task: "b1", Attempt: "rB-1", Declared: t0, Order: 1, Harness: "pi", Model: "mistral", Res: res(1, 1024), MaxParallel: 8},
@@ -170,7 +170,7 @@ func TestLeaseContentionDoesNotStarve(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("node-a", piNodeInfo(1, 2))
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16},
 	}
 	n.poll()
 
@@ -211,7 +211,7 @@ func TestAcquireRacesPlacementAndExpiry(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("node-a", piNodeInfo(1, 4))
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16},
 	}
 	n.poll()
 
@@ -284,7 +284,7 @@ func TestExclusiveLeaseRejectsActiveWork(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("node-a", piNodeInfo(1, 4))
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Summary: true},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Summary: true},
 	}
 	n.poll()
 

@@ -17,17 +17,17 @@ func TestGPUFlowPreviewSequentialVsParallelAndBusyUnknown(t *testing.T) {
 				"pi": {
 					Installed: true,
 					Ready:     true,
-					Models:    []string{"local-fast/fast-small", "local-large/coder-large"},
-					Aliases:   map[string]string{"mistral": "local-fast/fast-small", "deepseek": "local-large/coder-large"},
+					Models:    []string{"fast-local/fast-small", "large-local/coder-large"},
+					Aliases:   map[string]string{"mistral": "fast-local/fast-small", "deepseek": "large-local/coder-large"},
 				},
 			},
 			ModelTopology: map[string]api.ModelTopology{
-				"local-fast/fast-small":   {Slots: []string{"1"}, Source: "local-model"},
-				"local-large/coder-large": {Slots: []string{"0", "1"}, Source: "local-model"},
+				"fast-local/fast-small":   {Slots: []string{"1"}, Source: "local-model"},
+				"large-local/coder-large": {Slots: []string{"0", "1"}, Source: "local-model"},
 			},
 		},
 		Inference: []api.InferenceModel{
-			{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: -1},
+			{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Busy: -1},
 		},
 	}
 
@@ -42,7 +42,7 @@ func TestGPUFlowPreviewSequentialVsParallelAndBusyUnknown(t *testing.T) {
 		{ID: "off-impl", Kind: model.KindAgent, Harness: "pi", Model: "mistral"},
 		{ID: "off-review", Kind: model.KindAgent, Harness: "pi", Model: "deepseek", From: []model.TaskID{"off-impl"}},
 	}
-	leases := []api.Lease{{ID: "l-1", Node: "node-a", Model: "local-fast/fast-small", Slots: 4}}
+	leases := []api.Lease{{ID: "l-1", Node: "node-a", Model: "fast-local/fast-small", Slots: 4}}
 	warns := gpuFlowWarnings(seqSpecs, []api.NodeView{nodeA}, leases, "l-1", "")
 	hasSwitch, hasLease := false, false
 	for _, w := range warns {

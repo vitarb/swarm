@@ -721,11 +721,11 @@ func (a *attempt) deps() (deps, error) {
 			return d, fmt.Errorf("resolving workspace origin %q: %w", ws.Origin.Path, err)
 		}
 		for _, name := range ws.BindDirs {
-			if name == "" || name == "." || name == ".." || name == ".git" || strings.ContainsAny(name, "/\\\x00") {
-				return d, fmt.Errorf("workspace.bind_dirs entry %q must be a single top-level directory name", name)
+			if !model.ValidBindDir(name) {
+				return d, fmt.Errorf("workspace.bind_dirs entry %q must be a clean repo-relative path (not .git)", name)
 			}
 			d.excludes = append(d.excludes, name)
-			src := filepath.Join(ws.Origin.Path, name)
+			src := filepath.Join(ws.Origin.Path, filepath.FromSlash(name))
 			if !exists(src) {
 				continue
 			}

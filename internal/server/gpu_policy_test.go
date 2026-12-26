@@ -15,27 +15,27 @@ func gpuNodeInfo(epoch uint64) api.NodeInfo {
 		Installed: true,
 		Ready:     true,
 		Models: []string{
-			"local-fast/fast-small",
-			"local-mid/coder-32b",
-			"local-large/coder-large",
+			"fast-local/fast-small",
+			"mid-local/coder-32b",
+			"large-local/coder-large",
 			"embed-local/aux",
 		},
 		Aliases: map[string]string{
-			"mistral":  "local-fast/fast-small",
-			"qwen4":    "local-mid/coder-32b",
-			"deepseek": "local-large/coder-large",
+			"mistral":  "fast-local/fast-small",
+			"qwen4":    "mid-local/coder-32b",
+			"deepseek": "large-local/coder-large",
 		},
 	}
 	info.Harnesses["agy"] = api.HarnessStatus{Installed: true, Ready: true}
 	info.ModelLimits = map[string]int{
-		"local-fast/fast-small":   6,
-		"local-mid/coder-32b":     4,
-		"local-large/coder-large": 1,
+		"fast-local/fast-small":   6,
+		"mid-local/coder-32b":     4,
+		"large-local/coder-large": 1,
 	}
 	info.ModelTopology = map[string]api.ModelTopology{
-		"local-fast/fast-small":   {Slots: []string{"1"}, Source: "local-model"},
-		"local-mid/coder-32b":     {Slots: []string{"1"}, Source: "local-model"},
-		"local-large/coder-large": {Slots: []string{"0", "1"}, Source: "local-model"},
+		"fast-local/fast-small":   {Slots: []string{"1"}, Source: "local-model"},
+		"mid-local/coder-32b":     {Slots: []string{"1"}, Source: "local-model"},
+		"large-local/coder-large": {Slots: []string{"0", "1"}, Source: "local-model"},
 		"embed-local/aux":         {Slots: []string{"0"}, Source: "local-model"},
 	}
 	return info
@@ -45,8 +45,8 @@ func TestGPUExclusivityWaitingParentAndExternalStarvation(t *testing.T) {
 	h := newHarness(t)
 	n := h.node("node-a", gpuNodeInfo(1))
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
-		{Model: "local-mid/coder-32b", State: api.ModelSleeping, Slots: 8, Busy: 0},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "mid-local/coder-32b", State: api.ModelSleeping, Slots: 8, Busy: 0},
 		{Model: "embed-local/aux", State: api.ModelReady, Slots: 4, Busy: 0},
 	}
 	n.poll()
@@ -118,8 +118,8 @@ func TestGPUExclusivityWaitingParentAndExternalStarvation(t *testing.T) {
 	n.start(cloudPlaced[0])
 
 	n.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 2},
-		{Model: "local-mid/coder-32b", State: api.ModelSleeping, Slots: 8, Busy: 0},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Busy: 2},
+		{Model: "mid-local/coder-32b", State: api.ModelSleeping, Slots: 8, Busy: 0},
 	}
 	n.poll()
 
@@ -138,8 +138,8 @@ func TestGPUAwareLeasesAndUntriedOfflineFallback(t *testing.T) {
 	h := newHarness(t)
 	n1 := h.node("node-a", gpuNodeInfo(1))
 	n1.inference = []api.InferenceModel{
-		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
-		{Model: "local-mid/coder-32b", State: api.ModelOffline},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "mid-local/coder-32b", State: api.ModelOffline},
 	}
 	n1.poll()
 
@@ -166,7 +166,7 @@ func TestGPUAwareLeasesAndUntriedOfflineFallback(t *testing.T) {
 	econ := h.e.Economics("", "")
 	foundMistral := false
 	for _, c := range econ.Candidates {
-		if c.Node == "node-a" && c.Model == "local-fast/fast-small" {
+		if c.Node == "node-a" && c.Model == "fast-local/fast-small" {
 			foundMistral = true
 			if c.Capacity.EffectiveFreeSlots == nil || *c.Capacity.EffectiveFreeSlots != 0 {
 				t.Fatalf("expected 0 effective free Mistral slots under 6/6 external lease, got %+v", c.Capacity)
