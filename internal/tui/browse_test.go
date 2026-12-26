@@ -70,6 +70,21 @@ func TestScaleTerminal(t *testing.T) {
 	if s.currentHeading() != nil || s.outline.rows[s.outline.cursor].agent != 1999 {
 		t.Fatal("regrouping lost the cursor")
 	}
+	// Moving up onto the enclosing auto-revealed open group heading must keep
+	// it open rather than collapsing the group out from under the cursor.
+	owner := s.index.owners[s.SelectedID]
+	if owner == "" {
+		t.Fatalf("expected %s to belong to a group", s.SelectedID)
+	}
+	for s.outline.cursor > 0 && (s.currentHeading() == nil || s.currentHeading().ID != owner) {
+		s = pressKeys(t, r, keyUp)
+	}
+	if g := s.currentHeading(); g == nil || g.ID != owner {
+		t.Fatalf("did not reach enclosing group heading %q via keyUp (got %v)", owner, g)
+	} else if !s.outline.rows[s.outline.cursor].open || !r.browser.expanded[g.ID] {
+		t.Fatalf("auto-revealed group %s collapsed on keyUp onto its heading (open=%v expanded=%v)",
+			g.ID, s.outline.rows[s.outline.cursor].open, r.browser.expanded[g.ID])
+	}
 }
 
 func TestFindAndFollowAcrossGroups(t *testing.T) {

@@ -21,6 +21,16 @@
    "usage_cumulative": false
   },
   {
+   "is_error": true,
+   "kind": "error",
+   "raw_type": "error",
+   "summary": "Error: Reconnecting... 1/5",
+   "text": "Reconnecting... 1/5",
+   "tool_name": "",
+   "usage": null,
+   "usage_cumulative": true
+  },
+  {
    "is_error": false,
    "kind": "message",
    "raw_type": "assistant",
@@ -43,13 +53,13 @@
  ],
  "fixture": "synthetic_claude_noise.jsonl",
  "harness": "claude",
- "idle_lines": 18,
+ "idle_lines": 17,
  "max_line_bytes": 4194304,
  "outcome": {
   "final_text": "Final noisy answer",
   "first_event_ms": 500,
   "last_action": "Final noisy answer",
-  "last_error_msg": "",
+  "last_error_msg": "Error: Reconnecting... 1/5",
   "last_tool_name": "",
   "phase": "finishing",
   "result_is_error": false,
@@ -65,7 +75,7 @@
  "parse_errors": 0,
  "tracker": {
   "error_after_output": false,
-  "last_error_msg": "",
+  "last_error_msg": "Error: Reconnecting... 1/5",
   "last_message_text": "Final noisy answer",
   "last_result_text": "",
   "oversized_event_after_output": false,

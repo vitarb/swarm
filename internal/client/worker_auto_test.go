@@ -218,3 +218,85 @@ func TestAutoWorkerPiBatchCapacity(t *testing.T) {
 		t.Fatalf("missing capacity warning for default Pi model: %v", b.Warnings)
 	}
 }
+
+func TestAutoWorkerColdStartWait(t *testing.T) {
+	t.Run("status waits after auto-start", func(t *testing.T) {
+		e := autoWorkerEnv(t)
+		var probes atomic.Int32
+		e.wrap = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r)
+				if r.URL.Path == api.RouteResolveWorker.Expand() && probes.Add(1) == 2 {
+					if err := registerAutoWorker(e, "codex"); err != nil {
+						t.Errorf("register: %v", err)
+					}
+				}
+			})
+		}
+		e.restartServer()
+		s := autoLead(e, e.repo, "")
+		s.autoStarted = true
+		res, err := s.Status(e.ctx, StatusRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Worker == nil || res.Worker.Harness != "codex" {
+			t.Fatalf("cold-start Status worker = %+v, want codex", res.Worker)
+		}
+		if len(res.Fleet) != 1 {
+			t.Fatalf("cold-start Status fleet = %+v, want 1 registered node", res.Fleet)
+		}
+	})
+
+	t.Run("flow preview waits after auto-start", func(t *testing.T) {
+		e := autoWorkerEnv(t)
+		var probes atomic.Int32
+		e.wrap = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r)
+				if r.URL.Path == api.RouteResolveWorker.Expand() && probes.Add(1) == 2 {
+					if err := registerAutoWorker(e, "codex"); err != nil {
+						t.Errorf("register: %v", err)
+					}
+				}
+			})
+		}
+		e.restartServer()
+		s := autoLead(e, e.repo, "")
+		s.autoStarted = true
+		plan, err := s.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "build it", Preview: true})
+		if err != nil || plan.Worker == nil || plan.Worker.Harness != "codex" {
+			t.Fatalf("cold-start SpawnFlow preview = %+v, %v", plan, err)
+		}
+	})
+
+	t.Run("empty already-running fleet returns immediately without waiting", func(t *testing.T) {
+		e := autoWorkerEnv(t)
+		var probes atomic.Int32
+		e.wrap = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == api.RouteResolveWorker.Expand() {
+					probes.Add(1)
+				}
+				next.ServeHTTP(w, r)
+			})
+		}
+		e.restartServer()
+		s := autoLead(e, e.repo, "")
+		res, err := s.Status(e.ctx, StatusRequest{})
+		if err != nil || res.Worker == nil || !res.Worker.Waiting {
+			t.Fatalf("status on empty fleet = %+v, %v", res, err)
+		}
+		if got := probes.Load(); got != 1 {
+			t.Fatalf("Status polled ResolveWorker %d times, want 1", got)
+		}
+		_, err = s.SpawnFlow(e.ctx, SpawnFlowRequest{Flow: "implement-accept", Task: "build it", Preview: true})
+		var sel *WorkerSelectionError
+		if !errors.As(err, &sel) || sel.Worker == nil || !sel.Worker.Waiting {
+			t.Fatalf("preview on empty fleet = %v, want Waiting WorkerSelectionError", err)
+		}
+		if got := probes.Load(); got != 2 {
+			t.Fatalf("SpawnFlow preview polled ResolveWorker %d total times, want 2", got)
+		}
+	})
+}

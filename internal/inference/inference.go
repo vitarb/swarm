@@ -35,11 +35,11 @@ type endpoint struct {
 	topology                               api.ModelTopology
 }
 
-// DiscoverTopology returns the local-model GPU exclusivity topology for every
-// direct local Pi loopback selector on this host, matching local-model's
-// backend.py lock semantics: missing gpu_slots, empty [], or ["all"] all imply
-// a global exclusive GPU lock (Wildcard: true). Unmatched or ambiguous local
-// profiles are marked Unknown: true so the scheduler treats them conservatively.
+// DiscoverTopology returns the local GPU exclusivity topology for every
+// direct local Pi loopback selector on this host: missing gpu_slots, empty [],
+// or ["all"] all imply a global exclusive GPU lock (Wildcard: true). Unmatched
+// or ambiguous local profiles are marked Unknown: true so the scheduler treats
+// them conservatively.
 func DiscoverTopology(getenv func(string) string) map[string]api.ModelTopology {
 	eps := endpoints(getenv)
 	if len(eps) == 0 {
@@ -52,9 +52,9 @@ func DiscoverTopology(getenv func(string) string) map[string]api.ModelTopology {
 	return out
 }
 
-// normalizeLocalModelSlots matches local-model/backend.py: missing, empty, or
-// containing "all"/"*" maps to a wildcard exclusive GPU lock; supports both
-// TOML string arrays (["0","1"]) and comma-separated strings ("0,1").
+// normalizeLocalModelSlots maps missing, empty, or "all"/"*" gpu_slots to a
+// wildcard exclusive GPU lock; supports both TOML string arrays (["0","1"])
+// and comma-separated strings ("0,1").
 func normalizeLocalModelSlots(raw any) api.ModelTopology {
 	if raw == nil {
 		return api.ModelTopology{Wildcard: true, Source: "local-model"}
@@ -133,11 +133,33 @@ func endpoints(getenv func(string) string) []endpoint {
 		count[meta.Origin]++
 	}
 	home := getenv("HOME")
-	if !filepath.IsAbs(home) {
+	cfgBase := getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(cfgBase) {
+		if !filepath.IsAbs(home) {
+			for i := range out {
+				out[i].topology = api.ModelTopology{Unknown: true, Source: "unconfigured"}
+			}
+			return out
+		}
+		cfgBase = filepath.Join(home, ".config")
+	}
+	dir := filepath.Join(cfgBase, "local-model", "profiles")
+	entries, err := os.ReadDir(dir)
+	hasProfile := false
+	if err == nil {
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".toml") {
+				hasProfile = true
+				break
+			}
+		}
+	}
+	if !hasProfile {
+		for i := range out {
+			out[i].topology = api.ModelTopology{Unknown: true, Source: "unconfigured"}
+		}
 		return out
 	}
-	dir := filepath.Join(home, ".config", "local-model", "profiles")
-	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".toml") {
 			continue

@@ -324,7 +324,7 @@
   // run watch and node polls, so use at most two short reads, never a wait.
   function pumpLive() {
     const panel = livePanel;
-    if (!panel) return;
+    if (!panel || S.authExpired) return;
     clearTimeout(panel.timer);
     const ready = [];
     for (const tile of panel.grid.children) {
@@ -365,7 +365,10 @@
       f.error = "";
       f.done = !f.active;
     } catch (err) {
-      if (!ctl.signal.aborted) f.error = "Preview unavailable · retrying";
+      if (S.authExpired || checkAuth(err?.status)) {
+        f.done = true;
+        f.error = "Session expired";
+      } else if (!ctl.signal.aborted) f.error = "Preview unavailable · retrying";
     } finally {
       panel.pending--;
       f.ctl = null;

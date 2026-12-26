@@ -288,7 +288,7 @@ func (s *Session) statusWorker(ctx context.Context, cfg *config.Config, run mode
 		}
 		req.Spec = target.spec
 	}
-	return s.api.ResolveWorker(ctx, req)
+	return s.resolveWorkerWait(ctx, req, s.waitEmbeddedNode())
 }
 
 func parseProjectionView(view string) (progressOnly bool, err error) {

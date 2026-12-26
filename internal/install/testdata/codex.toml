@@ -42,6 +42,9 @@ approval_mode = "approve"
 [mcp_servers.swarm.tools.cancel_agent]
 approval_mode = "approve"
 
+[mcp_servers.swarm.tools.interrupt_agent]
+approval_mode = "approve"
+
 [mcp_servers.swarm.tools.close_run]
 approval_mode = "approve"
 # END swarm install

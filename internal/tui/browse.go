@@ -381,6 +381,13 @@ func (r *runner) browseKey(k key, s Snapshot, l layout, w int) bool {
 		r.sel = selection{id: s.Page.Agents[next.agent].ID}
 		if next.group != nil {
 			r.sel.group = next.group.ID
+			if next.open && !b.expanded[next.group.ID] {
+				b.expanded = maps.Clone(b.expanded)
+				if b.expanded == nil {
+					b.expanded = map[string]bool{}
+				}
+				b.expanded[next.group.ID] = true
+			}
 		}
 		return true
 	}

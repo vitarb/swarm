@@ -1824,7 +1824,7 @@ func (e *Engine) detectConfigAndRunHygiene(now time.Time) []api.InsightFinding {
 		}
 		for _, m := range slices.Sorted(maps.Keys(ns.Info.ModelTopology)) {
 			topo := ns.Info.ModelTopology[m]
-			if !topo.Unknown {
+			if !topo.Unknown || topo.Source == "unconfigured" {
 				continue
 			}
 			out = append(out, api.InsightFinding{
@@ -1834,7 +1834,7 @@ func (e *Engine) detectConfigAndRunHygiene(now time.Time) []api.InsightFinding {
 				Summary:        fmt.Sprintf("node %s has unknown GPU topology for local model %q (source=%s); conservatively treated as exclusive", ns.ID, m, topo.Source),
 				SampleCoverage: "live node registration",
 				Caveat:         "Conservative mutual exclusion protects against VRAM OOM but may block safe parallel models on multi-GPU hosts.",
-				Recommendation: fmt.Sprintf("Declare gpu_slots (or gpu_unconstrained=true) under [node.model.%q] on %s, or align its local-model profile.", m, ns.ID),
+				Recommendation: fmt.Sprintf("Declare gpu_slots (or gpu_unconstrained=true) under [node.model.%q] on %s, or align its local inference profile.", m, ns.ID),
 				ConfigSource:   "node",
 				FollowUpStatus: "new",
 			})

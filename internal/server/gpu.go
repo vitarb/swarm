@@ -12,12 +12,12 @@ import (
 // modelsConflictGPU reports whether two distinct concrete selectors on the same
 // node share mutually exclusive GPU hardware according to info.ModelTopology.
 //
-// Rules match local-model/backend.py:
+// Rules:
 //   - Same model (m1 == m2) never conflicts with itself (bounded by ModelLimits).
 //   - Models absent from ModelTopology (cloud models, checks, unconfigured nodes)
 //     or marked Unconstrained never trigger GPU conflicts.
-//   - Wildcard ("all" / missing gpu_slots in local-model) conflicts with every
-//     other GPU-backed model on the node.
+//   - Wildcard ("all" / missing gpu_slots) conflicts with every other GPU-backed
+//     model on the node.
 //   - Unknown local topology is treated conservatively and conflicts with other
 //     GPU-backed models on the node.
 //   - Explicit slot sets conflict iff their intersection is non-empty.

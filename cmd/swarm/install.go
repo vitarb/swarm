@@ -38,8 +38,10 @@ func installCmd(c *cli, name string, args []string) int {
 	force := false
 	skillOnly := false
 	if name == "install" {
-		fs.BoolVar(&force, "force", false, "replace skill files that install did not write")
+		fs.BoolVar(&force, "force", false, "replace skill files or custom MCP entries that install did not write")
 		fs.BoolVar(&skillOnly, "skill-only", false, "only sync managed SKILL.md files (leave MCP, hooks, link, and service untouched)")
+	} else {
+		fs.BoolVar(&force, "force", false, "also remove custom MCP entries that install did not write")
 	}
 	if code, ok := c.parse(fs, args); !ok {
 		return code

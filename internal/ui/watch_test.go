@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/scaletest"
 )
 
@@ -173,5 +174,112 @@ func TestMonitorCancellationAndServerRestart(t *testing.T) {
 	}
 	if err := viewer.Monitor(quick, v.Run.ID, initial.Version, time.Second, new(Page)); err != nil || calls.Load() < 3 {
 		t.Fatalf("monitor failed to resume: %v, %d calls", err, calls.Load())
+	}
+}
+
+func TestMonitorSurvivesLeaderCancel(t *testing.T) {
+	v := scaletest.Scenario{Agents: 16}.View(0)
+	polling := make(chan struct{})
+	wake := make(chan struct{})
+	var calls atomic.Int32
+	var aborted atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		cp := *v
+		if n == 2 {
+			close(polling)
+			select {
+			case <-wake:
+				cp.Version++
+			case <-r.Context().Done():
+				aborted.Store(true)
+				return
+			}
+		}
+		reply(w, &cp)
+	}))
+	defer upstream.Close()
+	c, err := api.New(upstream.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{watches: make(map[model.RunID]*watch), c: c, o: Options{Now: time.Now}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ui/runs/{run}", h.run)
+	dashboard := httptest.NewServer(mux)
+	defer dashboard.Close()
+	viewer, err := api.New(dashboard.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var initial Page
+	if err := viewer.Monitor(t.Context(), v.Run.ID, 0, 0, &initial); err != nil {
+		t.Fatal(err)
+	}
+
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	defer cancelLeader()
+	leaderDone := make(chan error, 1)
+	go func() {
+		leaderDone <- viewer.Monitor(leaderCtx, v.Run.ID, initial.Version, 5*time.Second, new(Page))
+	}()
+	select {
+	case <-polling:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upstream poll did not start")
+	}
+
+	// Join two follower viewers on the same in-flight poll.
+	followerErrs := make(chan error, 2)
+	followerPages := make(chan Page, 2)
+	for range 2 {
+		go func() {
+			var p Page
+			err := viewer.Monitor(t.Context(), v.Run.ID, initial.Version, 5*time.Second, &p)
+			followerPages <- p
+			followerErrs <- err
+		}()
+	}
+	// Wait until both followers have registered on the shared flight.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		slot := h.watches[v.Run.ID]
+		ready := slot != nil && slot.inflight != nil && slot.inflight.waiters == 3
+		h.mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Cancel the leader viewer: upstream must stay alive for the two followers,
+	// and slot.current must remain intact.
+	cancelLeader()
+	if err := <-leaderDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("leader err = %v, want context.Canceled", err)
+	}
+	h.mu.Lock()
+	slot := h.watches[v.Run.ID]
+	if slot == nil || slot.current == nil || slot.inflight == nil || slot.inflight.waiters != 2 {
+		h.mu.Unlock()
+		t.Fatalf("slot corrupted after leader cancel: %+v", slot)
+	}
+	h.mu.Unlock()
+
+	close(wake)
+	for range 2 {
+		if err := <-followerErrs; err != nil {
+			t.Fatalf("follower err = %v", err)
+		}
+		if p := <-followerPages; p.Version != initial.Version+1 {
+			t.Fatalf("follower version = %d, want %d", p.Version, initial.Version+1)
+		}
+	}
+	if aborted.Load() {
+		t.Fatal("upstream poll was aborted when followers were still waiting")
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("upstream calls = %d, want 2", got)
 	}
 }

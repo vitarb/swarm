@@ -345,6 +345,19 @@ func TestStreamFinalization(t *testing.T) {
 			line(m{"type": "assistant", "message": m{"content": []any{m{"type": "text", "text": "Recovered text"}}}}) +
 				line(m{"type": "error", "error": m{"message": "Reconnecting... 1/5"}}) +
 				line(m{"type": "result", "is_error": false, "result": ""}), "Recovered text", nil},
+		{"claude top-level nested error before EOF fails incomplete", "claude",
+			line(m{"type": "assistant", "message": m{"content": []any{m{"type": "text", "text": "Partial answer"}}}}) +
+				line(m{"type": "error", "error": m{"message": "overloaded_error: capacity exceeded"}}),
+			"overloaded_error: capacity exceeded", ErrIncomplete},
+		{"claude top-level string error before EOF fails incomplete", "claude",
+			line(m{"type": "assistant", "message": m{"content": []any{m{"type": "text", "text": "Partial answer"}}}}) +
+				line(m{"type": "error", "message": "upstream stream reset"}),
+			"upstream stream reset", ErrIncomplete},
+		{"claude top-level error followed by error result stays failed", "claude",
+			line(m{"type": "assistant", "message": m{"content": []any{m{"type": "text", "text": "Partial answer"}}}}) +
+				line(m{"type": "error", "error": m{"message": "rate limit"}}) +
+				line(m{"type": "result", "is_error": true, "result": "rate limit exceeded"}),
+			"rate limit exceeded", ErrIncomplete},
 		{"codex transient error before turn.completed", "codex",
 			turnStarted + agentMsg("Codex completed answer") + line(m{"type": "error", "message": "Reconnecting... 1/5"}) + turnCompleted,
 			"Codex completed answer", nil},

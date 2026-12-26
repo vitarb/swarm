@@ -18,9 +18,34 @@ func (e *WorkerSelectionError) Error() string {
 	return e.Worker.Problem
 }
 
+// resolveWorkerWait resolves the worker choice, optionally waiting up to
+// startWait when choice.Waiting is true (auto mode with zero nodes registered
+// yet). Explicit configured defaults and genuinely empty remote fleets return
+// immediately.
+func (s *Session) resolveWorkerWait(ctx context.Context, req api.WorkerRequest, wait bool) (*api.WorkerChoice, error) {
+	deadline := time.Now().Add(startWait)
+	for {
+		choice, err := s.api.ResolveWorker(ctx, req)
+		if err != nil {
+			return nil, s.serverErr(err)
+		}
+		if !wait || choice.Harness != "" || !choice.Waiting || !time.Now().Before(deadline) {
+			return choice, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // Preflight happens before snapshotting or joining. The server still owns
 // the final selection and freezes it atomically with the first declaration.
-func (s *Session) workerForTasks(ctx context.Context, target runTarget, tasks []BatchTaskSpec, wait bool) (*api.WorkerChoice, error) {
+// When preview is true, explicit default harnesses are still validated and
+// waiting happens only if this session just auto-started a local server with
+// an embedded node.
+func (s *Session) workerForTasks(ctx context.Context, target runTarget, tasks []BatchTaskSpec, preview bool) (*api.WorkerChoice, error) {
 	if s.attempt != nil {
 		return nil, nil
 	}
@@ -28,7 +53,7 @@ func (s *Session) workerForTasks(ctx context.Context, target runTarget, tasks []
 	if target.view != nil {
 		spec = target.view.Run.Spec
 	}
-	if spec.Defaults.Harness != model.AutoHarness && wait {
+	if !preview && spec.Defaults.Harness != model.AutoHarness {
 		return nil, nil
 	}
 	req := api.WorkerRequest{Spec: spec, LeadHarness: s.LeadHarness()}
@@ -50,22 +75,13 @@ func (s *Session) workerForTasks(ctx context.Context, target runTarget, tasks []
 		req.Run = target.view.Run.ID
 		req.Spec = model.RunSpec{}
 	}
-	deadline := time.Now().Add(startWait)
-	for {
-		choice, err := s.api.ResolveWorker(ctx, req)
-		if err != nil {
-			return nil, s.serverErr(err)
-		}
-		if choice.Harness != "" {
-			return choice, nil
-		}
-		if !wait || !choice.Waiting || !time.Now().Before(deadline) {
-			return nil, &WorkerSelectionError{Worker: choice}
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
+	wait := !preview || s.waitEmbeddedNode()
+	choice, err := s.resolveWorkerWait(ctx, req, wait)
+	if err != nil {
+		return nil, err
 	}
+	if choice.Harness != "" {
+		return choice, nil
+	}
+	return nil, &WorkerSelectionError{Worker: choice}
 }

@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -20,9 +22,19 @@ import (
 const frameInterval = time.Second / 4
 
 type watch struct {
-	current *frame
-	busy    chan struct{}
-	refresh time.Time
+	current  *frame
+	refresh  time.Time
+	gen      uint64
+	inflight *pollFlight
+}
+
+type pollFlight struct {
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	canceled bool
+	result   *frame
+	err      error
 }
 
 type frame struct {
@@ -44,32 +56,121 @@ func (h *handler) nextFrame(ctx context.Context, id model.RunID, after uint64, w
 		prev := slot.current
 		delay := time.Until(slot.refresh)
 		left := time.Until(deadline)
-		if prev != nil && (slot.busy != nil || delay > 0) && (prev.version != after || left <= 0) {
+		if prev != nil && (slot.inflight != nil || delay > 0) && (prev.version != after || left <= 0) {
 			h.mu.Unlock()
 			return prev, nil
 		}
-		if done := slot.busy; done != nil {
-			h.mu.Unlock()
-			// A new viewer may join a long poll with a shorter deadline.
-			var timeout <-chan time.Time
-			if prev != nil {
-				timeout = time.After(left)
-			}
+		f := slot.inflight
+		if f != nil {
+			f.waiters++
+		} else {
+			flightCtx, cancel := context.WithCancel(context.Background())
+			f = &pollFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
+			slot.inflight = f
+			slot.gen++
+			h.startFlight(flightCtx, cancel, id, slot, f, prev, after, delay, deadline)
+		}
+		h.mu.Unlock()
+
+		var timer *time.Timer
+		var timeout <-chan time.Time
+		if prev != nil {
+			timer = time.NewTimer(max(0, left))
+			timeout = timer.C
+		}
+		var timedOut, ctxCanceled bool
+		select {
+		case <-ctx.Done():
+			ctxCanceled = true
+		case <-f.done:
+		case <-timeout:
+			timedOut = true
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+
+		h.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 && !f.canceled {
+			// If we left early (context cancel or shorter deadline) and no
+			// other viewers remain, detach and cancel the upstream poll.
 			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-done:
-			case <-timeout:
-				return prev, nil
+			case <-f.done:
+			default:
+				f.canceled = true
+				if slot.inflight == f {
+					slot.inflight = nil
+				}
+				slot.gen++
+				f.cancel()
+				h.scheduleEvictLocked(id, slot, slot.gen)
 			}
+		}
+		res, ferr := f.result, f.err
+		h.mu.Unlock()
+
+		if ctxCanceled {
+			return nil, ctx.Err()
+		}
+		if timedOut {
+			return prev, nil
+		}
+		if ferr != nil {
+			return nil, ferr
+		}
+		if prev == nil && res != nil && res.version == after && time.Now().Before(deadline) {
 			continue
 		}
-		slot.busy = make(chan struct{})
-		h.mu.Unlock()
+		return res, nil
+	}
+}
+
+func (h *handler) startFlight(flightCtx context.Context, cancel context.CancelFunc, id model.RunID, slot *watch, f *pollFlight, prev *frame, after uint64, delay time.Duration, deadline time.Time) {
+	go func() {
+		var next *frame
+		var err error
+		var started time.Time
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("ui watch panic: %v", r)
+			}
+			cancel()
+			h.mu.Lock()
+			f.result = next
+			f.err = err
+			if slot.inflight == f {
+				slot.inflight = nil
+			}
+			slot.gen++
+			if err == nil && next != nil {
+				slot.current = next
+				slot.refresh = started.Add(frameInterval)
+				h.scheduleEvictLocked(id, slot, slot.gen)
+			} else if err != nil && !errors.Is(err, context.Canceled) {
+				if h.watches[id] == slot && slot.inflight == nil {
+					delete(h.watches, id)
+				}
+			} else if slot.current != nil {
+				h.scheduleEvictLocked(id, slot, slot.gen)
+			} else if h.watches[id] == slot && slot.inflight == nil {
+				delete(h.watches, id)
+			}
+			close(f.done)
+			h.mu.Unlock()
+		}()
+
 		if delay > 0 {
-			select {
-			case <-ctx.Done():
-			case <-time.After(min(delay, left)):
+			left := time.Until(deadline)
+			if d := min(delay, left); d > 0 {
+				t := time.NewTimer(d)
+				select {
+				case <-flightCtx.Done():
+					t.Stop()
+					err = flightCtx.Err()
+					return
+				case <-t.C:
+				}
 			}
 		}
 		// On a cold cache, first learn the current version. A restarted server
@@ -78,42 +179,30 @@ func (h *handler) nextFrame(ctx context.Context, id model.RunID, after uint64, w
 		if prev != nil && prev.version == after {
 			poll = max(0, time.Until(deadline))
 		}
-		v, err := h.c.Run(ctx, id, after, poll)
-		started := time.Now()
-		var next *frame
-		if err == nil {
-			p := MonitorPage(v, h.o.Now())
-			var data []byte
-			data, err = json.Marshal(&p)
-			if err == nil {
-				next = &frame{version: p.Version, raw: data}
-			}
+		v, runErr := h.c.Run(flightCtx, id, after, poll)
+		started = time.Now()
+		if runErr != nil {
+			err = runErr
+			return
 		}
+		p := MonitorPage(v, h.o.Now())
+		data, mErr := json.Marshal(&p)
+		if mErr != nil {
+			err = mErr
+			return
+		}
+		next = &frame{version: p.Version, raw: data}
+	}()
+}
+
+func (h *handler) scheduleEvictLocked(id model.RunID, slot *watch, gen uint64) {
+	time.AfterFunc(2*time.Second, func() {
 		h.mu.Lock()
-		close(slot.busy)
-		slot.busy = nil
-		if err == nil {
-			slot.current = next
-			slot.refresh = started.Add(frameInterval)
-		} else {
+		defer h.mu.Unlock()
+		if h.watches[id] == slot && slot.gen == gen && slot.inflight == nil {
 			delete(h.watches, id)
 		}
-		h.mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		time.AfterFunc(2*time.Second, func() {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			if h.watches[id] == slot && slot.refresh == started.Add(frameInterval) && slot.busy == nil {
-				delete(h.watches, id)
-			}
-		})
-		if prev == nil && next.version == after && time.Now().Before(deadline) {
-			continue
-		}
-		return next, nil
-	}
+	})
 }
 
 // MonitorPage builds the shared wire representation for both monitors.

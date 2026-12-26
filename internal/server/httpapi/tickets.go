@@ -30,10 +30,10 @@ const (
 	maxTicketTTLSeconds     = 24 * 3600
 	maxTicketUses           = 100
 
-	uiTicketTTL       = 60 * time.Second
-	uiSessionTTL      = 24 * time.Hour
-	maxUITickets      = 256
-	maxUISessions     = 256
+	uiTicketTTL   = 60 * time.Second
+	uiSessionTTL  = 24 * time.Hour
+	maxUITickets  = 256
+	maxUISessions = 256
 )
 
 type joinTicket struct {

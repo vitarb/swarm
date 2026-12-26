@@ -41,7 +41,7 @@ func runLeaseAcquire(c *cli, args []string) int {
 	fs.IntVar(&req.Slots, "slots", 0, "number of model scheduling slots to reserve (>= 1)")
 	fs.BoolVar(&req.ExclusiveNode, "exclusive-node", false, "acquire an atomic idle-node maintenance lock (no model/slots)")
 	fs.StringVar(&runID, "run", "", "optional open run id to bind immediately")
-	fs.StringVar(&req.Holder, "holder", "", "descriptive holder label (e.g. benchmark, local-model)")
+	fs.StringVar(&req.Holder, "holder", "", "descriptive holder label (e.g. benchmark, model-swap)")
 	fs.StringVar(&req.Reason, "reason", "", "reason for reserving capacity")
 	fs.StringVar(&ttlStr, "ttl", "300s", "reservation TTL duration (e.g. 180s, 5m; 10s..1h)")
 	if _, code, ok := c.parseMixed(fs, args, 0, 0); !ok {

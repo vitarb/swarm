@@ -305,13 +305,17 @@ func TestClaudeRefresh(t *testing.T) {
 			t.Errorf("stub ran %d times", n)
 		}
 	})
-	t.Run("failed refresh refuses", func(t *testing.T) {
+	t.Run("failed refresh refuses with bounded scrubbed stderr", func(t *testing.T) {
 		e, _, _ := refreshEnv(t, time.Now().Add(30*time.Second), 1)
-		// The stub fails without having refreshed anything.
+		// The stub fails without having refreshed anything, emitting stderr
+		// containing a token that must be scrubbed.
 		script := filepath.Join(e.home, "pkg", "cli.js")
-		writeFile(t, script, "#!/bin/sh\nexit 1\n", 0o755)
+		writeFile(t, script, "#!/bin/sh\necho 'oauth endpoint 401 fake-access-1' >&2\nexit 1\n", 0o755)
 		_, err := claude{}.Prepare(context.Background(), e.request("opus", "", time.Hour))
-		mustErr(t, err, "Claude Code login expires in", "run `claude` once to refresh it")
+		mustErr(t, err, "Claude Code login expires in", "run `claude` once to refresh it", "oauth endpoint 401 [REDACTED]")
+		if err != nil && strings.Contains(err.Error(), "fake-access-1") {
+			t.Fatalf("refresh error leaked access token: %v", err)
+		}
 	})
 	t.Run("skipped when another process refreshed under the lock", func(t *testing.T) {
 		e, cfg, runs := refreshEnv(t, time.Now().Add(100*time.Second), 0)

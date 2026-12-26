@@ -90,7 +90,7 @@ type Server struct {
 	bundleUploads    int
 	lastBundleUpload time.Time
 
-	commitRefMu sync.RWMutex // serializes Release in prune against Keep/PutBundle without holding pinMu
+	commitRefMu sync.RWMutex   // serializes Release in prune against Keep/PutBundle without holding pinMu
 	gc          sync.WaitGroup // object store collections started by prune
 	gcMu        sync.Mutex     // one at a time
 
