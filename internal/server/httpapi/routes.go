@@ -29,10 +29,11 @@ func (s *Server) mux() http.Handler {
 		api.RouteBinary:           {s.binaryRoute, policyBinary},
 		api.RouteJoinTicketCreate: {s.createJoinTicket, policyAdminOnly},
 		api.RouteJoin:             {s.join, policyTicketOnly},
+		api.RouteUITicketCreate:   {s.createUITicket, policyAdminOnly},
 
 		api.RouteNodeRegister: {s.register, policyNodeOrAdmin},
 		api.RouteNodePoll:     {s.poll, policyNodeOrAdmin},
-		api.RouteNodes:        {s.nodes, policyNodeOrAdmin},
+		api.RouteNodes:        {s.nodes, policyUIOrNodeOrAdmin},
 		api.RouteNodeDrain:    {s.drain, policyNodeOrAdmin},
 		api.RouteNodeLeave:    {s.leave, policyNodeOrAdmin},
 		api.RouteNodeRevoke:   {s.revokeNode, policyAdminOnly},
@@ -40,11 +41,11 @@ func (s *Server) mux() http.Handler {
 		api.RouteRecords:         {s.records, policyNodeOrAdmin},
 		api.RouteAttemptLiveDiff: {s.submitLiveDiff, policyNodeOrAdmin},
 		api.RouteLogPut:          {s.putLog, policyNodeOrAdmin},
-		api.RouteLogGet:          {s.getLog, policyAttemptOrAdmin},
+		api.RouteLogGet:          {s.getLog, policyUIOrAttemptOrAdmin},
 
 		api.RouteArtifactPut:  {s.putArtifact, policyNodeOrAdmin},
-		api.RouteArtifactGet:  {s.getArtifact, policyNodeOrAdmin},
-		api.RouteArtifactHead: {s.getArtifact, policyNodeOrAdmin}, // ServeContent answers HEAD without a body
+		api.RouteArtifactGet:  {s.getArtifact, policyUIOrNodeOrAdmin},
+		api.RouteArtifactHead: {s.getArtifact, policyUIOrNodeOrAdmin}, // ServeContent answers HEAD without a body
 
 		api.RouteGitHave:     {s.gitHave, policyNodeOrAdmin},
 		api.RouteGitAncestry: {s.gitAncestry, policyNodeOrAdmin},
@@ -56,8 +57,8 @@ func (s *Server) mux() http.Handler {
 		api.RouteRuns:          {s.runs, policyAdminOnly},
 		api.RouteRun:           {s.run, policyAttemptOrAdmin},
 		api.RouteRunEvents:     {s.runEvents, policyAttemptOrAdmin},
-		api.RouteRunTitle:      {s.runTitle, policyAdminOnly},
-		api.RouteRunSummary:    {s.runSummary, policyAdminOnly},
+		api.RouteRunTitle:      {s.runTitle, policyUIOrAdmin},
+		api.RouteRunSummary:    {s.runSummary, policyUIOrAdmin},
 		api.RouteRunClose:      {s.closeRun, policyAdminOnly},
 		api.RouteMemberJoin:    {s.joinMember, policyAdminOnly},
 		api.RouteMemberLeave:   {s.leaveMember, policyAdminOnly},
@@ -97,7 +98,7 @@ func (s *Server) mux() http.Handler {
 		mux.Handle(rt.Pattern(), h)
 	}
 	mux.HandleFunc("GET /{$}", s.root)
-	mux.Handle("GET /ui/", s.withAuth(policyAdminOnly, s.uiRoute))
+	mux.Handle("GET /ui/", s.withAuth(policyUIOrAdmin, s.uiRoute))
 	return mux
 }
 

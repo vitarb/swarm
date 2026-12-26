@@ -1557,3 +1557,13 @@ func stringStateCounts(in map[model.TaskState]int) map[string]int {
 	}
 	return out
 }
+
+// CreateUITicket mints a short-lived, single-use dashboard sign-in ticket so
+// `swarm ui` never exposes the permanent cluster master token in URLs or argv.
+func (s *Session) CreateUITicket(ctx context.Context) (*api.UITicketResponse, error) {
+	t, err := s.api.CreateUITicket(ctx)
+	if err != nil {
+		return nil, s.serverErr(err)
+	}
+	return t, nil
+}

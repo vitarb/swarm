@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"os"
 
 	"github.com/vitarb/swarm/internal/model"
 )
@@ -20,19 +21,25 @@ type Applied struct {
 
 // Apply merges a result into the user's checkout: the checkout as it is now
 // (a SnapshotCheckout, so local edits and earlier applies are kept) and the
-// result's tree are merged 3-way against the run base's tree. It is all or
-// nothing: any conflict, including a write that would replace something
-// the snapshot did not see (an ignored or special file, a directory in the
-// way), returns a *ConflictError and writes nothing. Changes land as
-// ordinary working-tree changes; the index, HEAD, refs and config are
-// never touched. Check the approved digest with VerifyPatch first.
+// result's tree are merged 3-way against the run base's tree. Merge conflicts
+// and preflight checks run before any destination path is modified and return
+// a *ConflictError without writing. If a filesystem error happens after
+// publication starts, Apply returns a *PartialWriteError naming every mutated
+// destination path. Changes land as ordinary working-tree changes; the index,
+// HEAD, refs and config are never touched. Check the approved digest with
+// VerifyPatch first.
 func (s *Store) Apply(ctx context.Context, checkout string, base, result model.GitHash, opts ApplyOptions) (Applied, error) {
 	ours, set, err := s.snapshotCheckout(ctx, checkout, nil, nil, false)
 	if err != nil {
 		return Applied{}, err
 	}
 	defer s.dropHold(ours)
-	plan, err := s.planMerge(ctx, checkout, ours, set, ours.Tree, base, result, true)
+	dirRoot, err := os.OpenRoot(checkout)
+	if err != nil {
+		return Applied{}, err
+	}
+	defer dirRoot.Close()
+	plan, err := s.planMerge(ctx, dirRoot, ours, set, ours.Tree, base, result, true)
 	if err != nil {
 		return Applied{}, err
 	}
@@ -40,17 +47,20 @@ func (s *Store) Apply(ctx context.Context, checkout string, base, result model.G
 	if opts.DryRun {
 		return a, nil
 	}
-	return a, s.write(ctx, plan)
+	if err := s.write(ctx, dirRoot, plan); err != nil {
+		return Applied{}, err
+	}
+	return a, nil
 }
 
 // ApplyPreview simulates sequential applies to one checkout. Only a clean
 // merge advances its tree. The caller must close the preview after the batch.
 type ApplyPreview struct {
-	store *Store
-	root  string
-	disk  Snapshot
-	files *fileset
-	tree  model.GitHash
+	store  *Store
+	rootFS *os.Root
+	disk   Snapshot
+	files  *fileset
+	tree   model.GitHash
 }
 
 func (s *Store) BeginPreview(ctx context.Context, checkout string) (*ApplyPreview, error) {
@@ -58,15 +68,24 @@ func (s *Store) BeginPreview(ctx context.Context, checkout string) (*ApplyPrevie
 	if err != nil {
 		return nil, err
 	}
-	return &ApplyPreview{store: s, root: checkout, disk: disk, files: files, tree: disk.Tree}, nil
+	rootFS, err := os.OpenRoot(checkout)
+	if err != nil {
+		s.dropHold(disk)
+		return nil, err
+	}
+	return &ApplyPreview{store: s, rootFS: rootFS, disk: disk, files: files, tree: disk.Tree}, nil
 }
 
 func (p *ApplyPreview) Close() {
+	if p.rootFS != nil {
+		p.rootFS.Close()
+		p.rootFS = nil
+	}
 	p.store.dropHold(p.disk)
 }
 
 func (p *ApplyPreview) Apply(ctx context.Context, base, result model.GitHash) (Applied, error) {
-	plan, err := p.store.planMerge(ctx, p.root, p.disk, p.files, p.tree, base, result, true)
+	plan, err := p.store.planMerge(ctx, p.rootFS, p.disk, p.files, p.tree, base, result, true)
 	if err != nil {
 		return Applied{}, err
 	}

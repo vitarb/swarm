@@ -71,6 +71,11 @@ func (c *Client) CreateJoinTicket(ctx context.Context, req JoinTicketRequest) (*
 	return fetch[JoinTicketResponse](ctx, c, RouteJoinTicketCreate, RouteJoinTicketCreate.Expand(), nil, 0, req)
 }
 
+// CreateUITicket mints a short-lived, single-use dashboard sign-in ticket.
+func (c *Client) CreateUITicket(ctx context.Context) (*UITicketResponse, error) {
+	return fetch[UITicketResponse](ctx, c, RouteUITicketCreate, RouteUITicketCreate.Expand(), nil, 0, nil)
+}
+
 // Join exchanges the client's bearer join ticket for a scoped per-node token.
 func (c *Client) Join(ctx context.Context, req JoinRequest) (*JoinResponse, error) {
 	return fetch[JoinResponse](ctx, c, RouteJoin, RouteJoin.Expand(), nil, 0, req)

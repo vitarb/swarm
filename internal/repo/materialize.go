@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -70,7 +71,12 @@ func (s *Store) Checkout(ctx context.Context, commit model.GitHash, dir string, 
 	if err != nil {
 		return err
 	}
-	if err := s.writeEntries(ctx, dir, ents, false); err != nil {
+	dirRoot, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer dirRoot.Close()
+	if err := s.writeEntriesRoot(ctx, dirRoot, ents); err != nil {
 		return err
 	}
 	if opts.LocalGit {
@@ -97,11 +103,54 @@ func (s *Store) listTree(ctx context.Context, treeish string) ([]treeEntry, erro
 	return ents, nil
 }
 
-// writeEntries writes blobs into root, streaming their contents from one
-// `git cat-file --batch`. With replace, each entry is written to a temporary
-// name in its directory and renamed over whatever file, symlink or empty
-// directory is there; otherwise the paths must be free.
-func (s *Store) writeEntries(ctx context.Context, root string, ents []treeEntry, replace bool) error {
+// writeEntriesRoot writes blobs directly into an empty rooted directory,
+// streaming their contents from one `git cat-file --batch`.
+func (s *Store) writeEntriesRoot(ctx context.Context, dirRoot *os.Root, ents []treeEntry) error {
+	return s.streamBlobs(ctx, ents, func(i int, e treeEntry, r io.Reader, size int64) error {
+		if !safePath(e.path) {
+			return fmt.Errorf("repo: refusing tree path %q", e.path)
+		}
+		if err := mkdirAllNoSymlink(dirRoot, path.Dir(e.path), e.path); err != nil {
+			return err
+		}
+		return createEntryRoot(dirRoot, e.path, e, r, size)
+	})
+}
+
+// stageEntriesRoot streams all blobs from one `git cat-file --batch` into a
+// private root-anchored staging directory and validates cmd.Wait() before any
+// destination path is mutated. Returns stageDir and the staged paths (1:1 with
+// ents) for ownership-aware cleanup.
+func (s *Store) stageEntriesRoot(ctx context.Context, dirRoot *os.Root, ents []treeEntry) (string, []string, error) {
+	stageDir := ".swarm-stage-" + randomHex()
+	if err := dirRoot.Mkdir(stageDir, 0o700); err != nil {
+		return "", nil, err
+	}
+	staged := make([]string, len(ents))
+	err := s.streamBlobs(ctx, ents, func(i int, e treeEntry, r io.Reader, size int64) error {
+		if !safePath(e.path) {
+			return fmt.Errorf("repo: refusing tree path %q", e.path)
+		}
+		dst := path.Join(stageDir, fmt.Sprintf("%06d", i))
+		staged[i] = dst
+		return createEntryRoot(dirRoot, dst, e, r, size)
+	})
+	return stageDir, staged, err
+}
+
+func cleanupStageRoot(dirRoot *os.Root, stageDir string, staged []string) {
+	for _, p := range staged {
+		if p != "" {
+			_ = dirRoot.Remove(p)
+		}
+	}
+	_ = dirRoot.Remove(stageDir)
+}
+
+func (s *Store) streamBlobs(ctx context.Context, ents []treeEntry, writeFn func(i int, e treeEntry, r io.Reader, size int64) error) error {
+	if len(ents) == 0 {
+		return nil
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pr, pw := io.Pipe()
@@ -125,8 +174,8 @@ func (s *Store) writeEntries(ctx context.Context, root string, ents []treeEntry,
 		pw.CloseWithError(bw.Flush())
 	}()
 	br := bufio.NewReaderSize(stdout, 256<<10)
-	for _, e := range ents {
-		if err = readEntry(br, root, e, replace); err != nil {
+	for i, e := range ents {
+		if err = readBlobEntry(br, i, e, writeFn); err != nil {
 			break
 		}
 	}
@@ -142,8 +191,7 @@ func (s *Store) writeEntries(ctx context.Context, root string, ents []treeEntry,
 	return nil
 }
 
-// readEntry reads one cat-file response and writes it at e.path.
-func readEntry(br *bufio.Reader, root string, e treeEntry, replace bool) error {
+func readBlobEntry(br *bufio.Reader, i int, e treeEntry, writeFn func(i int, e treeEntry, r io.Reader, size int64) error) error {
 	header, err := br.ReadString('\n')
 	if err != nil {
 		return fmt.Errorf("repo: reading blob %s: %w", e.oid, err)
@@ -156,57 +204,27 @@ func readEntry(br *bufio.Reader, root string, e treeEntry, replace bool) error {
 	if err != nil {
 		return err
 	}
-	if err := writeEntry(root, e, io.LimitReader(br, size), size, replace); err != nil {
+	if err := writeFn(i, e, io.LimitReader(br, size), size); err != nil {
 		return err
 	}
 	_, err = br.Discard(1) // the newline after the content
 	return err
 }
 
-// writeEntry creates one file or symlink, creating parent directories.
-func writeEntry(root string, e treeEntry, r io.Reader, size int64, replace bool) error {
-	if !safePath(e.path) {
-		return fmt.Errorf("repo: refusing tree path %q", e.path)
-	}
-	full := filepath.Join(root, e.path)
-	if err := os.MkdirAll(filepath.Dir(full), 0o777); err != nil {
-		return err
-	}
-	dst := full
-	if replace {
-		dst = filepath.Join(filepath.Dir(full), ".swarm-write-"+randomHex())
-	}
-	if err := createEntry(dst, e, r, size); err != nil {
-		os.Remove(dst)
-		return err
-	}
-	if !replace {
-		return nil
-	}
-	if info, err := os.Lstat(full); err == nil && info.IsDir() {
-		os.Remove(full) // an empty directory the plan found in the way
-	}
-	if err := os.Rename(dst, full); err != nil {
-		os.Remove(dst)
-		return err
-	}
-	return nil
-}
-
-// createEntry creates a new file or symlink at p with e's mode.
-func createEntry(p string, e treeEntry, r io.Reader, size int64) error {
+// createEntryRoot creates a new file or symlink at rel inside dirRoot with e's mode.
+func createEntryRoot(dirRoot *os.Root, rel string, e treeEntry, r io.Reader, size int64) error {
 	if e.mode == "120000" {
 		target, err := io.ReadAll(r)
 		if err != nil {
 			return err
 		}
-		return os.Symlink(string(target), p)
+		return dirRoot.Symlink(string(target), rel)
 	}
 	perm := fs.FileMode(0o666)
 	if e.mode == "100755" {
 		perm = 0o777
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	f, err := dirRoot.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}

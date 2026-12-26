@@ -90,8 +90,9 @@ type Server struct {
 	bundleUploads    int
 	lastBundleUpload time.Time
 
-	gc   sync.WaitGroup // object store collections started by prune
-	gcMu sync.Mutex     // one at a time
+	commitRefMu sync.RWMutex // serializes Release in prune against Keep/PutBundle without holding pinMu
+	gc          sync.WaitGroup // object store collections started by prune
+	gcMu        sync.Mutex     // one at a time
 
 	quit      chan struct{} // closed by Close: ends streams and log waits
 	closeOnce sync.Once
@@ -321,12 +322,41 @@ func (s *Server) pinBundleUpload() func() {
 	}
 }
 
+// keepCommits re-establishes refs/swarm/keep/<c> for any valid commit already
+// present in s.objects so commits released by an earlier retention cycle stay
+// protected from git gc when reused by a new run/task/record without a fresh
+// bundle upload. Callers must hold a commit pin (s.pinCommit) across this call
+// and the subsequent Engine write.
+func (s *Server) keepCommits(ctx context.Context, commits ...model.GitHash) error {
+	if s.objects == nil {
+		return nil
+	}
+	var valid []model.GitHash
+	for _, c := range commits {
+		if c.Valid() {
+			valid = append(valid, c)
+		}
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	s.commitRefMu.RLock()
+	defer s.commitRefMu.RUnlock()
+	have, err := s.objects.Has(ctx, valid...)
+	if err != nil || len(have) == 0 {
+		return err
+	}
+	return s.objects.Keep(ctx, have...)
+}
+
 // prune is the engine's retention hook: it rechecks references and inflight
 // upload pins before removing files or releasing commits, then reclaims space.
 func (s *Server) prune(p server.Pruned) {
 	for _, a := range p.Attempts {
 		s.logs.remove(a)
 	}
+
+	s.commitRefMu.Lock()
 	arts, commits := s.eng.FilterUnreferenced(p.Artifacts, p.Commits)
 	now := s.now()
 
@@ -374,6 +404,10 @@ func (s *Server) prune(p server.Pruned) {
 		if err := s.objects.Release(context.Background(), releaseCommits...); err != nil {
 			s.log.Warn("prune commits", "err", err)
 		}
+	}
+	s.commitRefMu.Unlock()
+
+	if len(releaseCommits) > 0 {
 		// A collection can take seconds on a large store; the engine called
 		// this hook and must not wait for it.
 		s.gc.Go(func() {

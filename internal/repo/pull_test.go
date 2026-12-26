@@ -74,4 +74,103 @@ func TestPull(t *testing.T) {
 			t.Error("conflicting pull wrote other.txt")
 		}
 	})
+
+	t.Run("TOCTOU symlink swap cannot escape workspace root", func(t *testing.T) {
+		outside := t.TempDir()
+		secret := filepath.Join(outside, "victim.txt")
+		if err := os.WriteFile(secret, []byte("original\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ws2 := checkout(t, s, base, false)
+		child2 := task(t, s, base, func(dir string) {
+			writeFiles(t, dir, map[string]string{"sub/victim.txt": "pwned\n"})
+		})
+		writeFiles(t, ws2, map[string]string{"sub/keep.txt": "ok\n"})
+		w2 := Workspace{Dir: ws2, Start: base}
+
+		// Simulate a concurrent worker replacing ws2/sub with a symlink to
+		// outside right after planMerge/staging completes and before rename.
+		prev := writeTestHook
+		writeTestHook = func(stage, rel string) error {
+			if stage == "before-write" {
+				if err := os.RemoveAll(filepath.Join(ws2, "sub")); err != nil {
+					return err
+				}
+				return os.Symlink(outside, filepath.Join(ws2, "sub"))
+			}
+			return nil
+		}
+		defer func() { writeTestHook = prev }()
+
+		_, err := s.Pull(ctx, w2, base, child2.Commit)
+		if err == nil {
+			t.Fatal("expected symlink-swap Pull to fail")
+		}
+		if got := readFile(t, secret); got != "original\n" {
+			t.Fatalf("host file outside workspace was overwritten: got %q", got)
+		}
+	})
+
+	t.Run("mid-write failure returns PartialWriteError with mutated paths", func(t *testing.T) {
+		ws3 := checkout(t, s, base, false)
+		child3 := task(t, s, base, func(dir string) {
+			os.Remove(filepath.Join(dir, "c.txt"))
+			writeFiles(t, dir, map[string]string{
+				"a.txt": "updated-a\n",
+				"z.txt": "added-z\n",
+			})
+		})
+		w3 := Workspace{Dir: ws3, Start: base}
+
+		prev := writeTestHook
+		writeTestHook = func(stage, rel string) error {
+			if stage == "before-rename" && rel == "z.txt" {
+				return errors.New("injected disk error")
+			}
+			return nil
+		}
+		defer func() { writeTestHook = prev }()
+
+		applied, err := s.Pull(ctx, w3, base, child3.Commit)
+		var pwe *PartialWriteError
+		if !errors.As(err, &pwe) {
+			t.Fatalf("expected *PartialWriteError, got %T: %v", err, err)
+		}
+		if len(applied.Paths) != 0 {
+			t.Fatalf("failed Pull returned non-empty Applied: %+v", applied)
+		}
+		if want := []string{"a.txt", "c.txt"}; !slices.Equal(pwe.Paths, want) {
+			t.Fatalf("PartialWriteError.Paths = %v, want %v", pwe.Paths, want)
+		}
+		// Ensure private stage directory was cleaned up even on mid-write failure.
+		ents, _ := os.ReadDir(ws3)
+		for _, e := range ents {
+			if len(e.Name()) > 12 && e.Name()[:13] == ".swarm-stage-" {
+				t.Fatalf("leftover stage dir %q", e.Name())
+			}
+		}
+	})
+
+	t.Run("failure before first mutation is not a PartialWriteError", func(t *testing.T) {
+		ws4 := checkout(t, s, base, false)
+		child4 := task(t, s, base, edit(t, map[string]string{"a.txt": "new\n"}))
+		w4 := Workspace{Dir: ws4, Start: base}
+		prev := writeTestHook
+		writeTestHook = func(stage, rel string) error {
+			if stage == "before-write" {
+				return errors.New("injected pre-write failure")
+			}
+			return nil
+		}
+		defer func() { writeTestHook = prev }()
+
+		_, err := s.Pull(ctx, w4, base, child4.Commit)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		var pwe *PartialWriteError
+		if errors.As(err, &pwe) {
+			t.Fatalf("unexpected PartialWriteError before any mutation: %v", pwe)
+		}
+	})
 }

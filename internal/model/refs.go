@@ -41,6 +41,13 @@ func EventRefs(events []Event) ([]Digest, []GitHash) {
 			refs.spec(&b.Spec)
 		case *TaskUpdated:
 			refs.spec(&b.Spec)
+		case *AttemptCreated:
+			for _, in := range b.From {
+				refs.add(in.Patch)
+			}
+			for _, in := range b.Ref {
+				refs.add(in.Patch)
+			}
 		case *AttemptFinished:
 			refs.result(b)
 		case *MessagePosted:

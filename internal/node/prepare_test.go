@@ -37,7 +37,10 @@ func TestPrepareBindDeps(t *testing.T) {
 	if err := a.create(); err != nil {
 		t.Fatal(err)
 	}
-	d := a.deps()
+	d, err := a.deps()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(d.excludes, []string{".venv", "node_modules", "target"}) || d.env["VIRTUAL_ENV"] != "/workspace/.venv" {
 		t.Fatalf("deps %+v", d)
 	}
@@ -62,8 +65,23 @@ func TestPrepareBindDeps(t *testing.T) {
 
 	// Another node runs the task without the bind.
 	n.id = "n2"
-	if d := a.deps(); len(d.binds) != 0 {
-		t.Fatalf("binds on a node that is not the origin: %+v", d.binds)
+	if d, err := a.deps(); err != nil || len(d.binds) != 0 {
+		t.Fatalf("binds on a node that is not the origin: %+v err=%v", d.binds, err)
+	}
+
+	// Symlinked bind_dir escaping origin must be rejected.
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(origin, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	n.id = "n1"
+	aEsc := n.newAttempt(api.Assignment{
+		Run: "r-1", Attempt: "r-1-2",
+		Task:      as.Task,
+		Workspace: model.Workspace{Deps: model.DepsBind, BindDirs: []string{"escape"}, Origin: &model.Origin{Node: "n1", Path: origin}},
+	})
+	if _, err := aEsc.deps(); err == nil || !strings.Contains(err.Error(), "outside the repository root") {
+		t.Fatalf("expected outside-root error for symlinked bind_dir, got %v", err)
 	}
 }
 
@@ -116,7 +134,11 @@ func TestPrepareIsolateCachesOmitsHostCacheMounts(t *testing.T) {
 		if err := a.create(); err != nil {
 			t.Fatal(err)
 		}
-		job, _, err := a.prepare(context.Background(), a.deps())
+		d, err := a.deps()
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, _, err := a.prepare(context.Background(), d)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +202,11 @@ func TestPrepareRunBuildCacheAndPrune(t *testing.T) {
 	if err := a.create(); err != nil {
 		t.Fatal(err)
 	}
-	job, _, err := a.prepare(context.Background(), a.deps())
+	dRun, err := a.deps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := a.prepare(context.Background(), dRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +242,11 @@ func TestPrepareRunBuildCacheAndPrune(t *testing.T) {
 	if err := aOff.create(); err != nil {
 		t.Fatal(err)
 	}
-	jobOff, _, err := aOff.prepare(context.Background(), aOff.deps())
+	dOff, err := aOff.deps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobOff, _, err := aOff.prepare(context.Background(), dOff)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +309,11 @@ func TestPrepareLoopbackPorts(t *testing.T) {
 	if err := a.create(); err != nil {
 		t.Fatal(err)
 	}
-	job, _, err := a.prepare(context.Background(), a.deps())
+	dRun, err := a.deps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := a.prepare(context.Background(), dRun)
 	if err != nil {
 		t.Fatal(err)
 	}

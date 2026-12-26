@@ -146,13 +146,9 @@ func scrubMessageRequest(r *http.Request, sc *scrub.Scrubber) error {
 	rewritten := raw
 	var payload map[string]any
 	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &payload) == nil {
-		if body, ok := payload["body"].(string); ok && body != "" {
-			if clean := sc.Scrub(body); clean != body {
-				payload["body"] = clean
-				if b, err := json.Marshal(payload); err == nil {
-					rewritten = b
-				}
-			}
+		scrubbed := sc.Value(payload)
+		if b, err := json.Marshal(scrubbed); err == nil {
+			rewritten = b
 		}
 	}
 	r.Body = io.NopCloser(bytes.NewReader(rewritten))

@@ -38,7 +38,10 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	if err := d.Create(); err != nil {
 		return runtime.Unit{}, err
 	}
-	deps := a.deps()
+	deps, err := a.deps()
+	if err != nil {
+		return runtime.Unit{}, err
+	}
 
 	store, client := a.n.objects, a.n.client
 	fetch := func(c model.GitHash, what string) error {
@@ -69,7 +72,6 @@ func (a *attempt) materialize(ctx context.Context) (runtime.Unit, error) {
 	var start model.GitHash
 	var demoted []demotedInput
 	var demotedIDs []model.TaskID
-	var err error
 	if as.Task.FromConflict == "ref" && len(results) > 1 {
 		var skipped []repo.ConflictError
 		start, skipped, err = store.StartCommitPartial(ctx, as.Base.Commit, results...)
@@ -705,22 +707,37 @@ type deps struct {
 	setup    string // run before the worker, in its sandbox
 }
 
-func (a *attempt) deps() deps {
+func (a *attempt) deps() (deps, error) {
 	ws := a.asg.Workspace
 	var d deps
 	switch ws.Deps {
 	case model.DepsBind:
 		if ws.Origin == nil || ws.Origin.Node != a.n.id {
 			a.log.Warn("deps = bind, but this node does not hold the origin checkout; running without dependency directories")
-			return d
+			return d, nil
+		}
+		originReal, err := filepath.EvalSymlinks(ws.Origin.Path)
+		if err != nil {
+			return d, fmt.Errorf("resolving workspace origin %q: %w", ws.Origin.Path, err)
 		}
 		for _, name := range ws.BindDirs {
+			if name == "" || name == "." || name == ".." || name == ".git" || strings.ContainsAny(name, "/\\\x00") {
+				return d, fmt.Errorf("workspace.bind_dirs entry %q must be a single top-level directory name", name)
+			}
 			d.excludes = append(d.excludes, name)
 			src := filepath.Join(ws.Origin.Path, name)
 			if !exists(src) {
 				continue
 			}
-			d.binds = append(d.binds, runtime.Bind{Source: src, Target: path.Join(runtime.SandboxWorkspace, name)})
+			srcReal, err := filepath.EvalSymlinks(src)
+			if err != nil {
+				return d, fmt.Errorf("resolving bind_dir %q: %w", name, err)
+			}
+			rel, err := filepath.Rel(originReal, srcReal)
+			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return d, fmt.Errorf("workspace.bind_dirs entry %q resolves outside the repository root", name)
+			}
+			d.binds = append(d.binds, runtime.Bind{Source: srcReal, Target: path.Join(runtime.SandboxWorkspace, name)})
 			if name == ".venv" {
 				d.env = map[string]string{"VIRTUAL_ENV": path.Join(runtime.SandboxWorkspace, ".venv")}
 			}
@@ -730,7 +747,7 @@ func (a *attempt) deps() deps {
 			d.setup = ws.Setup.Command
 		}
 	}
-	return d
+	return d, nil
 }
 
 // conflictManifest is written to /inputs/_conflicts/manifest.json when one or

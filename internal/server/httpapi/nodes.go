@@ -172,6 +172,7 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var patchCommits []model.GitHash
 	for _, rec := range req.Records {
 		if f := rec.Finished; f != nil {
 			if f.Result != "" {
@@ -180,6 +181,7 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request) {
 			if f.Patch != nil {
 				defer s.pinArtifact(f.Patch.Digest)()
 				defer s.pinCommit(f.Patch.Commit)()
+				patchCommits = append(patchCommits, f.Patch.Commit)
 			}
 			if f.Check != nil && f.Check.Log != "" {
 				defer s.pinArtifact(f.Check.Log)()
@@ -188,6 +190,10 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request) {
 				defer s.pinArtifact(pf.Digest)()
 			}
 		}
+	}
+	if err := s.keepCommits(r.Context(), patchCommits...); err != nil {
+		s.fail(w, r, err)
+		return
 	}
 	resp, err := s.eng.Records(aid, req)
 	if err != nil {

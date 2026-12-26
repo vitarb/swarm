@@ -126,6 +126,11 @@ func (w *Workspace) validate() error {
 	default:
 		return invalid("workspace.deps %q is not one of none, bind, setup", w.Deps)
 	}
+	for _, dir := range w.BindDirs {
+		if dir == "" || dir == "." || dir == ".." || dir == ".git" || strings.ContainsAny(dir, "/\\\x00") {
+			return invalid("workspace.bind_dirs entry %q must be a single top-level directory name", dir)
+		}
+	}
 	return nil
 }
 

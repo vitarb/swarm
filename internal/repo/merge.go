@@ -22,6 +22,20 @@ func (e *ConflictError) Error() string {
 	return fmt.Sprintf("repo: merging %s conflicts in %s", e.Commit, strings.Join(e.Paths, ", "))
 }
 
+// PartialWriteError reports that an I/O or filesystem error stopped a write
+// after one or more destination paths had already been modified on disk.
+type PartialWriteError struct {
+	Paths []string // sorted unique paths modified before failure
+	Err   error
+}
+
+func (e *PartialWriteError) Error() string {
+	return fmt.Sprintf("repo: write failed after modifying %d path(s) (%s): %v",
+		len(e.Paths), strings.Join(e.Paths, ", "), e.Err)
+}
+
+func (e *PartialWriteError) Unwrap() error { return e.Err }
+
 // StartCommit returns the commit a task starts from. With no results it is
 // base; with one, that result exactly; with several, the results merged in
 // order using each pair's nearest common ancestor in the commit graph (falling

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -158,6 +159,21 @@ func (s *Store) trees(ctx context.Context, commits ...model.GitHash) ([]model.Gi
 		trees[i] = model.GitHash(t)
 	}
 	return trees, nil
+}
+
+// Keep protects commits from gc by creating refs/swarm/keep/<commit>.
+// Duplicate hashes are collapsed; invalid hashes return an error.
+func (s *Store) Keep(ctx context.Context, commits ...model.GitHash) error {
+	if len(commits) == 0 {
+		return nil
+	}
+	if err := validHashes(commits...); err != nil {
+		return err
+	}
+	uniq := slices.Clone(commits)
+	slices.Sort(uniq)
+	uniq = slices.Compact(uniq)
+	return s.keep(ctx, uniq...)
 }
 
 // keep protects commits from gc.

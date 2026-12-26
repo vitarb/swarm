@@ -111,26 +111,115 @@ func TestRemoteCallsNeedToken(t *testing.T) {
 		t.Fatalf("remote call with the token: %v", err)
 	}
 
-	if resp := request(t, e, "/?token=wrong", nil); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("wrong token link: %s", resp.Status)
+	if resp := request(t, e, "/?ticket=wrong", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong ticket link: %s", resp.Status)
 	}
 	if resp := request(t, e, "/", nil); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("remote dashboard without token: %s", resp.Status)
+		t.Fatalf("remote dashboard without cookie: %s", resp.Status)
 	}
-	resp := request(t, e, "/?token="+testToken, nil)
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" || len(resp.Cookies()) != 1 {
-		t.Fatalf("token link: %s %v", resp.Status, resp.Header)
+	// Browser Accept: text/html on unauthenticated GET / gets an HTML guidance page.
+	if resp := request(t, e, "/", map[string]string{"Accept": "text/html"}); resp.StatusCode != http.StatusUnauthorized ||
+		!strings.Contains(resp.Header.Get("Content-Type"), "text/html") ||
+		resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("HTML 401: %s %v", resp.Status, resp.Header)
+	}
+	ut, err := e.lead.CreateUITicket(e.ctx)
+	if err != nil {
+		t.Fatalf("CreateUITicket: %v", err)
+	}
+	resp := request(t, e, "/?ticket="+ut.Ticket, nil)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" || len(resp.Cookies()) != 1 ||
+		resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("ticket link: %s %v", resp.Status, resp.Header)
+	}
+	if resp.Cookies()[0].Name != cookieUI || resp.Cookies()[0].Value == testToken {
+		t.Fatalf("UI cookie must be scoped session, not master token: %+v", resp.Cookies()[0])
+	}
+	// Single-use ticket cannot be replayed.
+	if replay := request(t, e, "/?ticket="+ut.Ticket, nil); replay.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("replayed UI ticket: %s, want 401", replay.Status)
 	}
 	cookie := map[string]string{"Cookie": resp.Cookies()[0].String()}
 	if resp := request(t, e, "/", cookie); resp.StatusCode != http.StatusOK {
 		t.Fatalf("dashboard with cookie: %s", resp.Status)
 	}
-	if resp := request(t, e, "/v1/runs", cookie); resp.StatusCode != http.StatusOK {
-		t.Fatalf("API with cookie: %s", resp.Status)
+	if resp := request(t, e, "/v1/nodes", cookie); resp.StatusCode != http.StatusOK {
+		t.Fatalf("dashboard nodes with cookie: %s", resp.Status)
+	}
+	// UI session cookie is strictly confined to dashboard routes — admin API is forbidden.
+	if resp := request(t, e, "/v1/runs", cookie); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("admin /v1/runs with UI cookie: %s, want 403", resp.Status)
+	}
+
+	// Cross-port/same-site CSRF with a valid UI cookie must be blocked on both GET and POST.
+	host := strings.TrimPrefix(e.hs.URL, "http://")
+	if resp := request(t, e, "/v1/nodes", map[string]string{"Cookie": cookie["Cookie"], "Origin": "http://127.0.0.1:3000"}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-port Origin GET with UI cookie: %s, want 403", resp.Status)
+	}
+	run := e.createRun()
+	postWith := func(path string, hdr map[string]string, body string) *http.Response {
+		req, _ := http.NewRequest("POST", e.hs.URL+path, strings.NewReader(body))
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, r.Body)
+		r.Body.Close()
+		return r
+	}
+	// Missing Origin/Sec-Fetch-Site on cookie mutation is refused.
+	if r := postWith(api.RouteRunTitle.Expand(string(run)), cookie, ""); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("cookie POST without Origin: %s, want 403", r.Status)
+	}
+	// Cross-port same-site Sec-Fetch-Site is refused even on allowed UI route.
+	if r := postWith(api.RouteRunTitle.Expand(string(run)), map[string]string{
+		"Cookie": cookie["Cookie"], "Origin": "http://127.0.0.1:3000", "Sec-Fetch-Site": "same-site",
+	}, ""); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-port cookie POST: %s, want 403", r.Status)
+	}
+	// Same-origin UI cookie POST to /title is allowed (empty body).
+	if r := postWith(api.RouteRunTitle.Expand(string(run)), map[string]string{
+		"Cookie": cookie["Cookie"], "Origin": "http://" + host, "Sec-Fetch-Site": "same-origin",
+	}, ""); r.StatusCode != http.StatusOK && r.StatusCode != http.StatusNoContent && r.StatusCode != http.StatusConflict {
+		t.Fatalf("same-origin UI POST /title: %s", r.Status)
+	}
+	// UI cookie cannot call admin mutation POST /v1/runs even same-origin.
+	if r := postWith(api.RouteRunCreate.Expand(), map[string]string{
+		"Cookie": cookie["Cookie"], "Origin": "http://" + host, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json",
+	}, "{}"); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("UI cookie POST /v1/runs: %s, want 403", r.Status)
+	}
+	// Non-JSON text/plain body is rejected by decode() even with operator token.
+	if r := postWith(api.RouteRunCreate.Expand(), map[string]string{
+		"Authorization": "Bearer " + testToken, "Content-Type": "text/plain",
+	}, "{}"); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("text/plain POST /v1/runs: %s, want 400", r.Status)
+	}
+	// RouteInsightsAck is registered and callable by operator, forbidden for UI cookie.
+	if _, err := e.lead.AckAlerts(e.ctx, api.AckAlertsRequest{All: true}); err != nil {
+		t.Fatalf("operator AckAlerts: %v", err)
+	}
+	if r := postWith(api.RouteInsightsAck.Expand(), map[string]string{
+		"Cookie": cookie["Cookie"], "Origin": "http://" + host, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json",
+	}, `{"ids":["test-alert"]}`); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("UI cookie POST /v1/insights/ack: %s, want 403", r.Status)
+	}
+	// Reverse-proxy HTTPS with X-Forwarded-Host + matching Origin works with UI cookie.
+	if resp := request(t, e, "/v1/nodes", map[string]string{
+		"Cookie":            cookie["Cookie"],
+		"X-Forwarded-Proto": "https",
+		"X-Forwarded-Host":  "swarm.example.com",
+		"Origin":            "https://swarm.example.com",
+	}); resp.StatusCode != http.StatusOK {
+		t.Fatalf("proxied UI cookie GET /v1/nodes: %s, want 200", resp.Status)
 	}
 
 	e.srv.token = "" // no token configured: nothing from elsewhere gets in
-	_, err := e.client("").Runs(e.ctx, "")
+	_, err = e.client("").Runs(e.ctx, "")
 	mustCode(t, err, api.CodeUnauthorized)
 }
 

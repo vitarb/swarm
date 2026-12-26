@@ -986,11 +986,12 @@ type ApplyBatchItem struct {
 
 // ApplyBatchIssue identifies a skipped conflict or the patch that stopped a batch.
 type ApplyBatchIssue struct {
-	ID      string       `json:"id"`
-	SHA     string       `json:"sha,omitempty"`
-	Reason  string       `json:"reason"`
-	Paths   []string     `json:"paths,omitempty"`
-	Written *ApplyResult `json:"written,omitempty"` // patch landed but receipt failed
+	ID           string       `json:"id"`
+	SHA          string       `json:"sha,omitempty"`
+	Reason       string       `json:"reason"`
+	Paths        []string     `json:"paths,omitempty"`
+	Written      *ApplyResult `json:"written,omitempty"`       // complete patch landed, receipt failed
+	PartialPaths []string     `json:"partial_paths,omitempty"` // incomplete mid-write mutations on disk
 }
 
 // ApplyBatchResult summarizes a multi-patch apply pass.

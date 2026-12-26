@@ -26,6 +26,7 @@ const tokenChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 type pattern struct {
 	re   *regexp.Regexp
 	repl string // a regexp.Expand template
+	fn   func(string) string
 	// prev and next stand in for a negative lookbehind (?<![prev]) and
 	// lookahead (?![next]), which RE2 lacks: bytes that must not touch a
 	// match. Empty when the pattern needs no lookaround.
@@ -54,6 +55,7 @@ var patterns = []pattern{
 	token("npm-token", `npm_[A-Za-z0-9]{20,}`),
 	token("pypi-token", `pypi-[A-Za-z0-9_-]{24,}`),
 	token("hf-token", `hf_[A-Za-z0-9]{20,}`),
+	token("swarm-token", `sw[njus]_[A-Za-z0-9_-]{32,}`),
 	{
 		re:   regexp.MustCompile(`(?:AKIA|ASIA)[0-9A-Z]{16}`),
 		repl: "[REDACTED:aws-access-key]",
@@ -71,7 +73,10 @@ var patterns = []pattern{
 	token("jwt", `eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
 	plain(`(?i)((?:Authorization\s*:\s*(?:Bearer|Basic)|x-api-key\s*:\s*)\s*)([A-Za-z0-9._~+/=-]{12,})`,
 		"${1}[REDACTED:auth]"),
-	plain(`(?i)((?:Set-)?Cookie\s*:\s*[^\r\n=;]+=)([^\r\n;\s]{12,})`, "${1}[REDACTED:cookie]"),
+	{
+		re: regexp.MustCompile(`(?i)(?:Set-)?Cookie\s*:\s*[^\r\n]+`),
+		fn: scrubCookieHeader,
+	},
 	plain(`\b((?:postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?|amqp|https?)://[^/\s:@]+:)([^/\s@]{6,})(@)`,
 		"${1}[REDACTED:url-secret]${3}"),
 	plain(`(?i)(['"]?\b[A-Z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET_KEY|CLIENT_SECRET|API_TOKEN|AUTH_TOKEN|ACCESS_TOKEN|`+
@@ -81,6 +86,9 @@ var patterns = []pattern{
 
 // replace is re.sub for one pattern.
 func (p *pattern) replace(s string) string {
+	if p.fn != nil {
+		return p.re.ReplaceAllStringFunc(s, p.fn)
+	}
 	if p.prev == "" {
 		return p.re.ReplaceAllString(s, p.repl)
 	}
@@ -111,4 +119,33 @@ func (p *pattern) replace(s string) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+var cookiePairRe = regexp.MustCompile(`([^\r\n=;]+=)([^\r\n;\s]{12,})`)
+
+// scrubCookieHeader redacts cookie values >= 12 non-space chars in Cookie and
+// Set-Cookie headers. For Set-Cookie, only the first name=value pair is
+// redacted (leaving attributes like Path/Expires/Domain intact); for Cookie,
+// every semicolon-separated pair is redacted so multi-cookie headers cannot
+// leak a session cookie after a short leading cookie.
+func scrubCookieHeader(m string) string {
+	colon := strings.IndexByte(m, ':')
+	if colon < 0 {
+		return m
+	}
+	prefix, rest := m[:colon+1], m[colon+1:]
+	isSetCookie := strings.HasPrefix(strings.ToLower(strings.TrimSpace(prefix)), "set-cookie")
+	parts := strings.Split(rest, ";")
+	for i, part := range parts {
+		if isSetCookie && i > 0 {
+			break
+		}
+		if eq := strings.IndexByte(part, '='); eq >= 0 {
+			val := part[eq+1:]
+			if len(val) >= 12 && !strings.ContainsAny(val, " \t\r\n") {
+				parts[i] = part[:eq+1] + "[REDACTED:cookie]"
+			}
+		}
+	}
+	return prefix + strings.Join(parts, ";")
 }

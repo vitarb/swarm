@@ -77,6 +77,9 @@ func (s *Server) putBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.pinBundleUpload()()
+	s.commitRefMu.RLock()
+	defer s.commitRefMu.RUnlock()
+	r.Body = http.MaxBytesReader(w, r.Body, maxBundle)
 	if err := (repo.Serve{Store: s.objects}).PutBundle(r.Context(), r.Body); err != nil {
 		// What arrived is at fault far more often than the store.
 		s.fail(w, r, invalid("%v", err))

@@ -36,24 +36,24 @@ func runUI(c *cli, args []string) int {
 	}
 	// Opening a session is what finds the server, starts a local one and
 	// explains what to do when a remote one does not answer.
-	_, _, done, err := c.lead(&leadFlags{})
+	ctx, sess, done, err := c.lead(&leadFlags{})
 	if err != nil {
 		return c.fail(err)
 	}
-	done()
-	token := ""
+	defer done()
+	ticket := ""
 	if !loopbackURL(cfg.Client.Server) || cfg.Server.RequireAuth {
-		data, err := os.ReadFile(cfg.TokenFile())
+		resp, err := sess.CreateUITicket(ctx)
 		if err != nil {
-			return c.fail(fmt.Errorf("the dashboard needs the server's operator token: %w", err))
+			return c.fail(fmt.Errorf("minting dashboard sign-in ticket: %w", err))
 		}
-		token = strings.TrimSpace(string(data))
-		if strings.HasPrefix(token, "swn_") {
-			return c.fail(fmt.Errorf("token file %s holds a scoped worker token, not the server's operator token; open the dashboard from the server machine or copy its operator token", cfg.TokenFile()))
-		}
+		ticket = resp.Ticket
 	}
-	addr := dashboardURL(cfg.Client.Server, token)
+	addr := dashboardURL(cfg.Client.Server, ticket)
 	fmt.Fprintln(c.stdout, addr)
+	if *noOpen && ticket != "" {
+		fmt.Fprintln(c.stderr, "note: link is single-use and expires in 60s")
+	}
 	if !*noOpen && (c.env("DISPLAY") != "" || c.env("WAYLAND_DISPLAY") != "") {
 		if err := openBrowser(addr); err != nil {
 			fmt.Fprintln(c.stderr, "swarm: could not open a browser:", err)
@@ -62,11 +62,12 @@ func runUI(c *cli, args []string) int {
 	return exitOK
 }
 
-// dashboardURL is the server's root page, with the token when there is one.
-func dashboardURL(server, token string) string {
+// dashboardURL is the server's root page, with a short-lived single-use ticket
+// when authentication is required.
+func dashboardURL(server, ticket string) string {
 	u := strings.TrimSuffix(server, "/") + "/"
-	if token != "" {
-		u += "?token=" + url.QueryEscape(token)
+	if ticket != "" {
+		u += "?ticket=" + url.QueryEscape(ticket)
 	}
 	return u
 }

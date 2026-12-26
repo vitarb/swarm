@@ -484,7 +484,7 @@ func TestUIRefusesScopedWorkerToken(t *testing.T) {
 	if code != exitError || !strings.Contains(out, "scoped worker token") {
 		t.Fatalf("swarm ui with worker token: exit %d:\n%s", code, out)
 	}
-	if strings.Contains(out, "swn_worker_only_secret") || strings.Contains(out, "?token=") {
+	if strings.Contains(out, "swn_worker_only_secret") || strings.Contains(out, "?ticket=") || strings.Contains(out, "?token=") {
 		t.Fatalf("swarm ui leaked scoped token into URL/output:\n%s", out)
 	}
 }

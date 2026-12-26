@@ -17,8 +17,8 @@ func TestRoutesRegisterTogether(t *testing.T) {
 		seen[r] = true
 		mux.HandleFunc(r.Pattern(), func(http.ResponseWriter, *http.Request) {})
 	}
-	if len(Routes) != 50 {
-		t.Errorf("%d routes, want 50", len(Routes))
+	if len(Routes) != 52 {
+		t.Errorf("%d routes, want 52", len(Routes))
 	}
 }
 

@@ -64,7 +64,10 @@ var (
 	// `RequestTTY force` would otherwise corrupt binary stdin and echo the
 	// join ticket back through the tty.
 	sshExec = func(ctx context.Context, target, remoteCmd string, stdin io.Reader, stdout, stderr io.Writer) error {
-		cmd := exec.CommandContext(ctx, "ssh", "-T", target, remoteCmd)
+		if target == "" || strings.HasPrefix(target, "-") || strings.ContainsAny(target, " \t\r\n\x00") {
+			return fmt.Errorf("invalid SSH target %q", target)
+		}
+		cmd := exec.CommandContext(ctx, "ssh", "-T", "--", target, remoteCmd)
 		cmd.Stdin = stdin
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr

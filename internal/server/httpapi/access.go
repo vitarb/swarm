@@ -16,15 +16,18 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 )
 
-// cookieToken carries the token for the dashboard on another machine, whose
-// browser cannot give an Authorization header.
-const cookieToken = "swarm_token"
+// cookieUI carries a scoped, revocable browser dashboard session token.
+// It is never the cluster master token and never grants admin write routes.
+const cookieUI = "swarm_ui"
 
 type authPolicy int
 
 const (
 	policyPublic authPolicy = iota
 	policyAdminOnly
+	policyUIOrAdmin
+	policyUIOrNodeOrAdmin
+	policyUIOrAttemptOrAdmin
 	policyNodeOrAdmin
 	policyAttemptOrAdmin
 	policyBinary
@@ -35,6 +38,7 @@ type principalKind int
 
 const (
 	principalAdmin principalKind = iota
+	principalUI
 	principalNode
 	principalTicket
 )
@@ -99,11 +103,73 @@ func isHTTPS(r *http.Request) bool {
 	return false
 }
 
+func forwardedHost(r *http.Request) string {
+	if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+		first, _, _ := strings.Cut(xfh, ",")
+		return strings.TrimSpace(first)
+	}
+	for _, fwd := range r.Header.Values("Forwarded") {
+		for _, elem := range strings.Split(fwd, ",") {
+			for _, param := range strings.Split(elem, ";") {
+				k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+				if ok && strings.EqualFold(strings.TrimSpace(k), "host") {
+					return strings.Trim(strings.TrimSpace(v), `"`)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func originMatchesRequest(origin string, r *http.Request) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, r.Host) {
+		return true
+	}
+	if isProxied(r) {
+		if fh := forwardedHost(r); fh != "" && strings.EqualFold(u.Host, fh) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkBrowserOrigin validates Origin and Fetch Metadata headers to block
+// cross-origin and same-site cross-port/subdomain CSRF on cookie-authenticated
+// and unauthenticated loopback requests.
+func checkBrowserOrigin(r *http.Request, requireSameOriginOnMutation bool) *api.Error {
+	origin := r.Header.Get("Origin")
+	sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	sfm := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode")))
+	mutating := r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+
+	if origin != "" && !originMatchesRequest(origin, r) {
+		return apiErr(api.CodeForbidden, "cross-site request refused: origin %q is not this server %q", origin, r.Host)
+	}
+	if sfs != "" {
+		if mutating {
+			if sfs != "same-origin" {
+				return apiErr(api.CodeForbidden, "cross-site mutation refused: Sec-Fetch-Site %q", sfs)
+			}
+		} else if sfs == "cross-site" && sfm != "navigate" {
+			return apiErr(api.CodeForbidden, "cross-site request refused: Sec-Fetch-Site %q", sfs)
+		}
+	}
+	if mutating && requireSameOriginOnMutation && origin == "" && sfs != "same-origin" {
+		return apiErr(api.CodeForbidden, "cross-site mutation refused: missing same-origin header")
+	}
+	return nil
+}
+
 // withAuth authenticates the request and enforces policy before running h.
 func (s *Server) withAuth(policy authPolicy, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, err := s.authenticate(r, policy)
 		if err != nil {
+			s.clearStaleUICookie(w, r, err)
 			s.fail(w, r, err)
 			return
 		}
@@ -113,6 +179,23 @@ func (s *Server) withAuth(policy authPolicy, h http.HandlerFunc) http.HandlerFun
 		}
 		r = r.WithContext(context.WithValue(r.Context(), principalCtxKey{}, p))
 		h(w, r)
+	}
+}
+
+func (s *Server) clearStaleUICookie(w http.ResponseWriter, r *http.Request, err *api.Error) {
+	if err == nil || err.Code != api.CodeUnauthorized {
+		return
+	}
+	if c, cerr := r.Cookie(cookieUI); cerr == nil && c.Value != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     cookieUI,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   isHTTPS(r),
+			SameSite: http.SameSiteStrictMode,
+		})
 	}
 }
 
@@ -129,8 +212,17 @@ func (s *Server) authenticate(r *http.Request, policy authPolicy) (authPrincipal
 			return s.classifyToken(tok, policy)
 		}
 	}
-	if c, err := r.Cookie(cookieToken); err == nil && c.Value != "" {
-		return s.classifyToken(c.Value, policy)
+	if c, err := r.Cookie(cookieUI); err == nil && c.Value != "" {
+		if s.auth == nil || !s.auth.validUISession(c.Value) {
+			return authPrincipal{}, apiErr(api.CodeUnauthorized, "dashboard session expired or invalid: open the dashboard again with `swarm ui`")
+		}
+		if oerr := checkBrowserOrigin(r, true); oerr != nil {
+			return authPrincipal{}, oerr
+		}
+		if !isProxied(r) && !s.ownHost(r) {
+			return authPrincipal{}, apiErr(api.CodeForbidden, "cross-site request refused: host %q does not name this machine", r.Host)
+		}
+		return authPrincipal{kind: principalUI}, nil
 	}
 	if policy == policyTicketOnly {
 		return authPrincipal{}, apiErr(api.CodeUnauthorized, "join requires a valid join ticket")
@@ -145,10 +237,8 @@ func (s *Server) authenticate(r *http.Request, policy authPolicy) (authPrincipal
 		return authPrincipal{}, apiErr(api.CodeUnauthorized, "a call from another machine needs the server's token: "+
 			"copy the token file `swarm server` created in its state directory to this machine")
 	}
-	if o := r.Header.Get("Origin"); o != "" {
-		if u, err := url.Parse(o); err != nil || !strings.EqualFold(u.Host, r.Host) {
-			return authPrincipal{}, apiErr(api.CodeForbidden, "cross-site request refused: origin %q is not this server %q", o, r.Host)
-		}
+	if oerr := checkBrowserOrigin(r, false); oerr != nil {
+		return authPrincipal{}, oerr
 	}
 	if !s.ownHost(r) {
 		return authPrincipal{}, apiErr(api.CodeForbidden, "cross-site request refused: host %q does not name this machine", r.Host)
@@ -183,11 +273,53 @@ func (s *Server) authorizePolicy(r *http.Request, p authPrincipal, policy authPo
 			return apiErr(api.CodeForbidden, "this route requires operator credentials")
 		}
 		return nil
-	case policyBinary:
+	case policyUIOrAdmin:
+		if (p.kind != principalAdmin && p.kind != principalUI) || caller(r).Attempt != "" {
+			return apiErr(api.CodeForbidden, "this route requires dashboard or operator credentials")
+		}
 		return nil
-	case policyNodeOrAdmin:
+	case policyUIOrNodeOrAdmin:
 		if p.kind == principalTicket {
 			return apiErr(api.CodeForbidden, "join ticket cannot access this route")
+		}
+		if p.kind == principalUI {
+			if caller(r).Attempt != "" {
+				return apiErr(api.CodeForbidden, "a dashboard session cannot impersonate an attempt")
+			}
+			return nil
+		}
+		if p.kind == principalNode {
+			if a := caller(r).Attempt; a != "" {
+				return s.eng.CheckAttemptNode(a, p.node, true)
+			}
+		}
+		return nil
+	case policyUIOrAttemptOrAdmin:
+		if p.kind == principalAdmin {
+			return nil
+		}
+		if p.kind == principalUI {
+			if caller(r).Attempt != "" {
+				return apiErr(api.CodeForbidden, "a dashboard session cannot impersonate an attempt")
+			}
+			return nil
+		}
+		if p.kind == principalNode {
+			a := caller(r).Attempt
+			if a == "" {
+				return apiErr(api.CodeForbidden, "a node token cannot call this route without an active attempt")
+			}
+			return s.eng.CheckAttemptNode(a, p.node, true)
+		}
+		return apiErr(api.CodeForbidden, "join ticket cannot access this route")
+	case policyBinary:
+		if p.kind == principalUI {
+			return apiErr(api.CodeForbidden, "a dashboard session cannot download server binaries")
+		}
+		return nil
+	case policyNodeOrAdmin:
+		if p.kind == principalTicket || p.kind == principalUI {
+			return apiErr(api.CodeForbidden, "credential cannot access this route")
 		}
 		if p.kind == principalNode {
 			if a := caller(r).Attempt; a != "" {
@@ -206,7 +338,7 @@ func (s *Server) authorizePolicy(r *http.Request, p authPrincipal, policy authPo
 			}
 			return s.eng.CheckAttemptNode(a, p.node, true)
 		}
-		return apiErr(api.CodeForbidden, "join ticket cannot access this route")
+		return apiErr(api.CodeForbidden, "credential cannot access this route")
 	}
 	return nil
 }
@@ -250,22 +382,34 @@ func (s *Server) match(token string) bool {
 	return s.token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) == 1
 }
 
-// root is the dashboard's address. A local browser is served directly; for
-// another machine `swarm ui` opens /?token=…, which sets the cookie and
-// redirects to a clean URL.
+// root is the dashboard's address. A local browser is served directly when
+// loopback auth is enabled; for authenticated or remote access, `swarm ui`
+// mints a short-lived single-use ticket (`/?ticket=swu_...`), which the server
+// exchanges for a scoped UI session cookie and redirects to a clean URL.
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 	if caller(r).Attempt != "" {
 		s.fail(w, r, apiErr(api.CodeForbidden, "an agent cannot open the dashboard"))
 		return
 	}
-	if t := r.URL.Query().Get("token"); t != "" {
-		if !s.match(t) {
-			s.fail(w, r, apiErr(api.CodeUnauthorized, "wrong token"))
+	if t := r.URL.Query().Get("ticket"); t != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if s.auth == nil {
+			s.fail(w, r, apiErr(api.CodeUnauthorized, "dashboard sign-in tickets are unavailable"))
+			return
+		}
+		sess, ok, err := s.auth.redeemUITicket(t)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !ok {
+			s.fail(w, r, apiErr(api.CodeUnauthorized, "invalid, expired, or already-used dashboard ticket; run `swarm ui` for a new link"))
 			return
 		}
 		http.SetCookie(w, &http.Cookie{
-			Name:     cookieToken,
-			Value:    t,
+			Name:     cookieUI,
+			Value:    sess,
 			Path:     "/",
 			HttpOnly: true,
 			Secure:   isHTTPS(r),
@@ -274,12 +418,17 @@ func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	p, err := s.authenticate(r, policyAdminOnly)
+	p, err := s.authenticate(r, policyUIOrAdmin)
 	if err != nil {
+		s.clearStaleUICookie(w, r, err)
+		if err.Code == api.CodeUnauthorized && wantsHTML(r) {
+			writeUnauthorizedHTML(w, err.Message)
+			return
+		}
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.authorizePolicy(r, p, policyAdminOnly); err != nil {
+	if err := s.authorizePolicy(r, p, policyUIOrAdmin); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -289,6 +438,24 @@ func (s *Server) root(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	io.WriteString(w, "<!doctype html><title>swarm</title><p>swarm server "+html.EscapeString(s.version)+" (no dashboard in this process).</p>\n")
+}
+
+func wantsHTML(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+}
+
+func writeUnauthorizedHTML(w http.ResponseWriter, msg string) {
+	hd := w.Header()
+	hd.Set("Content-Type", "text/html; charset=utf-8")
+	hd.Set("Cache-Control", "no-store")
+	hd.Set("Referrer-Policy", "no-referrer")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.WriteHeader(http.StatusUnauthorized)
+	io.WriteString(w, "<!doctype html><meta charset=\"utf-8\"><title>swarm — sign in required</title>"+
+		"<style>body{font:15px/1.5 system-ui,sans-serif;background:#111;color:#e5e5e5;max-width:560px;margin:10vh auto;padding:0 20px}code{background:#222;padding:2px 6px;border-radius:4px}</style>"+
+		"<h1>Dashboard authentication required</h1><p>"+html.EscapeString(msg)+"</p>"+
+		"<p>Run <code>swarm ui</code> from an authorized terminal to open a fresh dashboard session.</p>\n")
 }
 
 // SetUI gives the server its dashboard: h serves GET / and everything under
