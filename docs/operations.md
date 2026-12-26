@@ -124,9 +124,9 @@ The CLI and the Lead tools operate on the same runs. Use `swarm status` to find 
 
 Additional CLI-only operator and workflow commands:
 
-- **Diagnostics & configuration:** `swarm doctor`, `swarm stats`, `swarm insights`, `swarm alerts ack`, `swarm config show`, `swarm config reload`, `swarm events [--receipts --follow]`
+- **Diagnostics & configuration:** `swarm doctor`, `swarm runs --stats`, `swarm insights`, `swarm alerts ack`, `swarm config show`, `swarm config reload`, `swarm events [--receipts --follow]`
 - **Monitors & host management:** `swarm top`, `swarm ui`, `swarm nodes`, `swarm node join` / `leave`, `swarm lease`, `swarm login agy`, `swarm server` / `swarm server stop`
-- **Messages & worker helpers:** `swarm messages`, `swarm note`, `swarm handoff`, `swarm pull`, `swarm ask` (inside sandboxes)
+- **Messages & worker helpers:** `swarm messages`, `swarm note`, `swarm inspect ID handoff`, `swarm pull`, `swarm ask` (inside sandboxes)
 
 ### Sharing a run
 
