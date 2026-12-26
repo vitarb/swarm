@@ -25,7 +25,7 @@ func TestPlacementsPersistenceCompactionAndMetaProtection(t *testing.T) {
 		t.Fatalf("Delete(_placements) = %v, want ErrNotFound", err)
 	}
 
-	payload := []byte(`{"attempt":"r1-1","run":"r1","node":"anton","reason":"ready_primary"}`)
+	payload := []byte(`{"attempt":"r1-1","run":"r1","node":"node-a","reason":"ready_primary"}`)
 	if err := s.SavePlacement("r1-1", payload); err != nil {
 		t.Fatal(err)
 	}

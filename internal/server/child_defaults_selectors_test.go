@@ -12,10 +12,10 @@ func TestChildDefaultsServerInheritanceAndParentImmutability(t *testing.T) {
 	h := newHarness(t)
 	info := piNodeInfo(1, 6)
 	info.Harnesses["codex"] = api.HarnessStatus{Installed: true, Ready: true}
-	n := h.node("anton", info)
+	n := h.node("node-a", info)
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 8},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
+		{Model: "local-mid/coder-32b", State: api.ModelReady, Slots: 8},
 	}
 	n.poll()
 
@@ -106,20 +106,20 @@ func TestCanonicalSelectorResolutionAndAmbiguityRejection(t *testing.T) {
 		Installed: true,
 		Ready:     true,
 		Models: []string{
-			"mistral5-local/mistral5-nano",
-			"deepseek-local/deepseek-v4",
+			"local-fast/fast-small",
+			"local-large/coder-large",
 			"deepseek-api/deepseek-v4",
 		},
 		Aliases: map[string]string{
-			"mistral": "mistral5-local/mistral5-nano",
+			"mistral": "local-fast/fast-small",
 		},
 	}
 	info.Harnesses["codex"] = api.HarnessStatus{Installed: true, Ready: true} // empty Models list
-	info.ModelLimits = map[string]int{"mistral5-local/mistral5-nano": 4}
-	n := h.node("anton", info)
+	info.ModelLimits = map[string]int{"local-fast/fast-small": 4}
+	n := h.node("node-a", info)
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16},
-		{Model: "deepseek-local/deepseek-v4", State: api.ModelReady, Slots: 2},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
+		{Model: "local-large/coder-large", State: api.ModelReady, Slots: 2},
 	}
 	n.poll()
 
@@ -128,12 +128,12 @@ func TestCanonicalSelectorResolutionAndAmbiguityRejection(t *testing.T) {
 	run := h.run(spec)
 	h.declare(run, Caller{}, piTask("t-bare", "mistral5-nano"))
 	asgs := n.poll().Assignments
-	if len(asgs) != 1 || asgs[0].Task.Model != "mistral5-local/mistral5-nano" {
+	if len(asgs) != 1 || asgs[0].Task.Model != "local-fast/fast-small" {
 		t.Fatalf("unique bare suffix was not canonicalized on dispatch: %+v", asgs)
 	}
 	att := h.view(run).Run.Tasks["t-bare"].Current()
-	if att.Model != "mistral5-local/mistral5-nano" {
-		t.Fatalf("AttemptPlaced.Model = %q, want mistral5-local/mistral5-nano", att.Model)
+	if att.Model != "local-fast/fast-small" {
+		t.Fatalf("AttemptPlaced.Model = %q, want local-fast/fast-small", att.Model)
 	}
 
 	// 2. Ambiguous bare suffix ("deepseek-v4" matches both local and api) is rejected cleanly.
@@ -144,12 +144,12 @@ func TestCanonicalSelectorResolutionAndAmbiguityRejection(t *testing.T) {
 
 	// 3. Lease resolution rejects ambiguous bare suffix and rejects unadvertised cloud garbage.
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "deepseek-v4", Slots: 1, TTLSeconds: 60,
+		Node: "node-a", Model: "deepseek-v4", Slots: 1, TTLSeconds: 60,
 	}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("expected ambiguity error on lease, got: %v", err)
 	}
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "nonexistent-garbage-model", Slots: 1, TTLSeconds: 60,
+		Node: "node-a", Model: "nonexistent-garbage-model", Slots: 1, TTLSeconds: 60,
 	}); err == nil {
 		t.Fatalf("expected rejection for unadvertised lease model")
 	}

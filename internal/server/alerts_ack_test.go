@@ -18,7 +18,7 @@ func TestAckAlertsPersistsAndResurfacesOnNewEvidence(t *testing.T) {
 	addTimeout := func(run model.RunID, att model.AttemptID, ago time.Duration) {
 		e.obs.upsert(&attemptObs{
 			key: obsKey{run: run, attempt: att}, seq: 1,
-			finishedAt: now.Add(-ago), node: "anton", harness: "pi", model: "local/qwen",
+			finishedAt: now.Add(-ago), node: "node-a", harness: "pi", model: "local/qwen",
 			stage: "fix", workloadClass: "impl", timeoutClass: "medium",
 			outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 600,
 		})
@@ -77,7 +77,7 @@ func TestAckAlertsPersistsAndResurfacesOnNewEvidence(t *testing.T) {
 	// New timeout increments EvidenceAttempts -> alert automatically re-surfaces!
 	e2.obs.upsert(&attemptObs{
 		key: obsKey{run: "r2", attempt: "r2-1"}, seq: 1,
-		finishedAt: now.Add(-1 * time.Hour), node: "anton", harness: "pi", model: "local/qwen",
+		finishedAt: now.Add(-1 * time.Hour), node: "node-a", harness: "pi", model: "local/qwen",
 		stage: "fix", workloadClass: "impl", timeoutClass: "medium",
 		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 600,
 	})

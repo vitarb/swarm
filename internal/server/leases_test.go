@@ -15,15 +15,15 @@ func piNodeInfo(epoch uint64, limit int) api.NodeInfo {
 	info.Harnesses["pi"] = api.HarnessStatus{
 		Installed: true,
 		Ready:     true,
-		Models:    []string{"mistral5-local/mistral5-nano", "qwen4-local/qwen4-35b-mxfp8"},
+		Models:    []string{"local-fast/fast-small", "local-mid/coder-32b"},
 		Aliases: map[string]string{
-			"mistral": "mistral5-local/mistral5-nano",
-			"qwen4":   "qwen4-local/qwen4-35b-mxfp8",
+			"mistral": "local-fast/fast-small",
+			"qwen4":   "local-mid/coder-32b",
 		},
 	}
 	info.ModelLimits = map[string]int{
-		"mistral5-local/mistral5-nano": limit,
-		"qwen4-local/qwen4-35b-mxfp8":  4,
+		"local-fast/fast-small": limit,
+		"local-mid/coder-32b":   4,
 	}
 	return info
 }
@@ -45,9 +45,9 @@ func piTask(id model.TaskID, modelSel string) api.TaskRequest {
 
 func TestPlaceReservedCapacityAcrossRuns(t *testing.T) {
 	h := newHarness(t)
-	n := h.node("anton", piNodeInfo(1, 6))
+	n := h.node("node-a", piNodeInfo(1, 6))
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
 	}
 	n.poll()
 
@@ -56,12 +56,12 @@ func TestPlaceReservedCapacityAcrossRuns(t *testing.T) {
 
 	// Reserve 4 of 6 Mistral slots for runA using alias "mistral".
 	lease, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "mistral", Slots: 4, Run: runA, Holder: "bench-a", TTLSeconds: 180,
+		Node: "node-a", Model: "mistral", Slots: 4, Run: runA, Holder: "bench-a", TTLSeconds: 180,
 	})
 	if err != nil {
 		t.Fatalf("AcquireLease: %v", err)
 	}
-	if lease.Model != "mistral5-local/mistral5-nano" {
+	if lease.Model != "local-fast/fast-small" {
 		t.Fatalf("expected alias resolved to concrete selector, got %q", lease.Model)
 	}
 
@@ -107,23 +107,23 @@ func TestPlaceReservedCapacityAcrossRuns(t *testing.T) {
 
 func TestPlaceLeaseAliasAndFallback(t *testing.T) {
 	h := newHarness(t)
-	n := h.node("anton", piNodeInfo(1, 2))
+	n := h.node("node-a", piNodeInfo(1, 2))
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 8},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
+		{Model: "local-mid/coder-32b", State: api.ModelReady, Slots: 8},
 	}
 	n.poll()
 
 	// External client reserves all 2 slots of mistral via alias.
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "mistral", Slots: 2, Holder: "direct-pi", TTLSeconds: 180,
+		Node: "node-a", Model: "mistral", Slots: 2, Holder: "direct-pi", TTLSeconds: 180,
 	}); err != nil {
 		t.Fatalf("AcquireLease: %v", err)
 	}
 
 	run := h.run(piSpec(4))
 	// Exact concrete selector must be blocked by alias lease.
-	h.declare(run, Caller{}, piTask("exact", "mistral5-local/mistral5-nano"))
+	h.declare(run, Caller{}, piTask("exact", "local-fast/fast-small"))
 	if got := n.assigned(); len(got) != 0 {
 		t.Fatalf("exact selector bypassed alias lease: placed %v", got)
 	}
@@ -132,7 +132,7 @@ func TestPlaceLeaseAliasAndFallback(t *testing.T) {
 		ID: "fb", Role: "fallback", Prompt: "fallback",
 	})
 	resp := n.poll()
-	if len(resp.Assignments) != 1 || resp.Assignments[0].Task.Model != "qwen4-local/qwen4-35b-mxfp8" {
+	if len(resp.Assignments) != 1 || resp.Assignments[0].Task.Model != "local-mid/coder-32b" {
 		t.Fatalf("expected fallback to qwen4, got %+v", resp.Assignments)
 	}
 }
@@ -140,15 +140,15 @@ func TestPlaceLeaseAliasAndFallback(t *testing.T) {
 func TestLeaseBusyDoesNotDoubleCount(t *testing.T) {
 	for _, busy := range []int{-1, 0, 3, 6, 16} {
 		offer := Offer{
-			ID:   "anton",
+			ID:   "node-a",
 			Info: piNodeInfo(1, 6),
 			Inference: []api.InferenceModel{
-				{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Busy: busy},
+				{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: busy},
 			},
 			Live: true,
 		}
 		leases := []api.Lease{{
-			ID: "l-1", Node: "anton", Model: "mistral5-local/mistral5-nano", Slots: 4, Run: "rA",
+			ID: "l-1", Node: "node-a", Model: "local-fast/fast-small", Slots: 4, Run: "rA",
 		}}
 		wants := []Want{
 			{Run: "rB", Task: "b1", Attempt: "rB-1", Declared: t0, Order: 1, Harness: "pi", Model: "mistral", Res: res(1, 1024), MaxParallel: 8},
@@ -168,15 +168,15 @@ func TestLeaseBusyDoesNotDoubleCount(t *testing.T) {
 
 func TestLeaseContentionDoesNotStarve(t *testing.T) {
 	h := newHarness(t)
-	n := h.node("anton", piNodeInfo(1, 2))
+	n := h.node("node-a", piNodeInfo(1, 2))
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
 	}
 	n.poll()
 
 	// External lease holds all 2 slots for 180s (> pending_timeout_seconds = 30s).
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "mistral", Slots: 2, Holder: "direct-pi", TTLSeconds: 180,
+		Node: "node-a", Model: "mistral", Slots: 2, Holder: "direct-pi", TTLSeconds: 180,
 	}); err != nil {
 		t.Fatalf("AcquireLease: %v", err)
 	}
@@ -209,15 +209,15 @@ func TestLeaseContentionDoesNotStarve(t *testing.T) {
 
 func TestAcquireRacesPlacementAndExpiry(t *testing.T) {
 	h := newHarness(t)
-	n := h.node("anton", piNodeInfo(1, 4))
+	n := h.node("node-a", piNodeInfo(1, 4))
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16},
 	}
 	n.poll()
 
 	// Pre-acquire unbound lease (protects 3/4 slots before run exists).
 	l, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "mistral", Slots: 3, Holder: "pre-run", TTLSeconds: 60,
+		Node: "node-a", Model: "mistral", Slots: 3, Holder: "pre-run", TTLSeconds: 60,
 	})
 	if err != nil {
 		t.Fatalf("AcquireLease: %v", err)
@@ -270,7 +270,7 @@ func TestAcquireRacesPlacementAndExpiry(t *testing.T) {
 	// Store failure on SaveLease must not mutate in-memory leases.
 	h.st.leaseErr = errors.New("disk full")
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "mistral", Slots: 1, TTLSeconds: 60,
+		Node: "node-a", Model: "mistral", Slots: 1, TTLSeconds: 60,
 	}); err == nil {
 		t.Fatalf("expected error when SaveLease fails")
 	}
@@ -282,9 +282,9 @@ func TestAcquireRacesPlacementAndExpiry(t *testing.T) {
 
 func TestExclusiveLeaseRejectsActiveWork(t *testing.T) {
 	h := newHarness(t)
-	n := h.node("anton", piNodeInfo(1, 4))
+	n := h.node("node-a", piNodeInfo(1, 4))
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Summary: true},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Summary: true},
 	}
 	n.poll()
 
@@ -293,7 +293,7 @@ func TestExclusiveLeaseRejectsActiveWork(t *testing.T) {
 	h.declare(run, Caller{}, piTask("w1", "mistral"))
 	aid := n.assigned()[0]
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", ExclusiveNode: true, Holder: "local-model", TTLSeconds: 60,
+		Node: "node-a", ExclusiveNode: true, Holder: "local-model", TTLSeconds: 60,
 	}); errCode(err) != api.CodeConflict {
 		t.Fatalf("exclusive_node while placed attempt active = %v, want conflict", err)
 	}
@@ -305,7 +305,7 @@ func TestExclusiveLeaseRejectsActiveWork(t *testing.T) {
 	n.held[aid] = r
 	n.poll()
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", ExclusiveNode: true, Holder: "local-model", TTLSeconds: 60,
+		Node: "node-a", ExclusiveNode: true, Holder: "local-model", TTLSeconds: 60,
 	}); errCode(err) != api.CodeConflict {
 		t.Fatalf("exclusive_node while waiting attempt active = %v, want conflict", err)
 	}
@@ -313,7 +313,7 @@ func TestExclusiveLeaseRejectsActiveWork(t *testing.T) {
 	// Once finished, exclusive_node succeeds, blocks new placements, and suppresses idleModel display jobs.
 	n.done(aid)
 	ex, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", ExclusiveNode: true, Holder: "local-model", TTLSeconds: 60,
+		Node: "node-a", ExclusiveNode: true, Holder: "local-model", TTLSeconds: 60,
 	})
 	if err != nil {
 		t.Fatalf("AcquireLease(exclusive_node) on idle node: %v", err)

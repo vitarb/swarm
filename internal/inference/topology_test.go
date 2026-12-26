@@ -21,8 +21,8 @@ func TestDiscoverTopologyMatchesLocalModelSemantics(t *testing.T) {
 	modelsJSON := `{
   "providers": {
     "mistral-local": { "baseUrl": "http://127.0.0.1:8010/v1", "models": [{"id": "m5"}] },
-    "deepseek-local": { "baseUrl": "http://127.0.0.1:8000/v1", "models": [{"id": "ds"}] },
-    "archon-local": { "baseUrl": "http://127.0.0.1:8002/v1", "models": [{"id": "q4"}] },
+    "local-large": { "baseUrl": "http://127.0.0.1:8000/v1", "models": [{"id": "ds"}] },
+    "local-aux": { "baseUrl": "http://127.0.0.1:8002/v1", "models": [{"id": "q4"}] },
     "comma-local": { "baseUrl": "http://127.0.0.1:8003/v1", "models": [{"id": "cm"}] },
     "orphan-local": { "baseUrl": "http://127.0.0.1:8099/v1", "models": [{"id": "orph"}] }
   }
@@ -36,9 +36,9 @@ func TestDiscoverTopologyMatchesLocalModelSemantics(t *testing.T) {
 		}
 	}
 	writeProf("mistral.toml", "backend = \"basalt\"\nprovider = \"mistral-local\"\napi_aliases = [\"m5\"]\nhost = \"127.0.0.1\"\nport = 8010\nmodel = \"m5.basalt\"\ngpu_slots = [\"1\"]\n")
-	writeProf("deepseek.toml", "backend = \"basalt\"\nprovider = \"deepseek-local\"\napi_aliases = [\"ds\"]\nhost = \"127.0.0.1\"\nport = 8000\nmodel = \"ds.basalt\"\ngpu_slots = [\"1\", \"0\"]\n")
+	writeProf("deepseek.toml", "backend = \"basalt\"\nprovider = \"local-large\"\napi_aliases = [\"ds\"]\nhost = \"127.0.0.1\"\nport = 8000\nmodel = \"ds.basalt\"\ngpu_slots = [\"1\", \"0\"]\n")
 	// Missing gpu_slots -> wildcard exclusive lock!
-	writeProf("archon.toml", "backend = \"llama.cpp\"\nprovider = \"archon-local\"\napi_aliases = [\"q4\"]\nhost = \"127.0.0.1\"\nport = 8002\nmodel = \"q4.gguf\"\n")
+	writeProf("aux.toml", "backend = \"llama.cpp\"\nprovider = \"local-aux\"\napi_aliases = [\"q4\"]\nhost = \"127.0.0.1\"\nport = 8002\nmodel = \"q4.gguf\"\n")
 	// Comma-separated string gpu_slots = "2, 0" -> sorted ["0", "2"].
 	writeProf("comma.toml", "backend = \"basalt\"\nprovider = \"comma-local\"\napi_aliases = [\"cm\"]\nhost = \"127.0.0.1\"\nport = 8003\nmodel = \"cm.basalt\"\ngpu_slots = \"2, 0\"\n")
 
@@ -51,10 +51,10 @@ func TestDiscoverTopologyMatchesLocalModelSemantics(t *testing.T) {
 	if m := topo["mistral-local/m5"]; m.Wildcard || m.Unknown || !slices.Equal(m.Slots, []string{"1"}) {
 		t.Fatalf("mistral topology = %+v, want slots=[1]", m)
 	}
-	if d := topo["deepseek-local/ds"]; d.Wildcard || !slices.Equal(d.Slots, []string{"0", "1"}) {
+	if d := topo["local-large/ds"]; d.Wildcard || !slices.Equal(d.Slots, []string{"0", "1"}) {
 		t.Fatalf("deepseek topology = %+v, want sorted slots=[0 1]", d)
 	}
-	if a := topo["archon-local/q4"]; !a.Wildcard || a.Unknown {
+	if a := topo["local-aux/q4"]; !a.Wildcard || a.Unknown {
 		t.Fatalf("missing gpu_slots must normalize to Wildcard=true: %+v", a)
 	}
 	if c := topo["comma-local/cm"]; c.Wildcard || !slices.Equal(c.Slots, []string{"0", "2"}) {

@@ -36,7 +36,7 @@ mode = "shadow"
 max_wait_seconds = 45
 eta_margin = 1.25
 
-[server.models."pi:mistral5-local/mistral5-nano"]
+[server.models."pi:local-fast/fast-small"]
 quality_tier = "standard"
 speed_tier = "very_fast"
 billing = "local"
@@ -57,7 +57,7 @@ output = 0.42
 source = "provider-list"
 as_of = "2026-12-20"
 
-[node.model."qwen4-local/qwen4-35b"]
+[node.model."local-mid/coder-32b"]
 speed_tier = "medium"
 gpu_slots = ["1"]
 
@@ -75,7 +75,7 @@ gpu_unconstrained = true
 	if ds.CacheRead != nil {
 		t.Fatalf("expected omitted CacheRead to be nil, got %v", *ds.CacheRead)
 	}
-	if cfg.Node.Model["qwen4-local/qwen4-35b"].SpeedTier != "medium" {
+	if cfg.Node.Model["local-mid/coder-32b"].SpeedTier != "medium" {
 		t.Fatalf("missing speed_tier on node.model")
 	}
 
@@ -87,7 +87,7 @@ gpu_unconstrained = true
 
 	// 3. USD rates on billing="local" are rejected.
 	localRatePath := writeMachine(t, `
-[server.models."pi:mistral5-local/mistral5-nano"]
+[server.models."pi:local-fast/fast-small"]
 billing = "local"
 fresh_input = 0.15
 `)
@@ -108,8 +108,8 @@ fresh_input = 0.15
 	// 5. Contradictory alias-derived speed_tier overrides are rejected.
 	conflictPath := writeMachine(t, `
 [node.harness.pi.aliases]
-a1 = "qwen4-local/qwen4-35b"
-a2 = "qwen4-local/qwen4-35b"
+a1 = "local-mid/coder-32b"
+a2 = "local-mid/coder-32b"
 
 [node.model.a1]
 speed_tier = "fast"

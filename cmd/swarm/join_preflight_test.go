@@ -106,21 +106,21 @@ func TestDoctorConfigAliasAndModelLimitWarnings(t *testing.T) {
 			Harness: config.ByHarness[config.NodeHarness]{
 				Pi: config.NodeHarness{
 					Aliases: map[string]string{
-						"qwen4": "qwen4-local/qwen4-35b-mxfp8",
+						"qwen4": "local-mid/coder-32b",
 						"typo":  "qwen4-local/does-not-exist",
 					},
 				},
 			},
 			Model: map[string]config.ModelLimit{
-				"qwen4":                  {MaxConcurrent: 4}, // matches alias
-				"deepseek-local/missing": {MaxConcurrent: 1}, // unmatched
+				"qwen4":               {MaxConcurrent: 4}, // matches alias
+				"local-large/missing": {MaxConcurrent: 1}, // unmatched
 			},
 		},
 	}
 	probed := map[string]harness.Status{
 		"pi": {
 			Installed: true, Ready: true,
-			Models: []string{"qwen4-local/qwen4-35b-mxfp8"},
+			Models: []string{"local-mid/coder-32b"},
 		},
 	}
 	findings := doctorConfigFindings(cfg, probed)
@@ -130,7 +130,7 @@ func TestDoctorConfigAliasAndModelLimitWarnings(t *testing.T) {
 	if findings[0].Name != "aliases" || !strings.Contains(findings[0].Detail, "does-not-exist") {
 		t.Errorf("unexpected alias warning: %+v", findings[0])
 	}
-	if findings[1].Name != "models" || !strings.Contains(findings[1].Detail, "deepseek-local/missing") {
+	if findings[1].Name != "models" || !strings.Contains(findings[1].Detail, "local-large/missing") {
 		t.Errorf("unexpected model limit warning: %+v", findings[1])
 	}
 }

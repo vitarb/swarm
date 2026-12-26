@@ -1,15 +1,18 @@
 # Swarm Repository Agent Instructions
 
-## Workspace Isolation (Worktrees)
+## External Contributors
 
-- **Keep the main checkout clean:** Do not edit code directly in the main `swarm` checkout. Multiple agents and sessions may inspect or integrate against `master` concurrently.
-- **Coordinate active Swarm runs:** When working on a shared machine with Swarm installed, check active runs before planning or editing repo code (`swarm status` / `swarm context` or MCP `swarm_status`). Peers are equal co-leads with an optional informational `status: active | planning`: join lazily with `swarm join --focus "..." --scope ... [--status planning]` (or MCP `join_run`), or just let `swarm flow` / `swarm spawn` auto-attach to the repo's active run (pass `--new-run` only when you deliberately want an independent run). Use `status: planning` to signal that your held gates should wake active peers; small disjoint edits do not need to join.
-- **Always work in a dedicated git worktree:** Before editing files, create an isolated worktree and feature branch from `master`, e.g.:
+- **Work in a feature branch or dedicated git worktree:** Branch from `master`, e.g.:
   ```bash
   git worktree add -b docs/quick-start ../swarm-wt-quick-start master
   ```
-- **External contributors** should keep their feature branch and open a pull request against `master` as described in [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Maintainers integrating locally.** Once `make check` passes and changes are verified on your worktree branch, rebase onto `master`, integrate (fast-forward/merge) back into the main checkout **only if the main checkout is clean** (otherwise commit on your worktree branch and report it ready so concurrent uncommitted work is never overwritten), then remove the temporary worktree with `git worktree remove` and delete the merged local branch.
+- **Submit changes via PR:** Keep your feature branch rebased on `master` and open a pull request against `master` as described in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Maintainers (Local Integration & Multi-Session Coordination)
+
+- **Keep the main checkout clean:** Do not edit code directly in the main `swarm` checkout. Multiple agents and sessions may inspect or integrate against `master` concurrently.
+- **Coordinate active Swarm runs:** When working on a shared machine with Swarm installed, check active runs before planning or editing repo code (`swarm status` / `swarm context` or MCP `swarm_status`). Peers are equal co-leads with an optional informational `status: active | planning`: join lazily with `swarm join --focus "..." --scope ... [--status planning]` (or MCP `join_run`), or let `swarm flow` / `swarm spawn` auto-attach to the repo's active run (pass `--new-run` only when you deliberately want an independent run). Use `status: planning` to signal that your held gates should wake active peers; small disjoint edits do not need to join.
+- **Integrating locally:** Once `make check` passes and changes are verified on your worktree branch, rebase onto `master`, integrate (fast-forward/merge) back into the main checkout **only if the main checkout is clean** (otherwise commit on your worktree branch and report it ready so concurrent uncommitted work is never overwritten), then remove the temporary worktree with `git worktree remove` and delete the merged local branch.
 
 ## Development & Verification
 

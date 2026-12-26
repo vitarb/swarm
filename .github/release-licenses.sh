@@ -11,6 +11,10 @@ if [[ ! -f "$go_license" ]]; then
 fi
 printf 'Go standard library (%s)\n\n' "$(go env GOVERSION)"
 cat "$go_license"
+if [[ -f "$goroot/PATENTS" ]]; then
+  printf '\nPATENTS\n\n'
+  cat "$goroot/PATENTS"
+fi
 
 # Limit notices to modules used by the selected target, excluding test tools.
 go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/swarm |
@@ -18,7 +22,7 @@ go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}
   while read -r module dir; do
     printf '\n%s\n' "$module"
     found=false
-    for file in "$dir"/{LICENSE,COPYING,NOTICE}*; do
+    for file in "$dir"/{LICENSE,COPYING,NOTICE,PATENTS}*; do
       [[ -f "$file" ]] || continue
       printf '\n%s\n\n' "${file##*/}"
       cat "$file"

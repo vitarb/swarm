@@ -110,7 +110,7 @@ func collectNodeNames(snap Snapshot) []string {
 	return out
 }
 
-// shortModelName strips a provider prefix (e.g. "deepseek-local/foo" -> "foo")
+// shortModelName strips a provider prefix (e.g. "local/foo" -> "foo")
 // and falls back to the harness name when no model was recorded.
 func shortModelName(r ui.Row) string {
 	m := strings.TrimSpace(r.Model)

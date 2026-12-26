@@ -21,18 +21,18 @@ func piAliasNode(id model.NodeID, priority, maxTasks int, models []string, alias
 
 func TestPlaceAliasesPriorityAndResidency(t *testing.T) {
 	gpuA := piAliasNode("gpu-a", 10, 4,
-		[]string{"qwen4-local/qwen4-35b-mxfp8"},
-		map[string]string{"qwen4": "qwen4-local/qwen4-35b-mxfp8"},
+		[]string{"local-mid/coder-32b-fp8"},
+		map[string]string{"qwen4": "local-mid/coder-32b-fp8"},
 	)
 	gpuB := piAliasNode("gpu-b", 0, 2,
-		[]string{"qwen4-local/qwen4-35b"},
-		map[string]string{"qwen4": "qwen4-local/qwen4-35b"},
+		[]string{"local-mid/coder-32b"},
+		map[string]string{"qwen4": "local-mid/coder-32b"},
 	)
 
 	// 1. Both warm: higher priority packs gpuA (1..4) before overflowing to gpuB (5..6),
 	//    and each placement records that node's concrete model selector.
-	gpuA.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 16, Busy: 0}}
-	gpuB.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b", State: api.ModelReady, Slots: 4, Busy: 0}}
+	gpuA.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b-fp8", State: api.ModelReady, Slots: 16, Busy: 0}}
+	gpuB.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b", State: api.ModelReady, Slots: 4, Busy: 0}}
 
 	wants := make([]Want, 6)
 	for i := range 6 {
@@ -44,28 +44,28 @@ func TestPlaceAliasesPriorityAndResidency(t *testing.T) {
 	}
 	for i := range 4 {
 		p := plan.Placed[i]
-		if p.Node != "gpu-a" || p.Model != "qwen4-local/qwen4-35b-mxfp8" {
+		if p.Node != "gpu-a" || p.Model != "local-mid/coder-32b-fp8" {
 			t.Errorf("placement %d = %+v, want gpuA + mxfp8", i, p)
 		}
 	}
 	for i := 4; i < 6; i++ {
 		p := plan.Placed[i]
-		if p.Node != "gpu-b" || p.Model != "qwen4-local/qwen4-35b" {
+		if p.Node != "gpu-b" || p.Model != "local-mid/coder-32b" {
 			t.Errorf("placement %d = %+v, want gpuB + q4", i, p)
 		}
 	}
 
 	// 2. Residency beats priority: warm gpuB beats sleeping gpuA.
-	gpuA.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelSleeping}}
-	gpuB.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b", State: api.ModelReady, Slots: 4, Busy: 0}}
+	gpuA.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b-fp8", State: api.ModelSleeping}}
+	gpuB.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b", State: api.ModelReady, Slots: 4, Busy: 0}}
 	pWarm := Place([]Want{modelWant("w1", "qwen4")}, nil, []Offer{gpuA, gpuB}, nil)
 	if len(pWarm.Placed) != 1 || pWarm.Placed[0].Node != "gpu-b" {
 		t.Fatalf("warm secondary should beat sleeping primary: %+v", pWarm)
 	}
 
 	// 3. Ready (even unpolled llama.cpp Busy == -1) beats sleeping.
-	gpuA.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 4, Busy: -1}}
-	gpuB.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b", State: api.ModelSleeping}}
+	gpuA.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b-fp8", State: api.ModelReady, Slots: 4, Busy: -1}}
+	gpuB.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b", State: api.ModelSleeping}}
 	pUnpolled := Place([]Want{modelWant("w2", "qwen4")}, nil, []Offer{gpuB, gpuA}, nil)
 	if len(pUnpolled.Placed) != 1 || pUnpolled.Placed[0].Node != "gpu-a" {
 		t.Fatalf("ready Busy=-1 should beat sleeping: %+v", pUnpolled)
@@ -73,7 +73,7 @@ func TestPlaceAliasesPriorityAndResidency(t *testing.T) {
 
 	// 4. Broken alias target (not in Models) never matches and is excluded from modelReason aliases.
 	broken := piAliasNode("broken", 100, 4,
-		[]string{"qwen4-local/qwen4-35b"},
+		[]string{"local-mid/coder-32b"},
 		map[string]string{"qwen4": "qwen4-local/typo"},
 	)
 	pBroken := Place([]Want{modelWant("w3", "qwen4")}, nil, []Offer{broken}, nil)
@@ -87,18 +87,18 @@ func TestPlaceAliasesPriorityAndResidency(t *testing.T) {
 
 func TestPlaceModelOfflineGatingAndStarvation(t *testing.T) {
 	gpuA := piAliasNode("gpu-a", 10, 1,
-		[]string{"qwen4-local/qwen4-35b-mxfp8"},
-		map[string]string{"qwen4": "qwen4-local/qwen4-35b-mxfp8"},
+		[]string{"local-mid/coder-32b-fp8"},
+		map[string]string{"qwen4": "local-mid/coder-32b-fp8"},
 	)
 	gpuB := piAliasNode("gpu-b", 0, 2,
-		[]string{"qwen4-local/qwen4-35b"},
-		map[string]string{"qwen4": "qwen4-local/qwen4-35b"},
+		[]string{"local-mid/coder-32b"},
+		map[string]string{"qwen4": "local-mid/coder-32b"},
 	)
 
 	// 1. gpuA is ready (1 slot), gpuB is offline: second task queues on gpuA (not starved)
 	//    instead of crashing on gpuB's closed port.
-	gpuA.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 4, Busy: 0}}
-	gpuB.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b", State: api.ModelOffline}}
+	gpuA.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b-fp8", State: api.ModelReady, Slots: 4, Busy: 0}}
+	gpuB.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b", State: api.ModelOffline}}
 	plan := Place([]Want{modelWant("w1", "qwen4"), modelWant("w2", "qwen4")}, nil, []Offer{gpuA, gpuB}, nil)
 	if len(plan.Placed) != 1 || plan.Placed[0].Node != "gpu-a" {
 		t.Fatalf("expected only w1 on gpuA, got placed=%+v missed=%+v", plan.Placed, plan.Missed)
@@ -112,7 +112,7 @@ func TestPlaceModelOfflineGatingAndStarvation(t *testing.T) {
 	}
 
 	// 2. Both nodes offline: starved immediately even if one offline node runs another task.
-	gpuA.Inference = []api.InferenceModel{{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelOffline}}
+	gpuA.Inference = []api.InferenceModel{{Model: "local-mid/coder-32b-fp8", State: api.ModelOffline}}
 	planOff := Place(
 		[]Want{modelWant("w3", "qwen4")},
 		[]Holding{hold("unrelated", "gpu-a", 1, 1024)},
@@ -129,7 +129,7 @@ func TestPlaceModelOfflineGatingAndStarvation(t *testing.T) {
 }
 
 func TestPlaceSharedConcreteModelLimitAcrossAliasAndExact(t *testing.T) {
-	const concrete = "deepseek-local/deepseek-v4.1-flash-1214"
+	const concrete = "local-large/coder-large"
 	gpuA := piAliasNode("gpu-a", 10, 4,
 		[]string{concrete},
 		map[string]string{"deepseek": concrete},
@@ -157,12 +157,12 @@ func TestPlaceSharedConcreteModelLimitAcrossAliasAndExact(t *testing.T) {
 func TestEngineAliasAssignmentHoldingsAndStats(t *testing.T) {
 	h := newHarness(t)
 	gpuAInfo := piAliasNode("gpu-a", 10, 1,
-		[]string{"qwen4-local/qwen4-35b-mxfp8"},
-		map[string]string{"qwen4": "qwen4-local/qwen4-35b-mxfp8"},
+		[]string{"local-mid/coder-32b-fp8"},
+		map[string]string{"qwen4": "local-mid/coder-32b-fp8"},
 	).Info
 	gpuBInfo := piAliasNode("gpu-b", 0, 1,
-		[]string{"qwen4-local/qwen4-35b"},
-		map[string]string{"qwen4": "qwen4-local/qwen4-35b"},
+		[]string{"local-mid/coder-32b"},
+		map[string]string{"qwen4": "local-mid/coder-32b"},
 	).Info
 	nGpuA := h.node("gpu-a", gpuAInfo)
 	nGpuB := h.node("gpu-b", gpuBInfo)
@@ -176,10 +176,10 @@ func TestEngineAliasAssignmentHoldingsAndStats(t *testing.T) {
 	// Poll both nodes and confirm Assignment.Task.Model carries concrete local selector.
 	p1 := nGpuA.poll()
 	p2 := nGpuB.poll()
-	if len(p1.Assignments) != 1 || p1.Assignments[0].Task.Model != "qwen4-local/qwen4-35b-mxfp8" {
+	if len(p1.Assignments) != 1 || p1.Assignments[0].Task.Model != "local-mid/coder-32b-fp8" {
 		t.Fatalf("gpuA assignment = %+v", p1.Assignments)
 	}
-	if len(p2.Assignments) != 1 || p2.Assignments[0].Task.Model != "qwen4-local/qwen4-35b" {
+	if len(p2.Assignments) != 1 || p2.Assignments[0].Task.Model != "local-mid/coder-32b" {
 		t.Fatalf("gpuB assignment = %+v", p2.Assignments)
 	}
 
@@ -189,11 +189,11 @@ func TestEngineAliasAssignmentHoldingsAndStats(t *testing.T) {
 	for _, n := range nodes {
 		byID[n.ID] = n
 	}
-	wantA := []api.ActiveModel{{Harness: "pi", Model: "qwen4-local/qwen4-35b-mxfp8", Locality: api.LocalityLocal, Count: 1}}
+	wantA := []api.ActiveModel{{Harness: "pi", Model: "local-mid/coder-32b-fp8", Locality: api.LocalityLocal, Count: 1}}
 	if !slices.Equal(byID["gpu-a"].ActiveModels, wantA) {
 		t.Fatalf("gpuA active_models = %+v, want %+v", byID["gpu-a"].ActiveModels, wantA)
 	}
-	wantB := []api.ActiveModel{{Harness: "pi", Model: "qwen4-local/qwen4-35b", Locality: api.LocalityLocal, Count: 1}}
+	wantB := []api.ActiveModel{{Harness: "pi", Model: "local-mid/coder-32b", Locality: api.LocalityLocal, Count: 1}}
 	if !slices.Equal(byID["gpu-b"].ActiveModels, wantB) {
 		t.Fatalf("gpuB active_models = %+v, want %+v", byID["gpu-b"].ActiveModels, wantB)
 	}
@@ -223,23 +223,23 @@ func TestEngineAliasAssignmentHoldingsAndStats(t *testing.T) {
 			t.Fatalf("unexpected stats row tier/first-pass: %+v", row)
 		}
 	}
-	if seenModels["qwen4-local/qwen4-35b-mxfp8"] != 1 || seenModels["qwen4-local/qwen4-35b"] != 1 {
+	if seenModels["local-mid/coder-32b-fp8"] != 1 || seenModels["local-mid/coder-32b"] != 1 {
 		t.Fatalf("stats did not separate concrete models: %+v", stats.Rows)
 	}
 }
 
 func TestPlaceModelFallbackResidencyAndSpill(t *testing.T) {
 	gpuA := piAliasNode("gpu-a", 10, 2,
-		[]string{"mistral5-local/mistral5-nano", "qwen4-local/qwen4-35b-mxfp8"},
+		[]string{"local-fast/fast-small", "local-mid/coder-32b-fp8"},
 		map[string]string{
-			"mistral": "mistral5-local/mistral5-nano",
-			"qwen4":   "qwen4-local/qwen4-35b-mxfp8",
+			"mistral": "local-fast/fast-small",
+			"qwen4":   "local-mid/coder-32b-fp8",
 		},
 	)
 	gpuB := piAliasNode("gpu-b", 0, 2,
-		[]string{"qwen4-local/qwen4-35b"},
+		[]string{"local-mid/coder-32b"},
 		map[string]string{
-			"qwen4": "qwen4-local/qwen4-35b",
+			"qwen4": "local-mid/coder-32b",
 		},
 	)
 	multiWant := func(id model.AttemptID) Want {
@@ -251,58 +251,58 @@ func TestPlaceModelFallbackResidencyAndSpill(t *testing.T) {
 
 	// 1. Single-GPU swap resilience: mistral offline on gpu-a, qwen4 ready on gpu-a -> picks gpu-a+qwen4 instead of starving.
 	gpuA.Inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelOffline},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "local-fast/fast-small", State: api.ModelOffline},
+		{Model: "local-mid/coder-32b-fp8", State: api.ModelReady, Slots: 16, Busy: 0},
 	}
 	gpuB.Inference = []api.InferenceModel{
-		{Model: "qwen4-local/qwen4-35b", State: api.ModelOffline},
+		{Model: "local-mid/coder-32b", State: api.ModelOffline},
 	}
 	pSwap := Place([]Want{multiWant("a1")}, nil, []Offer{gpuA, gpuB}, nil)
-	if len(pSwap.Placed) != 1 || pSwap.Placed[0].Node != "gpu-a" || pSwap.Placed[0].Model != "qwen4-local/qwen4-35b-mxfp8" {
+	if len(pSwap.Placed) != 1 || pSwap.Placed[0].Node != "gpu-a" || pSwap.Placed[0].Model != "local-mid/coder-32b-fp8" {
 		t.Fatalf("GPU swap fallback failed: placed=%+v missed=%+v", pSwap.Placed, pSwap.Missed)
 	}
 
 	// 2. Preference + cross-node spill: gpu-a ready with mistral (max_tasks=2), gpu-b ready with qwen4 (max_tasks=2).
 	//    First 2 tasks land on gpu-a+mistral (rank 0); tasks 3..4 spill to gpu-b+qwen4 (rank 1).
 	gpuA.Inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Busy: 0},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelOffline},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "local-mid/coder-32b-fp8", State: api.ModelOffline},
 	}
 	gpuB.Inference = []api.InferenceModel{
-		{Model: "qwen4-local/qwen4-35b", State: api.ModelReady, Slots: 4, Busy: 0},
+		{Model: "local-mid/coder-32b", State: api.ModelReady, Slots: 4, Busy: 0},
 	}
 	pSpill := Place([]Want{multiWant("w1"), multiWant("w2"), multiWant("w3"), multiWant("w4")}, nil, []Offer{gpuB, gpuA}, nil)
 	if len(pSpill.Placed) != 4 {
 		t.Fatalf("spill placed %d, missed %+v", len(pSpill.Placed), pSpill.Missed)
 	}
 	for i := range 2 {
-		if pSpill.Placed[i].Node != "gpu-a" || pSpill.Placed[i].Model != "mistral5-local/mistral5-nano" {
+		if pSpill.Placed[i].Node != "gpu-a" || pSpill.Placed[i].Model != "local-fast/fast-small" {
 			t.Errorf("placement %d = %+v, want gpu-a+mistral", i, pSpill.Placed[i])
 		}
 	}
 	for i := 2; i < 4; i++ {
-		if pSpill.Placed[i].Node != "gpu-b" || pSpill.Placed[i].Model != "qwen4-local/qwen4-35b" {
+		if pSpill.Placed[i].Node != "gpu-b" || pSpill.Placed[i].Model != "local-mid/coder-32b" {
 			t.Errorf("placement %d = %+v, want gpu-b+qwen4", i, pSpill.Placed[i])
 		}
 	}
 
 	// 3. Warm residency beats sleeping higher-rank candidate.
 	gpuA.Inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelSleeping},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelOffline},
+		{Model: "local-fast/fast-small", State: api.ModelSleeping},
+		{Model: "local-mid/coder-32b-fp8", State: api.ModelOffline},
 	}
 	pWarm := Place([]Want{multiWant("w5")}, nil, []Offer{gpuA, gpuB}, nil)
-	if len(pWarm.Placed) != 1 || pWarm.Placed[0].Node != "gpu-b" || pWarm.Placed[0].Model != "qwen4-local/qwen4-35b" {
+	if len(pWarm.Placed) != 1 || pWarm.Placed[0].Node != "gpu-b" || pWarm.Placed[0].Model != "local-mid/coder-32b" {
 		t.Fatalf("warm gpu-b should beat sleeping gpu-a: placed=%+v missed=%+v", pWarm.Placed, pWarm.Missed)
 	}
 
 	// 4. All candidates offline -> starved with clear multi-model message.
 	gpuA.Inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelOffline},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelOffline},
+		{Model: "local-fast/fast-small", State: api.ModelOffline},
+		{Model: "local-mid/coder-32b-fp8", State: api.ModelOffline},
 	}
 	gpuB.Inference = []api.InferenceModel{
-		{Model: "qwen4-local/qwen4-35b", State: api.ModelOffline},
+		{Model: "local-mid/coder-32b", State: api.ModelOffline},
 	}
 	pOff := Place([]Want{multiWant("w6")}, nil, []Offer{gpuA, gpuB}, nil)
 	if len(pOff.Placed) != 0 || !pOff.Missed["w6"].Starved || !strings.Contains(pOff.Missed["w6"].Reason, "models [mistral, qwen4] are offline") {
@@ -313,17 +313,17 @@ func TestPlaceModelFallbackResidencyAndSpill(t *testing.T) {
 func TestEngineRoleModelsRetryEscalationAndStats(t *testing.T) {
 	h := newHarness(t)
 	nodeInfo := piAliasNode("gpu-a", 10, 4,
-		[]string{"mistral5-local/mistral5-nano", "qwen4-local/qwen4-35b-mxfp8"},
+		[]string{"local-fast/fast-small", "local-mid/coder-32b-fp8"},
 		map[string]string{
-			"mistral": "mistral5-local/mistral5-nano",
-			"qwen4":   "qwen4-local/qwen4-35b-mxfp8",
+			"mistral": "local-fast/fast-small",
+			"qwen4":   "local-mid/coder-32b-fp8",
 		},
 	).Info
 	nodeInfo.Harnesses["codex"] = api.HarnessStatus{Installed: true, Ready: true}
 	n := h.node("gpu-a", nodeInfo)
 	inf := []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelOffline},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "local-fast/fast-small", State: api.ModelOffline},
+		{Model: "local-mid/coder-32b-fp8", State: api.ModelReady, Slots: 16, Busy: 0},
 	}
 	pollInf := func() api.PollResponse {
 		t.Helper()
@@ -348,7 +348,7 @@ func TestEngineRoleModelsRetryEscalationAndStats(t *testing.T) {
 	h.declare(run, Caller{}, req)
 
 	p1 := pollInf()
-	if len(p1.Assignments) != 1 || p1.Assignments[0].Task.Model != "qwen4-local/qwen4-35b-mxfp8" {
+	if len(p1.Assignments) != 1 || p1.Assignments[0].Task.Model != "local-mid/coder-32b-fp8" {
 		t.Fatalf("attempt 1 assignment = %+v, want qwen4 fallback", p1.Assignments)
 	}
 	a1 := p1.Assignments[0].Attempt
@@ -378,7 +378,7 @@ func TestEngineRoleModelsRetryEscalationAndStats(t *testing.T) {
 	stats := h.e.Stats(spec.Repo, time.Time{})
 	var sawLocalFail, sawCloudRetryWin bool
 	for _, row := range stats.Rows {
-		if row.Role == "worker" && row.Tier == "local" && row.Model == "qwen4-local/qwen4-35b-mxfp8" &&
+		if row.Role == "worker" && row.Tier == "local" && row.Model == "local-mid/coder-32b-fp8" &&
 			row.Attempts == 1 && row.Failed == 1 && row.FirstAttempts == 1 && row.FirstDone == 0 {
 			sawLocalFail = true
 		}

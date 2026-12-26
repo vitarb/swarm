@@ -13,7 +13,7 @@ All Lead-registration logic lives in `internal/install` (which depends only on `
 
 1. Add the harness name to `Harnesses` and `harnessDir` in `internal/install/install.go`.
 2. Wire MCP registration in `internal/install/install.go` (`run`) using either:
-   - `j.jsonMCP` / `j.jsonMCPAt` (`internal/install/jsonmcp.go`) for byte-preserving in-place JSON editing (e.g. `mcpServers` or nested `mcp.servers`),
+   - `j.jsonMCPPath`, `jsonMCPEntry`, and `j.jsonMCPAt` (`internal/install/jsonmcp.go`) for byte-preserving in-place JSON editing (e.g. `mcpServers` or nested `mcp.servers`),
    - a managed TOML block (see `internal/install/codex.go`), or
    - the vendor CLI (see `internal/install/claude.go`).
    - **Important:** `wait_agents` blocks for long stretches by design. Configure a long tool execution timeout (e.g. 1 hour) if the harness enforces a short MCP request timeout.

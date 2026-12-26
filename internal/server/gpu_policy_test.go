@@ -15,38 +15,38 @@ func gpuNodeInfo(epoch uint64) api.NodeInfo {
 		Installed: true,
 		Ready:     true,
 		Models: []string{
-			"mistral5-local/mistral5-nano",
-			"qwen4-local/qwen4-35b-mxfp8",
-			"deepseek-local/deepseek-v4",
+			"local-fast/fast-small",
+			"local-mid/coder-32b",
+			"local-large/coder-large",
 			"embed-local/aux",
 		},
 		Aliases: map[string]string{
-			"mistral":  "mistral5-local/mistral5-nano",
-			"qwen4":    "qwen4-local/qwen4-35b-mxfp8",
-			"deepseek": "deepseek-local/deepseek-v4",
+			"mistral":  "local-fast/fast-small",
+			"qwen4":    "local-mid/coder-32b",
+			"deepseek": "local-large/coder-large",
 		},
 	}
 	info.Harnesses["agy"] = api.HarnessStatus{Installed: true, Ready: true}
 	info.ModelLimits = map[string]int{
-		"mistral5-local/mistral5-nano": 6,
-		"qwen4-local/qwen4-35b-mxfp8":  4,
-		"deepseek-local/deepseek-v4":   1,
+		"local-fast/fast-small":   6,
+		"local-mid/coder-32b":     4,
+		"local-large/coder-large": 1,
 	}
 	info.ModelTopology = map[string]api.ModelTopology{
-		"mistral5-local/mistral5-nano": {Slots: []string{"1"}, Source: "local-model"},
-		"qwen4-local/qwen4-35b-mxfp8":  {Slots: []string{"1"}, Source: "local-model"},
-		"deepseek-local/deepseek-v4":   {Slots: []string{"0", "1"}, Source: "local-model"},
-		"embed-local/aux":              {Slots: []string{"0"}, Source: "local-model"},
+		"local-fast/fast-small":   {Slots: []string{"1"}, Source: "local-model"},
+		"local-mid/coder-32b":     {Slots: []string{"1"}, Source: "local-model"},
+		"local-large/coder-large": {Slots: []string{"0", "1"}, Source: "local-model"},
+		"embed-local/aux":         {Slots: []string{"0"}, Source: "local-model"},
 	}
 	return info
 }
 
 func TestGPUExclusivityWaitingParentAndExternalStarvation(t *testing.T) {
 	h := newHarness(t)
-	n := h.node("anton", gpuNodeInfo(1))
+	n := h.node("node-a", gpuNodeInfo(1))
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Busy: 0},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelSleeping, Slots: 8, Busy: 0},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "local-mid/coder-32b", State: api.ModelSleeping, Slots: 8, Busy: 0},
 		{Model: "embed-local/aux", State: api.ModelReady, Slots: 4, Busy: 0},
 	}
 	n.poll()
@@ -109,17 +109,17 @@ func TestGPUExclusivityWaitingParentAndExternalStarvation(t *testing.T) {
 	}
 	n.done(parentAtt)
 
-	// 3. External Busy > 0 on Mistral + unrelated cloud AgY task running on anton MUST still starve Qwen4!
+	// 3. External Busy > 0 on Mistral + unrelated cloud AgY task running on node-a MUST still starve Qwen4!
 	h.declare(run, Caller{}, api.TaskRequest{ID: "cloud-agy", Harness: "agy", Model: "gemini-4-neon-high", Prompt: "cloud"})
 	cloudPlaced := n.assigned()
 	if len(cloudPlaced) != 1 {
-		t.Fatalf("expected cloud task placed on anton, got %v", cloudPlaced)
+		t.Fatalf("expected cloud task placed on node-a, got %v", cloudPlaced)
 	}
 	n.start(cloudPlaced[0])
 
 	n.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Busy: 2},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelSleeping, Slots: 8, Busy: 0},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 2},
+		{Model: "local-mid/coder-32b", State: api.ModelSleeping, Slots: 8, Busy: 0},
 	}
 	n.poll()
 
@@ -136,29 +136,29 @@ func TestGPUExclusivityWaitingParentAndExternalStarvation(t *testing.T) {
 
 func TestGPUAwareLeasesAndUntriedOfflineFallback(t *testing.T) {
 	h := newHarness(t)
-	n1 := h.node("anton", gpuNodeInfo(1))
+	n1 := h.node("node-a", gpuNodeInfo(1))
 	n1.inference = []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 16, Busy: 0},
-		{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelOffline},
+		{Model: "local-fast/fast-small", State: api.ModelReady, Slots: 16, Busy: 0},
+		{Model: "local-mid/coder-32b", State: api.ModelOffline},
 	}
 	n1.poll()
 
 	// Acquire Mistral lease on GPU 1.
 	l, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "mistral", Slots: 6, Holder: "sf", TTLSeconds: 180,
+		Node: "node-a", Model: "mistral", Slots: 6, Holder: "sf", TTLSeconds: 180,
 	})
 	if err != nil {
 		t.Fatalf("AcquireLease mistral: %v", err)
 	}
 	// Conflicting Qwen4 lease on GPU 1 must be rejected!
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "qwen4", Slots: 1, Holder: "other", TTLSeconds: 60,
+		Node: "node-a", Model: "qwen4", Slots: 1, Holder: "other", TTLSeconds: 60,
 	}); errCode(err) != api.CodeConflict {
 		t.Fatalf("expected GPU conflict on qwen4 lease, got %v", err)
 	}
 	// Disjoint GPU 0 lease ("embed-local/aux") is allowed!
 	if _, err := h.e.AcquireLease(api.AcquireLeaseRequest{
-		Node: "anton", Model: "embed-local/aux", Slots: 1, Holder: "aux", TTLSeconds: 60,
+		Node: "node-a", Model: "embed-local/aux", Slots: 1, Holder: "aux", TTLSeconds: 60,
 	}); err != nil {
 		t.Fatalf("disjoint GPU 0 lease should succeed: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestGPUAwareLeasesAndUntriedOfflineFallback(t *testing.T) {
 	econ := h.e.Economics("", "")
 	foundMistral := false
 	for _, c := range econ.Candidates {
-		if c.Node == "anton" && c.Model == "mistral5-local/mistral5-nano" {
+		if c.Node == "node-a" && c.Model == "local-fast/fast-small" {
 			foundMistral = true
 			if c.Capacity.EffectiveFreeSlots == nil || *c.Capacity.EffectiveFreeSlots != 0 {
 				t.Fatalf("expected 0 effective free Mistral slots under 6/6 external lease, got %+v", c.Capacity)
@@ -174,18 +174,18 @@ func TestGPUAwareLeasesAndUntriedOfflineFallback(t *testing.T) {
 		}
 	}
 	if !foundMistral {
-		t.Fatalf("expected anton mistral candidate in Economics")
+		t.Fatalf("expected node-a mistral candidate in Economics")
 	}
 
 	// RenewLease stays self-conflict-free!
 	if _, err := h.e.RenewLease(l.ID, api.RenewLeaseRequest{TTLSeconds: 120}); err != nil {
 		t.Fatalf("RenewLease: %v", err)
 	}
-	// Cloud task on anton is NOT blocked by Mistral GPU lease!
+	// Cloud task on node-a is NOT blocked by Mistral GPU lease!
 	run := h.run(piSpec(4))
 	h.declare(run, Caller{}, api.TaskRequest{ID: "cloud-ok", Harness: "agy", Model: "gemini-4-neon-high", Prompt: "cloud"})
 	if got := n1.assigned(); len(got) != 1 {
-		t.Fatalf("model lease blocked unrelated cloud task on anton: %v", got)
+		t.Fatalf("model lease blocked unrelated cloud task on node-a: %v", got)
 	}
 
 	// Untried-vs-offline fix: node b is untried but ModelOffline; retry MUST fall back to online node a!
