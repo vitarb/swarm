@@ -18,13 +18,13 @@ import (
 )
 
 func TestDashboardURL(t *testing.T) {
-	tests := []struct{ server, token, want string }{
+	tests := []struct{ server, ticket, want string }{
 		{"http://127.0.0.1:8742", "", "http://127.0.0.1:8742/"},
-		{"http://10.0.0.2:8742/", "a b", "http://10.0.0.2:8742/?token=a+b"},
+		{"http://10.0.0.2:8742/", "swu_abc 123", "http://10.0.0.2:8742/?ticket=swu_abc+123"},
 	}
 	for _, tt := range tests {
-		if got := dashboardURL(tt.server, tt.token); got != tt.want {
-			t.Errorf("dashboardURL(%q, %q) = %q, want %q", tt.server, tt.token, got, tt.want)
+		if got := dashboardURL(tt.server, tt.ticket); got != tt.want {
+			t.Errorf("dashboardURL(%q, %q) = %q, want %q", tt.server, tt.ticket, got, tt.want)
 		}
 	}
 	for s, want := range map[string]bool{

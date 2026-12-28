@@ -23,16 +23,16 @@ func TestWave1PendingUpdateLifecycleBudgetAndStats(t *testing.T) {
 	info.Harnesses["pi"] = api.HarnessStatus{
 		Installed: true,
 		Ready:     true,
-		Models:    []string{"qwen4-local/qwen4-35b", "mistral5-local/mistral5-nano"},
+		Models:    []string{"mid-local/coder-32b", "fast-local/fast-small"},
 		Aliases: map[string]string{
-			"qwen4":   "qwen4-local/qwen4-35b",
-			"mistral": "mistral5-local/mistral5-nano",
+			"qwen4":   "mid-local/coder-32b",
+			"mistral": "fast-local/fast-small",
 		},
 	}
 	n := h.node("gpu-a", info)
 	n.pollInference([]api.InferenceModel{
-		{Model: "qwen4-local/qwen4-35b", State: api.ModelOffline, Slots: 2},
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 4, Busy: 0},
+		{Model: "mid-local/coder-32b", State: api.ModelOffline, Slots: 2},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 4, Busy: 0},
 	})
 
 	spec := testSpec()
@@ -154,8 +154,8 @@ func TestWave1PendingUpdateLifecycleBudgetAndStats(t *testing.T) {
 	h.restart()
 	n.register()
 	n.pollInference([]api.InferenceModel{
-		{Model: "qwen4-local/qwen4-35b", State: api.ModelOffline, Slots: 2},
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 4, Busy: 0},
+		{Model: "mid-local/coder-32b", State: api.ModelOffline, Slots: 2},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 4, Busy: 0},
 	})
 	replayed := h.view(run).Run
 	if replayed.Tasks["work"].State != model.StateDone || replayed.Tasks["work"].PlacedAttempts() != 2 {
@@ -183,10 +183,10 @@ func TestWave1PendingUpdateLifecycleBudgetAndStats(t *testing.T) {
 
 	stats := h.e.Stats(spec.Repo, time.Time{})
 	for _, row := range stats.Rows {
-		if row.Model == "qwen4-local/qwen4-35b" || row.Model == "qwen4" {
+		if row.Model == "mid-local/coder-32b" || row.Model == "qwen4" {
 			t.Fatalf("unplaced retired qwen4 attempts polluted stats rows: %+v", stats.Rows)
 		}
-		if row.Model == "mistral5-local/mistral5-nano" {
+		if row.Model == "fast-local/fast-small" {
 			// up (execN=1 failed), work (execN=1 failed, execN=2 done), clean-retarget (execN=1 done):
 			// Attempts=4, FirstAttempts=3, FirstDone=1, Done=2, Failed=2, Stopped=0!
 			if row.Stopped != 0 {
@@ -204,8 +204,8 @@ func TestWave1PendingUpdateLifecycleBudgetAndStats(t *testing.T) {
 
 	// 7. Sleeping (auto-wakeable) models must NOT emit an offline declaration warning.
 	n.pollInference([]api.InferenceModel{
-		{Model: "qwen4-local/qwen4-35b", State: api.ModelSleeping, Slots: 2},
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 4, Busy: 0},
+		{Model: "mid-local/coder-32b", State: api.ModelSleeping, Slots: 2},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 4, Busy: 0},
 	})
 	reqSleep := agentReq("sleepy")
 	reqSleep.Harness = "pi"
@@ -227,28 +227,28 @@ func TestNodeViewTypedActiveModelsAndCapacityDetails(t *testing.T) {
 	info.Harnesses["pi"] = api.HarnessStatus{
 		Installed: true,
 		Ready:     true,
-		Models:    []string{"mistral5-local/mistral5-nano", "custom-bare"},
+		Models:    []string{"fast-local/fast-small", "custom-bare"},
 	}
-	n := h.node("anton", info)
+	n := h.node("node-a", info)
 	inf := []api.InferenceModel{
-		{Model: "mistral5-local/mistral5-nano", State: api.ModelReady, Slots: 6, Busy: 0},
+		{Model: "fast-local/fast-small", State: api.ModelReady, Slots: 6, Busy: 0},
 	}
 	n.pollInference(inf)
 
 	run := h.run(testSpec())
 	r1 := agentReq("local-w")
 	r1.Harness = "pi"
-	r1.Model = "mistral5-local/mistral5-nano"
+	r1.Model = "fast-local/fast-small"
 	r2 := agentReq("cloud-w")
 	r2.Harness = "codex"
 	r2.Model = "gpt-6.2-sol"
 	r3 := agentReq("blocked-w")
 	r3.Harness = "pi"
-	r3.Model = "mistral5-local/mistral5-nano"
+	r3.Model = "fast-local/fast-small"
 	h.declare(run, Caller{}, r1, r2, r3)
 
 	// Two placed (pi + codex), third pending with exact max_tasks + harness breakdown.
-	if why := h.view(run).Pending["blocked-w"]; why != "waiting for capacity on anton (max_tasks 2/2: pi×1, codex×1)" {
+	if why := h.view(run).Pending["blocked-w"]; why != "waiting for capacity on node-a (max_tasks 2/2: pi×1, codex×1)" {
 		t.Fatalf("pending capacity reason = %q", why)
 	}
 
@@ -258,7 +258,7 @@ func TestNodeViewTypedActiveModelsAndCapacityDetails(t *testing.T) {
 	}
 	want := []api.ActiveModel{
 		{Harness: "codex", Model: "gpt-6.2-sol", Locality: api.LocalityCloud, Count: 1},
-		{Harness: "pi", Model: "mistral5-local/mistral5-nano", Locality: api.LocalityLocal, Count: 1},
+		{Harness: "pi", Model: "fast-local/fast-small", Locality: api.LocalityLocal, Count: 1},
 	}
 	if !slices.Equal(nodes[0].ActiveModels, want) {
 		t.Fatalf("ActiveModels = %+v, want %+v", nodes[0].ActiveModels, want)

@@ -184,7 +184,13 @@ func (s *Bolt) AppendBatch(run model.RunID, events []model.Event) ([]uint64, []b
 		)
 		if rb != nil {
 			keys, eventsB = rb.Bucket(bucketKeys), rb.Bucket(bucketEvents)
+			if keys == nil || eventsB == nil {
+				return fmt.Errorf("store: run %s missing events or keys bucket", run)
+			}
 			if k, _ := eventsB.Cursor().Last(); k != nil {
+				if len(k) != 8 {
+					return fmt.Errorf("store: run %s invalid sequence key length %d", run, len(k))
+				}
 				last = binary.BigEndian.Uint64(k)
 			}
 		}
@@ -194,6 +200,9 @@ func (s *Bolt) AppendBatch(run model.RunID, events []model.Event) ([]uint64, []b
 			// are visible to the Gets above within the transaction.
 			if e.Key != "" && keys != nil {
 				if v := keys.Get([]byte(e.Key)); v != nil {
+					if len(v) != 8 {
+						return fmt.Errorf("store: run %s invalid key index length %d", run, len(v))
+					}
 					seqs[i], dups[i] = binary.BigEndian.Uint64(v), true
 					continue
 				}
@@ -239,13 +248,23 @@ func (s *Bolt) Events(run model.RunID, after uint64) ([]model.Event, error) {
 		if isMetaBucket([]byte(run)) || rb == nil {
 			return fmt.Errorf("%w: %s", ErrNotFound, run)
 		}
-		c := rb.Bucket(bucketEvents).Cursor()
+		eventsB := rb.Bucket(bucketEvents)
+		if eventsB == nil {
+			return fmt.Errorf("store: run %s missing events bucket", run)
+		}
+		c := eventsB.Cursor()
 		for k, v := c.Seek(seqKey(after + 1)); k != nil; k, v = c.Next() {
+			if len(k) != 8 {
+				return fmt.Errorf("store: run %s invalid sequence key length %d", run, len(k))
+			}
 			var e model.Event
 			if err := json.Unmarshal(v, &e); err != nil {
 				return fmt.Errorf("store: run %s seq %d: %w", run, binary.BigEndian.Uint64(k), err)
 			}
 			out = append(out, e)
+		}
+		if after == 0 && len(out) == 0 {
+			return fmt.Errorf("store: run %s has empty event log", run)
 		}
 		return nil
 	})

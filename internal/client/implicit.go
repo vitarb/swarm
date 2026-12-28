@@ -166,7 +166,7 @@ func (s *Session) selectOrCreateRun(ctx context.Context, views []*api.RunView, o
 	if err != nil {
 		return runSelection{}, err
 	}
-	if _, err := s.workerForTasks(ctx, target, opts.WorkerTasks, true); err != nil {
+	if _, err := s.workerForTasks(ctx, target, opts.WorkerTasks, false); err != nil {
 		return runSelection{}, err
 	}
 	if v := target.view; v != nil {

@@ -201,6 +201,7 @@
     drawerWide: store.get("drawer-wide", "") === "1",
     tabPick: "", tabSticky: "", attempt: "", message: "", check: "",
     nodes: null,
+    authExpired: false,
     skew: 0,                            // server clock minus ours
     order: [],                          // agent ids in the order the current view shows them
   };
@@ -243,9 +244,38 @@
 
   // ---- Network --------------------------------------------------------------
 
-  async function getJSON(url, signal) {
-    const r = await fetch(url, { signal, headers: { Accept: "application/json" } });
+  function timedSignal(signal, ms) {
+    const t = AbortSignal.timeout(ms);
+    return signal ? AbortSignal.any([signal, t]) : t;
+  }
+  function markAuthExpired() {
+    if (S.authExpired) return;
+    S.authExpired = true;
+    runCtl?.abort();
+    stopLive();
+    stopSpark();
+    if (insightRun) {
+      clearTimeout(insightRun.timer);
+      insightRun.ctl.abort();
+      insightRun = null;
+    }
+    for (const el of document.querySelectorAll(".conn")) {
+      el.hidden = false;
+      el.textContent = "Session expired · run swarm ui to reconnect";
+    }
+  }
+  function checkAuth(status) {
+    if (status === 401 || status === 403) {
+      markAuthExpired();
+      return true;
+    }
+    return false;
+  }
+
+  async function getJSON(url, signal, timeoutMs = 10000) {
+    const r = await fetch(url, { signal: timedSignal(signal, timeoutMs), headers: { Accept: "application/json" } });
     if (!r.ok) {
+      checkAuth(r.status);
       let msg = r.statusText;
       try { msg = (await r.json()).message || msg; } catch { /* not JSON */ }
       throw Object.assign(new Error(msg), { status: r.status });
@@ -254,9 +284,12 @@
   }
   // fetchText reads up to cap bytes of an artifact and says how big it is.
   async function fetchText(url, cap, signal) {
-    const r = await fetch(url, { signal, headers: { Range: `bytes=0-${cap - 1}` } });
+    const r = await fetch(url, { signal: timedSignal(signal, 15000), headers: { Range: `bytes=0-${cap - 1}` } });
     if (r.status === 416) return { text: "", binary: false, total: 0, cut: false }; // an empty artifact
-    if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status });
+    if (!r.ok) {
+      checkAuth(r.status);
+      throw Object.assign(new Error(r.statusText), { status: r.status });
+    }
     const buf = new Uint8Array(await r.arrayBuffer());
     const range = r.headers.get("Content-Range");
     const total = range ? Number(range.split("/")[1]) : buf.length;
@@ -265,9 +298,12 @@
   // fetchTailText reads the last cap bytes of an artifact (for check logs) so
   // large failures keep their trailing errors through completion.
   async function fetchTailText(url, cap, signal) {
-    const r = await fetch(url, { signal, headers: { Range: `bytes=-${cap}` } });
+    const r = await fetch(url, { signal: timedSignal(signal, 15000), headers: { Range: `bytes=-${cap}` } });
     if (r.status === 416) return { text: "", binary: false, total: 0, cut: false, tail: false };
-    if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status });
+    if (!r.ok) {
+      checkAuth(r.status);
+      throw Object.assign(new Error(r.statusText), { status: r.status });
+    }
     const buf = new Uint8Array(await r.arrayBuffer());
     const range = r.headers.get("Content-Range");
     let total = buf.length, cut = false;
@@ -297,6 +333,7 @@
   }
   const disconnected = new Set();
   function setConn(feed, ok) {
+    if (S.authExpired) return;
     if (disconnected.has(feed) === !ok) return;
     if (ok) disconnected.delete(feed);
     else disconnected.add(feed);
@@ -310,10 +347,13 @@
   async function railLoop() {
     let fails = 0;
     for (;;) {
+      if (S.authExpired) return;
       await whenVisible();
+      if (S.authExpired) return;
       try {
-        S.runs = await getJSON("/ui/runs");
-      } catch {
+        S.runs = await getJSON("/ui/runs", null, 10000);
+      } catch (e) {
+        if (S.authExpired || checkAuth(e?.status)) return;
         setConn("runs", false);
         await sleep(backoff(++fails));
         continue;
@@ -377,20 +417,21 @@
   async function runLoop(id) {
     const ctl = (runCtl = new AbortController());
     let after = 0, fails = 0;
-    while (!ctl.signal.aborted) {
+    while (!ctl.signal.aborted && !S.authExpired) {
       await whenVisible();
+      if (ctl.signal.aborted || S.authExpired) return;
       const t0 = Date.now();
       let p;
       try {
-        p = await getJSON(`/ui/runs/${encodeURIComponent(id)}?after=${after}&wait=25`, ctl.signal);
+        p = await getJSON(`/ui/runs/${encodeURIComponent(id)}?after=${after}&wait=25`, ctl.signal, 35000);
       } catch (e) {
-        if (ctl.signal.aborted) return;
+        if (ctl.signal.aborted || S.authExpired || checkAuth(e?.status)) return;
         if (e.status === 404) { setConn("run", true); S.missing = true; S.page = null; schedule(renderRun); return; }
         setConn("run", false);
         await sleep(backoff(++fails));
         continue;
       }
-      if (ctl.signal.aborted) return;
+      if (ctl.signal.aborted || S.authExpired) return;
       fails = 0;
       setConn("run", true);
       S.skew = Date.parse(p.now) - Date.now();
@@ -411,17 +452,21 @@
 
   let nodesBusy = false;
   async function refreshNodes() {
-    if (nodesBusy) return;
+    if (nodesBusy || S.authExpired) return true;
     nodesBusy = true;
+    let ok = false;
     try {
-      S.nodes = await getJSON("/v1/nodes");
+      S.nodes = await getJSON("/v1/nodes", null, 10000);
       S.nodesStale = false;
       recordClientNodeSamples(S.nodes);
       setConn("nodes", true);
       syncInsights();
-    } catch {
-      S.nodesStale = true;
-      setConn("nodes", false);
+      ok = true;
+    } catch (e) {
+      if (!S.authExpired && !checkAuth(e?.status)) {
+        S.nodesStale = true;
+        setConn("nodes", false);
+      }
     }
     finally {
       nodesBusy = false;
@@ -431,12 +476,22 @@
       else if (S.view === "timeline" && $("tlHw")) renderTimelineHardware($("tlHw"));
       else if ($("runHosts")) renderRunHosts($("runHosts"));
     }
+    return ok;
   }
   async function nodesLoop() {
+    let fails = 0;
     for (;;) {
+      if (S.authExpired) return;
       await whenVisible();
-      await refreshNodes();
-      await sleep(5000);
+      if (S.authExpired) return;
+      const ok = await refreshNodes();
+      if (S.authExpired) return;
+      if (ok) {
+        fails = 0;
+        await sleep(5000);
+      } else {
+        await sleep(backoff(++fails));
+      }
     }
   }
 
@@ -1656,8 +1711,11 @@
   const logURL = (attempt, name) => `/v1/attempts/${encodeURIComponent(attempt)}/logs/${name}`;
   const logSize = (r) => Number(r.headers.get("Swarm-Log-Size"));
   async function logRequest(url, signal, offset = Number.MAX_SAFE_INTEGER, wait = false) {
-    const r = await fetch(`${url}?offset=${offset}${wait ? "&wait=20" : ""}`, { signal });
-    if (!r.ok) throw Object.assign(new Error(r.statusText), { status: r.status });
+    const r = await fetch(`${url}?offset=${offset}${wait ? "&wait=20" : ""}`, { signal: timedSignal(signal, wait ? 30000 : 10000) });
+    if (!r.ok) {
+      checkAuth(r.status);
+      throw Object.assign(new Error(r.statusText), { status: r.status });
+    }
     return r;
   }
   function logCursor(offset = 0) {

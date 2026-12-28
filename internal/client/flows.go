@@ -237,7 +237,7 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	var worker *api.WorkerChoice
 	var batchRes *SpawnBatchResult
 	if r.Preview {
-		worker, err = s.workerForTasks(ctx, targetInfo, tasks, false)
+		worker, err = s.workerForTasks(ctx, targetInfo, tasks, true)
 		if err != nil {
 			return nil, err
 		}

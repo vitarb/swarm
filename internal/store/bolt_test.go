@@ -307,3 +307,37 @@ func TestBoltFormatInterruptedInitialization(t *testing.T) {
 		t.Errorf("delete metadata bucket: %v", err)
 	}
 }
+
+func TestBoltMalformedRunBucketsRejectWithoutPanic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.db")
+	s := openBolt(t, path)
+	if err := s.update(func(tx *bolt.Tx) error {
+		if _, err := tx.CreateBucket([]byte("r-no-sub")); err != nil {
+			return err
+		}
+		rb, err := tx.CreateBucket([]byte("r-empty-events"))
+		if err != nil {
+			return err
+		}
+		if _, err := rb.CreateBucket(bucketKeys); err != nil {
+			return err
+		}
+		_, err = rb.CreateBucket(bucketEvents)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Events("r-no-sub", 0); err == nil || !strings.Contains(err.Error(), "missing events bucket") {
+		t.Fatalf("missing events bucket: got %v", err)
+	}
+	if _, _, err := s.Append("r-no-sub", ev(1, "k1")); err == nil || !strings.Contains(err.Error(), "missing events or keys bucket") {
+		t.Fatalf("append missing buckets: got %v", err)
+	}
+	if _, err := s.Events("r-empty-events", 0); err == nil || !strings.Contains(err.Error(), "empty event log") {
+		t.Fatalf("empty full event log: got %v", err)
+	}
+	// Incremental read (after > 0) on an existing run with no new events still succeeds with empty slice.
+	if got, err := s.Events("r-empty-events", 1); err != nil || len(got) != 0 {
+		t.Fatalf("incremental read: got %v, err=%v", got, err)
+	}
+}

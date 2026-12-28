@@ -32,6 +32,27 @@ func TestGCDropsReleased(t *testing.T) {
 	}
 }
 
+func TestGCReKeptCommitSurvives(t *testing.T) {
+	gcPrune = "now"
+	t.Cleanup(func() { gcPrune = "" })
+	ctx := context.Background()
+	s := openStore(t)
+	reused := snapshotCheckout(t, s, writeCheckout(t, map[string]string{"a": "reused\n"}))
+	if err := s.Release(ctx, reused.Commit); err != nil {
+		t.Fatal(err)
+	}
+	// Re-pin the released commit before GC (simulating commit reuse without re-uploading bundle).
+	if err := s.Keep(ctx, reused.Commit, reused.Commit); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GC(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(checkout(t, s, reused.Commit, false), "a")); got != "reused\n" {
+		t.Fatalf("re-kept commit checks out %q", got)
+	}
+}
+
 // writeCheckout is a fresh git checkout holding files.
 func writeCheckout(t *testing.T, files map[string]string) string {
 	t.Helper()

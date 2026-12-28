@@ -4,6 +4,14 @@
   // times during the initial pause, so keep deadlines on the selection.
   let insightRun = null;
   function syncInsights() {
+    if (S.authExpired) {
+      if (insightRun) {
+        clearTimeout(insightRun.timer);
+        insightRun.ctl.abort();
+        insightRun = null;
+      }
+      return;
+    }
     const p = S.page, id = S.runId, focus = document.activeElement;
     const visible = S.insights && !S.scrub && !document.hidden && !S.missing &&
       !S.nodesStale && !disconnected.has("run") &&
@@ -54,7 +62,9 @@
         const signal = AbortSignal.any([run.ctl.signal, AbortSignal.timeout(3000)]);
         // The run watch delivers accepted text. Failure leaves facts visible.
         fetch("/v1/runs/" + encodeURIComponent(id) + "/" + kind,
-          { method: "POST", mode: "same-origin", redirect: "error", signal }).catch(() => {});
+          { method: "POST", mode: "same-origin", redirect: "error", signal })
+          .then(r => { if (r && !r.ok) checkAuth(r.status); })
+          .catch(() => {});
       }
       return job.due;
     }

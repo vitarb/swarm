@@ -484,7 +484,7 @@ func TestUIRefusesScopedWorkerToken(t *testing.T) {
 	if code != exitError || !strings.Contains(out, "scoped worker token") {
 		t.Fatalf("swarm ui with worker token: exit %d:\n%s", code, out)
 	}
-	if strings.Contains(out, "swn_worker_only_secret") || strings.Contains(out, "?token=") {
+	if strings.Contains(out, "swn_worker_only_secret") || strings.Contains(out, "?ticket=") || strings.Contains(out, "?token=") {
 		t.Fatalf("swarm ui leaked scoped token into URL/output:\n%s", out)
 	}
 }
@@ -722,7 +722,7 @@ func TestNodesAddURLAndSSHPushAndRevoke(t *testing.T) {
 		return nil
 	}
 
-	code, out = a.sh("nodes", "add", "vit@gpu-box", "--url", srvURL, "--name", "gpu1", "--max-tasks", "2")
+	code, out = a.sh("nodes", "add", "ops@gpu-box", "--url", srvURL, "--name", "gpu1", "--max-tasks", "2")
 	if code != exitOK || len(calls) != 3 {
 		t.Fatalf("ssh push: exit %d calls=%d\n%s", code, len(calls), out)
 	}
@@ -758,7 +758,7 @@ func TestNodesAddURLAndSSHPushAndRevoke(t *testing.T) {
 	// delete each other's staged binary.
 	calls = nil
 	failJoin = true
-	if code, _ := a.sh("nodes", "add", "vit@gpu-box", "--url", srvURL, "--name", "gpu1"); code != exitError {
+	if code, _ := a.sh("nodes", "add", "ops@gpu-box", "--url", srvURL, "--name", "gpu1"); code != exitError {
 		t.Fatalf("failed remote join returned %d, want error", code)
 	}
 	if len(calls) != 4 {
@@ -1046,7 +1046,7 @@ func TestPushNodeSSHRunsUnderPOSIXSh(t *testing.T) {
 
 	// Success: the inner POSIX command runs cleanly, the stage file stays
 	// staged until the (real) join commits it, and the push reports success.
-	code, _ := a.sh("nodes", "add", "vit@gpu-box", "--url", srvURL, "--name", "gpu1")
+	code, _ := a.sh("nodes", "add", "ops@gpu-box", "--url", srvURL, "--name", "gpu1")
 	staged, _ := filepath.Glob(stagedGlob)
 	if code != exitOK || len(staged) != 1 {
 		t.Fatalf("successful push: exit %d, staged=%v", code, staged)
@@ -1058,7 +1058,7 @@ func TestPushNodeSSHRunsUnderPOSIXSh(t *testing.T) {
 	// Failure: `node join` exits 7, so the trap must remove the stage file and
 	// propagate the failure exit code.
 	failJoin = true
-	if code, _ := a.sh("nodes", "add", "vit@gpu-box", "--url", srvURL); code != exitError {
+	if code, _ := a.sh("nodes", "add", "ops@gpu-box", "--url", srvURL); code != exitError {
 		t.Fatalf("failed push returned %d, want error", code)
 	}
 	if staged, _ := filepath.Glob(stagedGlob); len(staged) != 0 {

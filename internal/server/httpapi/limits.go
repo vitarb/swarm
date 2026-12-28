@@ -6,6 +6,7 @@ import "time"
 const (
 	maxJSONBody = 16 << 20 // a declare may carry long prompts
 	maxArtifact = 1 << 30
+	maxBundle   = 2 << 30  // cap git bundle uploads against unbounded disk exhaustion
 	maxLog      = 64 << 20 // per attempt log; beyond it bytes are dropped
 
 	maxWait = 60 * time.Second // longest long-poll the server holds

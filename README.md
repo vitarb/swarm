@@ -23,7 +23,7 @@ Swarm is an orchestration layer for your coding assistant. Install the Swarm ski
 
 ## Benchmarks
 
-In two coding benchmarks, Swarm teams using four local workers beat standalone Codex on delivery time and estimated token cost. Both approaches passed every required check.
+In two coding benchmarks, Swarm teams using four local workers beat standalone Codex on delivery time and estimated token cost. Both approaches passed every required check. Models tested: **Neon** (Gemini 4 Neon High via AgY), **Helium** (Gemini Helium High via AgY), **Codex** (GPT-6.2 Sol via Codex), and **Muse** (local Muse Glimmer 1.5 via Pi).
 
 Four local Muse agents and one Neon integrator delivered a patch in 8m 32s. That’s **32% less time and 23% lower estimated token cost** than standalone Codex. Two AI reviewers evaluated the patches blind and split first place. Their scores totaled **69/80 for Swarm and 70/80 for Codex**.
 
@@ -31,7 +31,7 @@ Four local Muse agents and one Neon integrator delivered a patch in 8m 32s. That
 
 *One run per workflow in the chart. On the second coding task, a single local agent finished fastest. [Full results and pricing assumptions](docs/benchmarks.md).*
 
-**How fast can a team react on a deadline?** In [Asterwake Festival](docs/benchmarks.md#asterwake-festival), Neon and three local Muse workers built software for a 1,000-drone simulation. Their show scored **82.91 vs 77.18** for native Neon and responded to cues **19% sooner** on average. Both leads had native subagents available. Each workflow ran once.
+**How fast can a team react on a deadline?** In [Asterwake Festival](docs/benchmarks.md#asterwake-festival), Neon leads had 20 minutes of preparation before a 10-minute 1,000-drone live show (all ten Swarm patches were integrated before takeoff, with zero in-flight Swarm calls). **Swarm Mixed** (2 Muse + 1 Helium) scored **83.60** and **Swarm Lean** (3 Muse) scored **82.91** with **19% faster** mean cue response than **Native Neon** (**77.18**), while **Swarm Isolated** (peer discovery and board disabled) scored **71.54**. Both native and Swarm leads had native subagents available. Each workflow ran once.
 
 ## Quick start
 
@@ -106,7 +106,7 @@ A **lead** is the assistant you talk to. A **worker** is a coding agent Swarm la
 |---|---|---|---|
 | Claude Code | Yes | Yes | Sign in with a `claude.ai` subscription. |
 | Codex | Yes | Yes | Use file-backed ChatGPT login with `cli_auth_credentials_store = "file"`. |
-| AgY (Antigravity CLI) | Yes | Yes | Run `swarm login agy` on each machine. Requires systemd 256+. |
+| AgY (Antigravity CLI) | Yes | Yes | Run `swarm login agy` on each machine. Requires systemd 256+, `dbus-daemon` and `gnome-keyring-daemon`. |
 | Pi | Yes | Yes | Configure Pi with a provider login or a local model server. |
 | OpenCode | Yes | No | MCP and skill integration only. |
 
@@ -138,4 +138,4 @@ Swarm is a pre-release. Protocols, configuration, event formats and CLI or MCP r
 
 Swarm currently supports **Linux only** (x86-64 and ARM64). **macOS support is planned** but hasn't been implemented yet.
 
-You'll need `systemd --user` with cgroup v2, Git 2.40+, `bubblewrap` and `passt` (for `pasta`).
+You'll need `systemd --user` with cgroup v2, Git 2.40+, `bubblewrap` and `passt` (for `pasta`). On Ubuntu 24.04+ hosts where AppArmor restricts unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns=1`), allow `bwrap` via an AppArmor profile or sysctl so worker sandboxes can start. AgY workers additionally require systemd 256+, `dbus-daemon`, and `gnome-keyring-daemon`.

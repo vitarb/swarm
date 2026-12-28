@@ -386,6 +386,21 @@ func piAdvertised(models, auth map[string]any) []string {
 	return slices.Compact(out)
 }
 
+func piUsableAuth(auth map[string]any) bool {
+	for _, v := range auth {
+		entry, _ := v.(map[string]any)
+		if str(entry, "type") == "oauth" {
+			if exp, ok := piExpiry(entry); !ok || time.Until(exp) <= ttlFloor+ttlMargin {
+				continue
+			}
+		}
+		if len(entry) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (pi) Probe(_ context.Context, o ProbeOptions) Status {
 	getenv := envOrOS(o.Getenv)
 	root, cli, err := piRuntime(getenv, o.Binary)
@@ -400,33 +415,74 @@ func (pi) Probe(_ context.Context, o ProbeOptions) Status {
 	}
 	agentDir := piAgentDir(getenv)
 	provider, modelID := piProviderModel("", piSettings(agentDir))
-	models, _ := readLogin(filepath.Join(agentDir, "models.json"), "Pi models", "pi")
-	auth, _ := readLogin(filepath.Join(agentDir, "auth.json"), "Pi", "pi")
+	modelsPath := filepath.Join(agentDir, "models.json")
+	authPath := filepath.Join(agentDir, "auth.json")
+	models, modelsErr := readLogin(modelsPath, "Pi models", "pi")
+	auth, authErr := readLogin(authPath, "Pi", "pi")
+	var parseErrs []string
+	if modelsErr != nil && isFile(modelsPath) {
+		parseErrs = append(parseErrs, modelsErr.Error())
+	}
+	if authErr != nil && isFile(authPath) {
+		parseErrs = append(parseErrs, authErr.Error())
+	}
 	st.Models = piAdvertised(models, auth)
+	providers, _ := models["providers"].(map[string]any)
+	anyUsable := len(providers) > 0 || piUsableAuth(auth)
+
 	if provider == "" {
-		// Without a default provider the model names it; any login will do.
-		providers, _ := models["providers"].(map[string]any)
-		st.Ready = len(auth) > 0 || len(providers) > 0
+		// Without a default provider the model names it; require at least one usable provider.
+		st.Ready = anyUsable
 		if !st.Ready {
-			st.Detail = "Pi has no provider configured in " + agentDir + "; run `pi` and sign in"
+			if len(parseErrs) > 0 {
+				st.Detail = strings.Join(parseErrs, "; ")
+			} else if len(auth) > 0 {
+				st.Detail = "Pi OAuth login in " + agentDir + " has expired; run `pi` once to refresh it"
+			} else {
+				st.Detail = "Pi has no provider configured in " + agentDir + "; run `pi` and sign in"
+			}
+		} else if len(parseErrs) > 0 {
+			st.Detail = strings.Join(parseErrs, "; ")
 		}
 		return st
 	}
-	if providers, _ := models["providers"].(map[string]any); providers[provider] != nil {
-		st.Ready = true
-	}
+
+	defaultReady := providers[provider] != nil
+	defaultExpired := false
 	if entry, ok := auth[provider].(map[string]any); ok {
-		st.Ready = true
 		if str(entry, "type") == "oauth" {
 			if exp, ok := piExpiry(entry); !ok || time.Until(exp) <= ttlFloor+ttlMargin {
-				st.Ready, st.Detail = false, fmt.Sprintf("the Pi login for %s expires in less than 3 minutes; run `pi` once to refresh it", provider)
+				defaultExpired = true
+			} else {
+				defaultReady = true
 			}
+		} else if len(entry) > 0 {
+			defaultReady = true
 		}
 	}
-	if st.Ready && modelID != "" && !strings.ContainsAny(provider+modelID, "* \t\r\n") {
-		st.DefaultModel = provider + "/" + modelID
+	if defaultReady && !defaultExpired {
+		st.Ready = true
+		if modelID != "" && !strings.ContainsAny(provider+modelID, "* \t\r\n") {
+			st.DefaultModel = provider + "/" + modelID
+		}
+		if len(parseErrs) > 0 {
+			st.Detail = strings.Join(parseErrs, "; ")
+		}
+		return st
 	}
-	if !st.Ready && st.Detail == "" {
+	// If only the default provider's OAuth token expired while another usable
+	// provider (for example a local models.json provider) is configured, keep
+	// Pi ready and clear DefaultModel with a warning.
+	if defaultExpired && anyUsable {
+		st.Ready = true
+		st.Detail = fmt.Sprintf("Pi's default provider %s login expires in less than 3 minutes (other providers remain usable); pass an explicit provider/model or run `pi` to refresh", provider)
+		return st
+	}
+	if len(parseErrs) > 0 {
+		st.Detail = strings.Join(parseErrs, "; ")
+	} else if defaultExpired {
+		st.Detail = fmt.Sprintf("the Pi login for %s expires in less than 3 minutes; run `pi` once to refresh it", provider)
+	} else {
 		st.Detail = fmt.Sprintf("Pi's default provider %s is not configured in %s; run `pi` and sign in", provider, agentDir)
 	}
 	return st

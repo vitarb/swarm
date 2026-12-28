@@ -16,15 +16,15 @@ func TestDescribePriorityAliasesAndModelLimits(t *testing.T) {
 		Harness: config.ByHarness[config.NodeHarness]{
 			Pi: config.NodeHarness{
 				Aliases: map[string]string{
-					"qwen4":    "qwen4-local/qwen4-35b-mxfp8",
-					"deepseek": "deepseek-local/deepseek-v4.1-flash-1214",
+					"qwen4":    "mid-local/coder-32b",
+					"deepseek": "large-local/coder-large",
 				},
 			},
 		},
 		Model: map[string]config.ModelLimit{
-			"deepseek":                    {MaxConcurrent: 1},
-			"qwen4-local/qwen4-35b-mxfp8": {MaxConcurrent: 4},
-			"qwen4":                       {MaxConcurrent: 3}, // stricter than 4
+			"deepseek":            {MaxConcurrent: 1},
+			"mid-local/coder-32b": {MaxConcurrent: 4},
+			"qwen4":               {MaxConcurrent: 3}, // stricter than 4
 		},
 	}
 	n := &Node{
@@ -39,15 +39,15 @@ func TestDescribePriorityAliasesAndModelLimits(t *testing.T) {
 	if info.Priority != 10 {
 		t.Fatalf("info.Priority = %d, want 10", info.Priority)
 	}
-	if got := info.Harnesses["pi"].Aliases["qwen4"]; got != "qwen4-local/qwen4-35b-mxfp8" {
+	if got := info.Harnesses["pi"].Aliases["qwen4"]; got != "mid-local/coder-32b" {
 		t.Fatalf("pi alias qwen4 = %q", got)
 	}
 	// Alias-keyed deepseek cap canonicalizes onto the concrete selector.
-	if got := info.ModelLimits["deepseek-local/deepseek-v4.1-flash-1214"]; got != 1 {
+	if got := info.ModelLimits["large-local/coder-large"]; got != 1 {
 		t.Fatalf("concrete deepseek cap = %d, want 1", got)
 	}
 	// Stricter alias cap (3) beats looser concrete cap (4).
-	if got := info.ModelLimits["qwen4-local/qwen4-35b-mxfp8"]; got != 3 {
+	if got := info.ModelLimits["mid-local/coder-32b"]; got != 3 {
 		t.Fatalf("concrete qwen4 cap = %d, want 3", got)
 	}
 }

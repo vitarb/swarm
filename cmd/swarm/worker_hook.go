@@ -21,7 +21,6 @@ var workerHookNow = time.Now
 // runWorkerHook runs inside a worker sandbox as a harness hook:
 //   - `swarm _worker-hook agy pre-invocation`
 //   - `swarm _worker-hook codex post-tool`
-//   - `swarm _worker-hook claude post-tool`
 //
 // It checks two independent runtime signals and always fails open with {} so
 // a hook error or lock contention never stalls a worker:
@@ -39,7 +38,7 @@ func runWorkerHook(c *cli, args []string) int {
 	}
 	harness, event := args[0], args[1]
 	isAgy := harness == "agy" && event == "pre-invocation"
-	isPostTool := (harness == "codex" || harness == "claude") && event == "post-tool"
+	isPostTool := harness == "codex" && event == "post-tool"
 	if !isAgy && !isPostTool {
 		fmt.Fprintln(c.stdout, "{}")
 		return exitOK

@@ -26,10 +26,16 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: '1.26.x'
+      - run: go mod tidy -diff
       - run: make vet
       - run: CGO_ENABLED=1 go test -short -race ./...
       - run: make build
+      - name: Cross-compile arm64 and verify release licenses
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /dev/null ./cmd/swarm
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 bash .github/release-licenses.sh > "$RUNNER_TEMP/THIRD_PARTY_LICENSES.txt"
+          test -s "$RUNNER_TEMP/THIRD_PARTY_LICENSES.txt"
       - name: Install bubblewrap and passt
         run: |
           sudo apt-get update
@@ -43,11 +49,30 @@ jobs:
           bwrap --version
           pasta --version
           command -v aa-status >/dev/null && sudo aa-status --enabled 2>&1 || true
-          go test -count=1 -v ./internal/runtime -run '^TestSandbox' | tee "$RUNNER_TEMP/sandbox.log"
-          grep -q '^--- PASS: TestSandboxStdio ' "$RUNNER_TEMP/sandbox.log"
-          if grep -q '^--- SKIP: TestSandbox' "$RUNNER_TEMP/sandbox.log"; then
-            exit 1
-          fi
+          go test -count=1 -json ./internal/runtime -run '^TestSandbox' | tee "$RUNNER_TEMP/sandbox.jsonl"
+          python3 - "$RUNNER_TEMP/sandbox.jsonl" <<'PYTHON'
+          import json, sys
+          passed = set()
+          skipped = []
+          failed = []
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  ev = json.loads(line)
+                  t = ev.get("Test")
+                  if not t:
+                      continue
+                  act = ev.get("Action")
+                  if act == "pass":
+                      passed.add(t)
+                  elif act == "skip":
+                      skipped.append(t)
+                  elif act == "fail":
+                      failed.append(t)
+          assert "TestSandboxStdio" in passed, f"TestSandboxStdio missing from passed: {sorted(passed)}"
+          assert not failed, f"sandbox tests failed: {failed}"
+          assert not skipped, f"sandbox tests or subtests skipped: {skipped}"
+          print(f"Verified {len(passed)} sandbox tests/subtests passed with 0 skips.")
+          PYTHON
       - name: Verify the built CLI
         run: |
           ./bin/swarm version

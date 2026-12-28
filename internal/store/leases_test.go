@@ -27,7 +27,7 @@ func TestLeaseRestartCompactionAndFailure(t *testing.T) {
 		t.Fatalf("Delete(_leases) = %v, want ErrNotFound", err)
 	}
 
-	payload := []byte(`{"id":"l-1","node":"anton","model":"m","slots":4}`)
+	payload := []byte(`{"id":"l-1","node":"node-a","model":"m","slots":4}`)
 	if err := s.SaveLease("l-1", payload); err != nil {
 		t.Fatal(err)
 	}

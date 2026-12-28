@@ -126,7 +126,7 @@ Paired values show both trials. Every build passed **480/480 comparisons** acros
 
 | Model used | Fresh input | Cache read | Output |
 |---|---:|---:|---:|
-| `muse-local/muse-glimmer-1.5` | $0.10 | $0.01 | $0.35 |
+| `local/muse-glimmer-1.5` | $0.10 | $0.01 | $0.35 |
 | `gemini-helium-high` | $0.50 | $0.05 | $3.00 |
 | `gemini-4-neon-high` | $2.00 | $0.20 | $12.00 |
 | `gpt-6.2-sol` (high effort) | $2.50 | $0.25 | $15.00 |

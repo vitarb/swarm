@@ -250,12 +250,12 @@ func TestMultiNodeModelEffortAndSixTiles(t *testing.T) {
 		return r
 	}
 	agents := []ui.Row{
-		mk("arch", "primarybox", "deepseek-local/deepseek-v4.1-flash-1214", "high"),
+		mk("arch", "primarybox", "large-local/coder-large", "high"),
 		mk("w1", "workerbox", "qwen4-q3-96k-local/qwen4-35b-q3-96k", "high"),
 		mk("w2", "workerbox", "qwen4-q3-96k-local/qwen4-35b-q3-96k", "high"),
-		mk("w3", "primarybox", "qwen4-local/qwen4-35b-mxfp8", "high"),
-		mk("w4", "primarybox", "qwen4-local/qwen4-35b-mxfp8", "high"),
-		mk("w5", "primarybox", "qwen4-local/qwen4-35b-mxfp8", "high"),
+		mk("w3", "primarybox", "mid-local/coder-32b", "high"),
+		mk("w4", "primarybox", "mid-local/coder-32b", "high"),
+		mk("w5", "primarybox", "mid-local/coder-32b", "high"),
 	}
 	sel := selectTiles(agents, "", 160, 44, false)
 	if len(sel.visible()) != 6 || len(sel.tiles) != 6 || len(sel.ribbon) != 0 {

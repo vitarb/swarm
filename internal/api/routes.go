@@ -78,6 +78,7 @@ var (
 	RouteBinary           = Route{"GET", "/v1/binary"}        // the server's own executable (or cached ?os=&arch=), for joining/updating
 	RouteJoinTicketCreate = Route{"POST", "/v1/join-tickets"} // admin/local: mint short-lived enrollment ticket
 	RouteJoin             = Route{"POST", "/v1/join"}         // join-ticket auth: exchange ticket for scoped node token
+	RouteUITicketCreate   = Route{"POST", "/v1/ui-tickets"}   // admin/local: mint short-lived single-use dashboard ticket
 
 	// Nodes.
 	RouteNodeRegister = Route{"POST", "/v1/nodes/{node}/register"} // NodeInfo → RegisterResponse
@@ -145,13 +146,13 @@ var (
 
 // Routes lists every route, so the server can check it serves them all.
 var Routes = []Route{
-	RouteHealth, RouteShutdown, RouteBinary, RouteJoinTicketCreate, RouteJoin,
+	RouteHealth, RouteShutdown, RouteBinary, RouteJoinTicketCreate, RouteJoin, RouteUITicketCreate,
 	RouteNodeRegister, RouteNodePoll, RouteNodes, RouteNodeDrain, RouteNodeLeave, RouteNodeRevoke,
 	RouteRecords, RouteAttemptLiveDiff, RouteLogPut, RouteLogGet,
 	RouteArtifactPut, RouteArtifactGet, RouteArtifactHead,
 	RouteGitHave, RouteGitAncestry, RouteBundlePut, RouteBundleGet,
 	RouteResolveWorker, RouteRunCreate, RouteRuns, RouteRun, RouteRunEvents, RouteRunTitle, RouteRunSummary, RouteRunClose,
-	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteInsights, RouteConfigReload,
+	RouteMemberJoin, RouteMemberLeave, RouteStats, RouteEconomics, RouteInsights, RouteInsightsAck, RouteConfigReload,
 	RouteTasks, RouteTaskUpdate, RouteTaskAccept, RouteTaskCancel, RouteTaskInterrupt, RouteTaskLiveDiff, RouteTaskRetry,
 	RouteMessages, RouteApplied,
 	RouteLeaseAcquire, RouteLeases, RouteLeaseRenew, RouteLeaseBind, RouteLeaseRelease,

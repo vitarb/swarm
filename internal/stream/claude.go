@@ -31,6 +31,18 @@ func (d *claudeDriver) Parse(line []byte) []Event {
 		return d.assistant(child(obj, "message"))
 	case "user":
 		return d.user(child(obj, "message"))
+	case "error":
+		msg := str(child(obj, "error"), "message")
+		if msg == "" {
+			msg = str(obj, "message")
+		}
+		if msg == "" {
+			msg = str(obj, "error")
+		}
+		if msg == "" {
+			msg = "error"
+		}
+		return []Event{{Kind: KindError, IsError: true, Summary: "Error: " + runePrefix(firstLine(msg), 120), Text: msg, RawType: "error"}}
 	case "result":
 		return []Event{claudeResult(obj)}
 	}

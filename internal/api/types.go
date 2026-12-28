@@ -445,6 +445,13 @@ type JoinTicketResponse struct {
 	MaxUses   int       `json:"max_uses"`
 }
 
+// UITicketResponse is a short-lived, single-use dashboard sign-in ticket
+// exchanged via GET /?ticket=... for a scoped browser session cookie.
+type UITicketResponse struct {
+	Ticket    string    `json:"ticket"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // JoinRequest redeems a join ticket for a scoped per-node bearer token.
 type JoinRequest struct {
 	NodeID model.NodeID `json:"node_id"`

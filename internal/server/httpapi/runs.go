@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"os"
 	"strconv"
@@ -11,6 +13,11 @@ import (
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/server"
 )
+
+func digestString(s string) model.Digest {
+	sum := sha256.Sum256([]byte(s))
+	return model.Digest(hex.EncodeToString(sum[:]))
+}
 
 func (s *Server) resolveWorker(w http.ResponseWriter, r *http.Request) {
 	var req api.WorkerRequest
@@ -37,6 +44,10 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.pinCommit(req.Base.Commit)()
+	if err := s.keepCommits(r.Context(), req.Base.Commit); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	id, err := s.eng.CreateRun(req)
 	if err != nil {
 		s.fail(w, r, err)
@@ -196,10 +207,12 @@ func (s *Server) declare(w http.ResponseWriter, r *http.Request) {
 			fn()
 		}
 	}()
+	var baseCommits []model.GitHash
 	for i := range req.Tasks {
 		t := &req.Tasks[i]
 		if t.Base != nil {
 			unpins = append(unpins, s.pinCommit(t.Base.Commit))
+			baseCommits = append(baseCommits, t.Base.Commit)
 		}
 		for _, f := range t.DiffInputs {
 			unpins = append(unpins, s.pinArtifact(f.Digest))
@@ -208,16 +221,21 @@ func (s *Server) declare(w http.ResponseWriter, r *http.Request) {
 			unpins = append(unpins, s.pinArtifact(f.Digest))
 		}
 		if t.Prompt != "" && t.PromptSHA == "" {
-			sha, err := s.artifacts.put(strings.NewReader(t.Prompt), "")
+			want := digestString(t.Prompt)
+			unpins = append(unpins, s.pinArtifact(want))
+			sha, err := s.artifacts.put(strings.NewReader(t.Prompt), want)
 			if err != nil {
 				s.fail(w, r, err)
 				return
 			}
 			t.PromptSHA, t.Prompt = sha, ""
-		}
-		if t.PromptSHA != "" {
+		} else if t.PromptSHA != "" {
 			unpins = append(unpins, s.pinArtifact(t.PromptSHA))
 		}
+	}
+	if err := s.keepCommits(r.Context(), baseCommits...); err != nil {
+		s.fail(w, r, err)
+		return
 	}
 	resp, err := s.eng.Declare(runParam(r), caller(r), req)
 	if err != nil {
@@ -246,18 +264,23 @@ func (s *Server) resolvePromptOverride(run model.RunID, c server.Caller, task mo
 	}
 	switch {
 	case prompt != nil:
-		sha, err := s.artifacts.put(strings.NewReader(*prompt), "")
+		want := digestString(*prompt)
+		unpin := s.pinArtifact(want)
+		sha, err := s.artifacts.put(strings.NewReader(*prompt), want)
 		if err != nil {
+			unpin()
 			return nil, err
 		}
 		*promptSHA = sha
-		return s.pinArtifact(sha), nil
+		return unpin, nil
 	case *promptAppend != "":
 		prevSHA, err := s.eng.TaskPrompt(run, c, task, act, expectedRev)
 		if err != nil {
 			return nil, err
 		}
+		unpinPrev := s.pinArtifact(prevSHA)
 		prevBytes, err := os.ReadFile(s.artifacts.path(prevSHA))
+		unpinPrev()
 		if err != nil {
 			return nil, err
 		}
@@ -265,13 +288,16 @@ func (s *Server) resolvePromptOverride(run model.RunID, c server.Caller, task mo
 		if trimmed := strings.TrimRight(string(prevBytes), "\n"); trimmed != "" {
 			combined = trimmed + "\n\n" + *promptAppend
 		}
-		sha, err := s.artifacts.put(strings.NewReader(combined), "")
+		want := digestString(combined)
+		unpin := s.pinArtifact(want)
+		sha, err := s.artifacts.put(strings.NewReader(combined), want)
 		if err != nil {
+			unpin()
 			return nil, err
 		}
 		*promptSHA = sha
 		*promptAppend = ""
-		return s.pinArtifact(sha), nil
+		return unpin, nil
 	default:
 		return s.pinArtifact(*promptSHA), nil
 	}
@@ -293,6 +319,10 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 	req.Prompt = nil
 	if req.Base != nil {
 		defer s.pinCommit(req.Base.Commit)()
+		if err := s.keepCommits(r.Context(), req.Base.Commit); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	if req.DiffInputs != nil {
 		for _, f := range *req.DiffInputs {

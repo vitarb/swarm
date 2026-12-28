@@ -1385,8 +1385,11 @@ func printApplyBatch(out io.Writer, batch *client.ApplyBatchResult) {
 	fmt.Fprintf(out, "summary: %s %d patch(es), skipped %d conflict(s)", verb, len(batch.Applied), len(batch.Skipped))
 	if failure := batch.Failed; failure != nil {
 		fmt.Fprintf(out, ", stopped at %s (sha %s)", failure.ID, short(failure.SHA))
-		if failure.Written != nil {
+		switch {
+		case failure.Written != nil:
 			fmt.Fprint(out, " (patch landed without receipt)")
+		case len(failure.PartialPaths) > 0:
+			fmt.Fprintf(out, " (partial write: %d path(s) modified on disk: %s)", len(failure.PartialPaths), strings.Join(failure.PartialPaths, ", "))
 		}
 	}
 	fmt.Fprintln(out)

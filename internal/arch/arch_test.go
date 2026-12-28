@@ -10,6 +10,8 @@ import (
 
 	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/harness"
+	"github.com/vitarb/swarm/internal/install"
+	"github.com/vitarb/swarm/internal/mcp"
 	"github.com/vitarb/swarm/internal/stream"
 )
 
@@ -27,10 +29,13 @@ var rules = []struct {
 }{
 	{pkgs: []string{"model"}, deny: []string{anything}, stdOnly: true},
 	{pkgs: []string{"stream", "scrub"}, deny: []string{anything}},
+	{pkgs: []string{"api", "config", "store"}, deny: []string{"server", "node", "inference", "runtime", "repo", "harness", "stream", "scrub", "client", "mcp", "ui", "tui", "install"}},
 	{pkgs: []string{"harness", "stream"}, deny: []string{"server", "node", "store", "api", "client", "mcp", "runtime", "repo", "config"}},
 	{pkgs: []string{"node", "inference", "runtime", "repo", "scrub"}, deny: []string{"server", "store"}},
 	{pkgs: []string{"server"}, deny: []string{"node", "inference", "runtime"}},
+	{pkgs: []string{"client", "mcp"}, deny: []string{"server", "store", "node", "inference", "runtime", "harness", "stream", "ui", "tui", "install"}},
 	{pkgs: []string{"ui", "tui"}, deny: []string{"server", "store", "node", "runtime", "harness", "stream", "mcp"}},
+	{pkgs: []string{"scaletest"}, deny: []string{"server", "store", "node", "runtime", "client", "mcp", "ui", "tui", "install"}},
 	{pkgs: []string{"install"}, deny: []string{"server", "node", "store", "runtime", "repo", "harness", "stream", "api", "client", "mcp", "ui"}},
 }
 
@@ -156,6 +161,46 @@ func TestWorkerHarnesses(t *testing.T) {
 	for layer, names := range map[string][]string{"adapter": harness.Names, "stream": stream.Harnesses[:]} {
 		if !slices.Equal(configured, slices.Sorted(slices.Values(names))) {
 			t.Errorf("config workers %v differ from %s workers %v", configured, layer, names)
+		}
+	}
+}
+
+// Codex auto-approvals live in internal/install while MCP tools live in
+// internal/mcp; verify they stay aligned and apply_patch is never auto-approved.
+func TestCodexApprovedToolsMatchMCP(t *testing.T) {
+	lead := mcp.LeadToolNames()
+	approved := install.CodexApproved()
+	for _, name := range approved {
+		if !slices.Contains(lead, name) {
+			t.Errorf("codexApproved contains unknown MCP tool %q (not in %v)", name, lead)
+		}
+		if name == "apply_patch" {
+			t.Errorf("codexApproved must never include apply_patch")
+		}
+	}
+	if !slices.Contains(approved, "interrupt_agent") {
+		t.Errorf("codexApproved missing interrupt_agent")
+	}
+}
+
+// Every top-level internal/<pkg> package (other than arch itself) must appear
+// in rules so new packages cannot bypass boundary enforcement silently.
+func TestAllInternalPackagesCovered(t *testing.T) {
+	g := graph(t)
+	covered := map[string]bool{"arch": true}
+	for _, r := range rules {
+		for _, name := range r.pkgs {
+			covered[name] = true
+		}
+	}
+	prefix := module + "/internal/"
+	for p := range g {
+		if !strings.HasPrefix(p, prefix) {
+			continue
+		}
+		top, _, _ := strings.Cut(strings.TrimPrefix(p, prefix), "/")
+		if !covered[top] {
+			t.Errorf("internal/%s has no entry in internal/arch rules", top)
 		}
 	}
 }

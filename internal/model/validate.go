@@ -126,6 +126,11 @@ func (w *Workspace) validate() error {
 	default:
 		return invalid("workspace.deps %q is not one of none, bind, setup", w.Deps)
 	}
+	for _, dir := range w.BindDirs {
+		if !ValidBindDir(dir) {
+			return invalid("workspace.bind_dirs entry %q must be a clean repo-relative path (not .git)", dir)
+		}
+	}
 	return nil
 }
 
@@ -332,6 +337,15 @@ func ValidRelPath(p string) bool {
 		return false
 	}
 	return true
+}
+
+// ValidBindDir reports whether p is a safe repo-relative path for bind_dirs
+// (no traversal, absolute path, backslash, NUL, or .git).
+func ValidBindDir(p string) bool {
+	if !ValidRelPath(p) {
+		return false
+	}
+	return p != ".git" && !strings.HasPrefix(p, ".git/")
 }
 
 // validateInputs rejects a task that names itself or names any task twice

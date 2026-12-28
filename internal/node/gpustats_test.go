@@ -30,7 +30,7 @@ func TestGPUDevices(t *testing.T) {
 	t.Setenv("PATH", root)
 	write("nvidia-smi", `#!/bin/sh
 echo '0, NVIDIA GeForce RTX 5060 Ti, 0, 16311, 0, 0.00, [N/A], 41.49'
-echo '1, NVIDIA RTX PRO 6000, 42160, 97887, 19, 20.93, 325.00, 38.54'
+echo '1, NVIDIA Workstation GPU, 42160, 97887, 19, 20.93, 325.00, 38.54'
 echo '2, "limited, telemetry", 120, 8192, 101, NaN, +Inf, [Not Supported]'
 echo '3, unavailable, N/A, 16384, 0, 15, 150, 50'
 echo '4, malformed'
@@ -52,7 +52,7 @@ echo '5, invalid, 99999, 4096, 0, 0, 0, 0'`)
 	write("card14/device/mem_info_vram_used", "0")
 
 	want := []api.GPUUsage{
-		{Index: 1, Name: "NVIDIA RTX PRO 6000", MemUsedMiB: 42160, MemTotalMiB: 97887,
+		{Index: 1, Name: "NVIDIA Workstation GPU", MemUsedMiB: 42160, MemTotalMiB: 97887,
 			Utilization: new(19), PowerWatts: new(20.93), PowerLimitWatts: new(325.0), TemperatureC: new(39)},
 		{Index: 12, Name: "Radeon", MemUsedMiB: 1024, MemTotalMiB: 24576,
 			Utilization: new(53), PowerWatts: new(98.75), PowerLimitWatts: new(310.0), TemperatureC: new(49)},

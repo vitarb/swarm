@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,12 +133,16 @@ func (claude) Prepare(ctx context.Context, r Request) (*Plan, error) {
 		return nil, err
 	}
 	exp, hasExp := claudeExpiry(oauth)
+	var refreshErr string
 	if hasExp && time.Until(exp) <= claudeRefreshBelow && str(oauth, "refreshToken") != "" {
-		if refreshClaude(ctx, exe, cfgDir, getenv) {
+		ok, detail := refreshClaude(ctx, exe, cfgDir, getenv, str(oauth, "accessToken"), str(oauth, "refreshToken"))
+		if ok {
 			if fresh, err := claudeOAuth(cfgDir); err == nil {
 				oauth = fresh
 				exp, hasExp = claudeExpiry(oauth)
 			}
+		} else {
+			refreshErr = detail
 		}
 	}
 	if !hasExp {
@@ -145,6 +150,9 @@ func (claude) Prepare(ctx context.Context, r Request) (*Plan, error) {
 	}
 	timeout, warning, err := clampToLogin(exp, r.Timeout, "Claude Code", claudeFix)
 	if err != nil {
+		if refreshErr != "" {
+			return nil, fmt.Errorf("%w (automatic refresh failed: %s)", err, refreshErr)
+		}
 		return nil, err
 	}
 
@@ -222,28 +230,28 @@ var claudeRefreshWaiting = func() {}
 // versions, so every installed version serializes on the same lock; the
 // login is re-read under the lock because another worker may have just
 // refreshed it. It reports whether the login may now be fresh.
-func refreshClaude(ctx context.Context, exe, cfgDir string, getenv func(string) string) bool {
+func refreshClaude(ctx context.Context, exe, cfgDir string, getenv func(string) string, secrets ...string) (bool, string) {
 	lockDir := filepath.Join(xdgStateHome(getenv), "swarm")
 	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		return false
+		return false, err.Error()
 	}
 	lock, err := os.OpenFile(filepath.Join(lockDir, "claude-refresh.lock"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return false
+		return false, err.Error()
 	}
 	defer lock.Close() // releases the flock
 	claudeRefreshWaiting()
 	if err := flockContext(ctx, lock); err != nil {
-		return false
+		return false, err.Error()
 	}
 	if oauth, err := claudeOAuth(cfgDir); err == nil {
 		if exp, ok := claudeExpiry(oauth); ok && time.Until(exp) > claudeFresh {
-			return true
+			return true, ""
 		}
 	}
 	empty, err := os.MkdirTemp("", "swarm-claude-refresh-")
 	if err != nil {
-		return false
+		return false, err.Error()
 	}
 	defer os.RemoveAll(empty)
 	ctx, cancel := context.WithTimeout(ctx, claudeRefreshLimit)
@@ -259,9 +267,41 @@ func refreshClaude(ctx context.Context, exe, cfgDir string, getenv func(string) 
 		"Reply OK.")
 	cmd.Dir = empty
 	cmd.Env = claudeRefreshEnv(cfgDir, getenv)
-	// No pipes (stdout and stderr are /dev/null), so a child the CLI leaves
-	// behind cannot hold Run past the timeout.
-	return cmd.Run() == nil
+	// Redirect stderr to a private regular file rather than a pipe so an
+	// orphaned child cannot hold Run past the deadline while still letting us
+	// report bounded refresh failures.
+	stderrPath := filepath.Join(empty, "stderr.log")
+	if f, err := os.OpenFile(stderrPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600); err == nil {
+		cmd.Stderr = f
+		defer f.Close()
+	}
+	if err := cmd.Run(); err != nil {
+		return false, readBoundedStderr(stderrPath, err, secrets...)
+	}
+	return true, ""
+}
+
+func readBoundedStderr(path string, runErr error, secrets ...string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return runErr.Error()
+	}
+	defer f.Close()
+	raw, _ := io.ReadAll(io.LimitReader(f, 256))
+	msg := strings.TrimSpace(string(raw))
+	if msg == "" {
+		return runErr.Error()
+	}
+	msg = strings.Join(strings.Fields(msg), " ")
+	for _, s := range secrets {
+		if len(s) >= 8 {
+			msg = strings.ReplaceAll(msg, s, "[REDACTED]")
+		}
+	}
+	if len(msg) > 200 {
+		msg = msg[:200] + "..."
+	}
+	return msg
 }
 
 func claudeRefreshEnv(cfgDir string, getenv func(string) string) []string {

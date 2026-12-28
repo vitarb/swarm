@@ -50,10 +50,10 @@ func TestWave3PlacementPersistenceViewAndPruning(t *testing.T) {
 	}
 	defer e.Shutdown()
 
-	registerPiNode(t, e, "anton", 10, []string{"local/mistral"}, nil, nil, []api.InferenceModel{
+	registerPiNode(t, e, "node-a", 10, []string{"local/mistral"}, nil, nil, []api.InferenceModel{
 		{Model: "local/mistral", State: api.ModelReady, Slots: 4, Busy: 0},
 	})
-	registerPiNode(t, e, "archon", 1, []string{"local/mistral"}, nil, nil, []api.InferenceModel{
+	registerPiNode(t, e, "node-b", 1, []string{"local/mistral"}, nil, nil, []api.InferenceModel{
 		{Model: "local/mistral", State: api.ModelReady, Slots: 2, Busy: 0},
 	})
 
@@ -67,7 +67,7 @@ func TestWave3PlacementPersistenceViewAndPruning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Pin explicitly to archon while anton is ready & idle.
+	// Pin explicitly to node-b while node-a is ready & idle.
 	if _, err := e.Declare(runID, Caller{}, api.DeclareRequest{
 		Tasks: []api.TaskRequest{{
 			ID:        "t1",
@@ -75,7 +75,7 @@ func TestWave3PlacementPersistenceViewAndPruning(t *testing.T) {
 			Harness:   "pi",
 			Model:     "local/mistral",
 			PromptSHA: model.Digest(strings.Repeat("a", 64)),
-			Placement: model.Placement{Node: "archon"},
+			Placement: model.Placement{Node: "node-b"},
 		}},
 	}); err != nil {
 		t.Fatal(err)
@@ -90,8 +90,8 @@ func TestWave3PlacementPersistenceViewAndPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 	att := view.Run.Tasks["t1"].Current()
-	if att == nil || att.Node != "archon" {
-		t.Fatalf("expected attempt placed on archon, got %+v", att)
+	if att == nil || att.Node != "node-b" {
+		t.Fatalf("expected attempt placed on node-b, got %+v", att)
 	}
 	if view.Placements[att.ID] == "" || !strings.Contains(view.Placements[att.ID], "explicit pin") {
 		t.Fatalf("expected RunView.Placements reason, got %q", view.Placements[att.ID])
@@ -103,20 +103,20 @@ func TestWave3PlacementPersistenceViewAndPruning(t *testing.T) {
 	if rec.Reason != "explicit_pin" || !rec.ExplicitPin {
 		t.Fatalf("unexpected placement record: %+v", rec)
 	}
-	// Because buildPlacementEvidence inspects unpinned alternatives, anton must be recorded fits_now!
-	foundAntonFit := false
+	// Because buildPlacementEvidence inspects unpinned alternatives, node-a must be recorded fits_now!
+	foundNodeAFit := false
 	for _, alt := range rec.Alternatives {
-		if alt.Node == "anton" && alt.Availability == "fits_now" {
-			foundAntonFit = true
+		if alt.Node == "node-a" && alt.Availability == "fits_now" {
+			foundNodeAFit = true
 		}
 	}
-	if !foundAntonFit {
-		t.Fatalf("expected anton=fits_now in placement alternatives, got %+v", rec.Alternatives)
+	if !foundNodeAFit {
+		t.Fatalf("expected node-a=fits_now in placement alternatives, got %+v", rec.Alternatives)
 	}
 
 	// Finish attempt, restart engine from same store, confirm restored placement record.
 	if _, err := e.Records(att.ID, api.RecordsRequest{
-		Node: "archon", Epoch: 1,
+		Node: "node-b", Epoch: 1,
 		Records: []api.Record{
 			{Seq: 1, Started: &model.AttemptStarted{Attempt: att.ID, StartTree: gh("start-tree")}},
 			{Seq: 2, Finished: &model.AttemptFinished{
@@ -171,7 +171,7 @@ func TestWave3SpeedTierCalibrationHysteresisAndIQR(t *testing.T) {
 		if nodeOverride {
 			nodeTiers = map[string]string{"local/m": configuredTier}
 		}
-		registerPiNode(t, e, "anton", 10, []string{"local/m"}, nodeTiers, nil, nil)
+		registerPiNode(t, e, "node-a", 10, []string{"local/m"}, nodeTiers, nil, nil)
 
 		seq := uint64(1)
 		dayOffset := 0
@@ -188,7 +188,7 @@ func TestWave3SpeedTierCalibrationHysteresisAndIQR(t *testing.T) {
 					finishedAt:         fin,
 					startedAt:          fin.Add(-12 * time.Second),
 					placedAt:           fin.Add(-12 * time.Second),
-					node:               "anton",
+					node:               "node-a",
 					harness:            "pi",
 					model:              "local/m",
 					effort:             "high",
@@ -290,23 +290,23 @@ func TestWave3TimeoutIncidentRegressionCanaryIsolationAndFollowUp(t *testing.T) 
 	defer e.Shutdown()
 
 	now := clk.Now()
-	// Single run (cvxm-style): 2 concurrent 1500s Archon Muse audit timeouts + 1.4s scratch canary timeout.
+	// Single run (timeout-style): 2 concurrent 1500s NodeB Muse audit timeouts + 1.4s scratch canary timeout.
 	e.obs.upsert(&attemptObs{
-		key: obsKey{run: "r-cvxm", attempt: "r-cvxm-1"}, seq: 1,
-		finishedAt: now.Add(-30 * time.Hour), node: "archon", harness: "pi", model: "local/muse",
+		key: obsKey{run: "r-timeout", attempt: "r-timeout-1"}, seq: 1,
+		finishedAt: now.Add(-30 * time.Hour), node: "node-b", harness: "pi", model: "local/muse",
 		stage: "audit", workloadClass: "review_ro", timeoutClass: "long",
 		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 1500,
 	})
 	e.obs.upsert(&attemptObs{
-		key: obsKey{run: "r-cvxm", attempt: "r-cvxm-2"}, seq: 2,
-		finishedAt: now.Add(-30 * time.Hour), node: "archon", harness: "pi", model: "local/muse",
+		key: obsKey{run: "r-timeout", attempt: "r-timeout-2"}, seq: 2,
+		finishedAt: now.Add(-30 * time.Hour), node: "node-b", harness: "pi", model: "local/muse",
 		stage: "audit", workloadClass: "review_ro", timeoutClass: "long",
 		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 1500,
 	})
 	// 1.4s scratch canary on a different run MUST NOT trigger timeout_regression!
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r-canary", attempt: "r-canary-1"}, seq: 1,
-		finishedAt: now.Add(-2 * time.Hour), node: "archon", harness: "pi", model: "local/muse",
+		finishedAt: now.Add(-2 * time.Hour), node: "node-b", harness: "pi", model: "local/muse",
 		stage: "audit", workloadClass: "review_ro", timeoutClass: "long",
 		scratch: true, canary: true,
 		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 1.4,
@@ -336,7 +336,7 @@ func TestWave3TimeoutIncidentRegressionCanaryIsolationAndFollowUp(t *testing.T) 
 	// Add a second independent non-canary run that also times out -> triggers persisting + timeout_regression!
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r-run2", attempt: "r-run2-1"}, seq: 1,
-		finishedAt: now.Add(-6 * time.Hour), node: "archon", harness: "pi", model: "local/muse",
+		finishedAt: now.Add(-6 * time.Hour), node: "node-b", harness: "pi", model: "local/muse",
 		stage: "audit", workloadClass: "review_ro", timeoutClass: "long",
 		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 1500,
 	})
@@ -355,7 +355,7 @@ func TestWave3TimeoutIncidentRegressionCanaryIsolationAndFollowUp(t *testing.T) 
 	// Add a clean follow-up run -> follow_up_status transitions to "improved"!
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r-run3", attempt: "r-run3-1"}, seq: 1,
-		finishedAt: now.Add(-1 * time.Hour), node: "archon", harness: "pi", model: "local/muse",
+		finishedAt: now.Add(-1 * time.Hour), node: "node-b", harness: "pi", model: "local/muse",
 		stage: "audit", workloadClass: "review_ro", timeoutClass: "long",
 		outcome: model.OutcomeDone, wallS: 180,
 	})
@@ -383,10 +383,10 @@ func TestWave3HygieneDriftHotspotsAndPinningHistorical(t *testing.T) {
 	}
 	defer e.Shutdown()
 
-	registerPiNode(t, e, "anton", 10, []string{"local/m"}, map[string]string{"local/m": "very_fast"}, map[string]api.ModelTopology{
+	registerPiNode(t, e, "node-a", 10, []string{"local/m"}, map[string]string{"local/m": "very_fast"}, map[string]api.ModelTopology{
 		"local/m": {Unknown: true, Source: "ambiguous"},
 	}, nil)
-	registerPiNode(t, e, "archon", 1, []string{"local/m"}, map[string]string{"local/m": "medium"}, nil, nil)
+	registerPiNode(t, e, "node-b", 1, []string{"local/m"}, map[string]string{"local/m": "medium"}, nil, nil)
 
 	// Open run with one ready held gate (stale >2h) and one CANCELLED held gate (must NOT alert).
 	spec := testSpec()
@@ -412,18 +412,18 @@ func TestWave3HygieneDriftHotspotsAndPinningHistorical(t *testing.T) {
 	}
 	clk.Advance(3 * time.Hour)
 	now := clk.Now()
-	if _, err := e.Poll(context.Background(), "anton", api.PollRequest{Epoch: 1}); err != nil {
+	if _, err := e.Poll(context.Background(), "node-a", api.PollRequest{Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Poll(context.Background(), "archon", api.PollRequest{Epoch: 1}); err != nil {
+	if _, err := e.Poll(context.Background(), "node-b", api.PollRequest{Epoch: 1}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Historical explicit pin onto archon (no _placements record) while anton had zero Swarm overlap.
+	// Historical explicit pin onto node-b (no _placements record) while node-a had zero Swarm overlap.
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r-ddl7", attempt: "r-ddl7-1"}, seq: 1,
 		placedAt: now.Add(-2 * time.Hour), startedAt: now.Add(-2 * time.Hour), finishedAt: now.Add(-110 * time.Minute),
-		node: "archon", harness: "pi", model: "local/m", workloadClass: "code_leaf",
+		node: "node-b", harness: "pi", model: "local/m", workloadClass: "code_leaf",
 		outcome: model.OutcomeDone, wallS: 600, explicitNodePin: true,
 	})
 
@@ -433,7 +433,7 @@ func TestWave3HygieneDriftHotspotsAndPinningHistorical(t *testing.T) {
 		e.obs.upsert(&attemptObs{
 			key: obsKey{run: "r-pri", attempt: model.AttemptID("r-pri-" + string(rune('1'+i)))}, seq: uint64(i + 1),
 			finishedAt: fin, startedAt: fin.Add(-10 * time.Second), placedAt: fin.Add(-10 * time.Second),
-			node: "anton", harness: "pi", model: "local/m", effort: "high", workloadClass: "code_leaf",
+			node: "node-a", harness: "pi", model: "local/m", effort: "high", workloadClass: "code_leaf",
 			outcome: model.OutcomeDone, wallS: 10, agentS: 10, hasAgentTiming: true, toolS: 0, hasToolTiming: true, toolTimingComplete: true,
 			usage: model.Usage{InputTokens: int64Ptr(100), OutputTokens: int64Ptr(2000)}, normUsage: api.TokenUsage{InputTokens: 100, OutputTokens: 2000},
 		})
@@ -443,7 +443,7 @@ func TestWave3HygieneDriftHotspotsAndPinningHistorical(t *testing.T) {
 		e.obs.upsert(&attemptObs{
 			key: obsKey{run: "r-rec", attempt: model.AttemptID("r-rec-" + string(rune('1'+i)))}, seq: uint64(i + 1),
 			finishedAt: fin, startedAt: fin.Add(-10 * time.Second), placedAt: fin.Add(-10 * time.Second),
-			node: "anton", harness: "pi", model: "local/m", effort: "high", workloadClass: "code_leaf",
+			node: "node-a", harness: "pi", model: "local/m", effort: "high", workloadClass: "code_leaf",
 			outcome: model.OutcomeDone, wallS: 10, agentS: 10, hasAgentTiming: true, toolS: 0, hasToolTiming: true, toolTimingComplete: true,
 			usage: model.Usage{InputTokens: int64Ptr(100), OutputTokens: int64Ptr(800)}, normUsage: api.TokenUsage{InputTokens: 100, OutputTokens: 800},
 			cause: model.CauseRetry, toolCalls: 10, toolErrors: 3,
@@ -465,11 +465,11 @@ func TestWave3HygieneDriftHotspotsAndPinningHistorical(t *testing.T) {
 	wantIDs := []string{
 		"hygiene:unpriced_metered:codex:gpt-x",
 		"hygiene:stale_as_of:codex:gpt-x",
-		"hygiene:unknown_gpu_topology:anton:local/m",
+		"hygiene:unknown_gpu_topology:node-a:local/m",
 		"hygiene:stale_gate:" + string(runID) + ":gate-live",
-		"pinning_opportunity:archon:anton:pi:local/m",
-		"throughput_drift:anton:pi:local/m:high:code_leaf",
-		"retry_hotspot:infra:anton:pi:local/m",
+		"pinning_opportunity:node-b:node-a:pi:local/m",
+		"throughput_drift:node-a:pi:local/m:high:code_leaf",
+		"retry_hotspot:infra:node-a:pi:local/m",
 		"tool_error_hotspot:pi",
 	}
 	for _, id := range wantIDs {
@@ -505,28 +505,28 @@ func TestWave3PinningRespectsCloudNonOverlapAndNeverSuggestsSlowerNode(t *testin
 	}
 	defer e.Shutdown()
 
-	registerPiNode(t, e, "anton", 10, []string{"local/m"}, map[string]string{"local/m": "very_fast"}, nil, nil)
-	registerPiNode(t, e, "archon", 0, []string{"local/m"}, map[string]string{"local/m": "medium"}, nil, nil)
+	registerPiNode(t, e, "node-a", 10, []string{"local/m"}, map[string]string{"local/m": "very_fast"}, nil, nil)
+	registerPiNode(t, e, "node-b", 0, []string{"local/m"}, map[string]string{"local/m": "medium"}, nil, nil)
 
 	now := clk.Now()
-	// 1. Pinned to slower archon while anton ONLY runs a cloud agy task -> MUST flag pinning_opportunity(archon -> anton)!
+	// 1. Pinned to slower node-b while node-a ONLY runs a cloud agy task -> MUST flag pinning_opportunity(node-b -> node-a)!
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r1", attempt: "r1-1"}, seq: 1,
 		placedAt: now.Add(-30 * time.Minute), startedAt: now.Add(-30 * time.Minute), finishedAt: now.Add(-20 * time.Minute),
-		node: "anton", harness: "agy", model: "gemini-helium-high",
+		node: "node-a", harness: "agy", model: "gemini-helium-high",
 		outcome: model.OutcomeDone, wallS: 600,
 	})
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r1", attempt: "r1-2"}, seq: 2,
 		placedAt: now.Add(-29 * time.Minute), startedAt: now.Add(-29 * time.Minute), finishedAt: now.Add(-21 * time.Minute),
-		node: "archon", harness: "pi", model: "local/m",
+		node: "node-b", harness: "pi", model: "local/m",
 		outcome: model.OutcomeDone, wallS: 480, explicitNodePin: true,
 	})
-	// 2. Pinned to FASTER anton with a 20s timeout while slower archon is idle -> MUST NOT suggest moving to slower archon!
+	// 2. Pinned to FASTER node-a with a 20s timeout while slower node-b is idle -> MUST NOT suggest moving to slower node-b!
 	e.obs.upsert(&attemptObs{
 		key: obsKey{run: "r2", attempt: "r2-1"}, seq: 1,
 		placedAt: now.Add(-10 * time.Minute), startedAt: now.Add(-10 * time.Minute), finishedAt: now.Add(-10*time.Minute + 20*time.Second),
-		node: "anton", harness: "pi", model: "local/m",
+		node: "node-a", harness: "pi", model: "local/m",
 		outcome: model.OutcomeTimedOut, failureCode: model.FailTimeout, wallS: 20, explicitNodePin: true,
 	})
 	e.obs.sortOrder()
@@ -534,14 +534,14 @@ func TestWave3PinningRespectsCloudNonOverlapAndNeverSuggestsSlowerNode(t *testin
 	ins := e.Insights(7)
 	foundGood := false
 	for _, f := range ins.Findings {
-		if f.ID == "pinning_opportunity:archon:anton:pi:local/m" {
+		if f.ID == "pinning_opportunity:node-b:node-a:pi:local/m" {
 			foundGood = true
 		}
-		if f.ID == "pinning_opportunity:anton:archon:pi:local/m" {
-			t.Fatalf("must never recommend moving from faster anton onto slower archon: %+v", f)
+		if f.ID == "pinning_opportunity:node-a:node-b:pi:local/m" {
+			t.Fatalf("must never recommend moving from faster node-a onto slower node-b: %+v", f)
 		}
 	}
 	if !foundGood {
-		t.Fatalf("expected pinning_opportunity(archon->anton) when anton only ran cloud agy, got %+v", ins.Findings)
+		t.Fatalf("expected pinning_opportunity(node-b->node-a) when node-a only ran cloud agy, got %+v", ins.Findings)
 	}
 }

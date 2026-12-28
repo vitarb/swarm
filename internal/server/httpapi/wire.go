@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strconv"
 	"time"
@@ -14,8 +15,19 @@ import (
 	"github.com/vitarb/swarm/internal/server"
 )
 
-// decode reads a JSON request body of at most maxJSONBody bytes.
+// decode reads a JSON request body of at most maxJSONBody bytes. Any
+// provided Content-Type must parse as application/json (blocking CORS-safelisted
+// text/plain or form-encoded browser POSTs); cookie-authenticated requests must
+// explicitly send application/json.
 func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		mt, _, err := mime.ParseMediaType(ct)
+		if err != nil || mt != "application/json" {
+			return invalid("Content-Type must be application/json")
+		}
+	} else if principalOf(r).kind == principalUI {
+		return invalid("Content-Type must be application/json")
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		return invalid("request body: %v", err)
@@ -39,9 +51,14 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		ae = &api.Error{Code: api.CodeInternal, Message: err.Error()}
 	}
+	status := api.StatusForCode(ae.Code)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set(api.HeaderError, "1")
-	w.WriteHeader(api.StatusForCode(ae.Code))
+	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(ae)
 }
 

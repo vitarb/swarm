@@ -50,12 +50,36 @@ func (e *UnrecordedApplyError) Error() string {
 
 func (e *UnrecordedApplyError) Unwrap() error { return e.Cause }
 
+// PartialApplyError reports that a filesystem error interrupted disk writes
+// after some destination paths had already changed in the checkout. No apply
+// receipt was recorded.
+type PartialApplyError struct {
+	Run   string
+	Task  string
+	SHA   string
+	Paths []string
+	Cause error
+}
+
+func (e *PartialApplyError) Error() string {
+	sha := e.SHA
+	if len(sha) > 12 {
+		sha = sha[:12]
+	}
+	return fmt.Sprintf(
+		"applying %s (run %s, sha %s) failed mid-write after modifying %d path(s) on disk (%s); no receipt was recorded: %v",
+		e.Task, e.Run, sha, len(e.Paths), strings.Join(e.Paths, ", "), e.Cause,
+	)
+}
+
+func (e *PartialApplyError) Unwrap() error { return e.Cause }
+
 // Apply merges an agent's patch into the Lead's checkout, 3-way against the
 // task's effective base so local edits and earlier applies are kept, and
 // records a checkout-scoped receipt. It is the only call that changes the
 // repository. A conflict writes nothing and returns *ConflictError.
 func (s *Session) Apply(ctx context.Context, r ApplyRequest) (*ApplyResult, error) {
-	return s.applyOne(ctx, r, nil)
+	return s.applyOne(ctx, r, nil, false)
 }
 
 // A dry-run batch advances the Git tree and checkout-scoped receipts together.
@@ -65,7 +89,7 @@ type batchPreview struct {
 	receipts  map[model.RunID]map[string]bool
 }
 
-func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPreview) (*ApplyResult, error) {
+func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPreview, lockHeld bool) (*ApplyResult, error) {
 	if s.attempt != nil {
 		return nil, errors.New("an agent cannot apply to the Lead's checkout; `swarm pull <id>` merges a child's result into your workspace")
 	}
@@ -132,12 +156,13 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 
 	// Hold the canonical per-worktree checkout lock around the final protocol,
 	// membership, applicability, disk apply and HEAD read. Release it before
-	// any retried receipt call.
+	// any retried receipt call. When a dry-run batch already holds the lock,
+	// reuse it directly to avoid self-blocking and keep preview snapshots atomic.
 	var (
 		applied repo.Applied
 		head    model.GitHash
 	)
-	err = s.withCheckoutLock(ctx, func() error {
+	runLocked := func() error {
 		if !r.DryRun {
 			if h, herr := op.api.Health(ctx); herr == nil && h.Protocol != api.ProtocolVersion {
 				addr := ""
@@ -216,10 +241,25 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 			head, _ = headOf(ctx, s.root)
 		}
 		return nil
-	})
+	}
+	if lockHeld {
+		err = runLocked()
+	} else {
+		err = s.withCheckoutLock(ctx, runLocked)
+	}
 	var ce *repo.ConflictError
 	if errors.As(err, &ce) {
 		return nil, &ConflictError{ID: r.ID, Paths: ce.Paths, byHand: s.hints.byHand(r.ID)}
+	}
+	var pwe *repo.PartialWriteError
+	if errors.As(err, &pwe) {
+		return nil, &PartialApplyError{
+			Run:   string(f.view.Run.ID),
+			Task:  r.ID,
+			SHA:   string(patch.Digest),
+			Paths: slices.Clone(pwe.Paths),
+			Cause: pwe,
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -502,34 +542,50 @@ func (s *Session) ApplyBatch(ctx context.Context, r ApplyBatchRequest) (*ApplyBa
 			}
 		}()
 	}
-	for _, tgt := range targets {
-		one, err := s.applyOne(ctx, ApplyRequest{
-			Run:         res.Run,
-			ID:          tgt.ID,
-			ExpectedSHA: tgt.ExpectedSHA,
-			DryRun:      r.DryRun,
-			Force:       r.Force,
-		}, preview)
-		if err == nil {
-			res.Applied = append(res.Applied, ApplyBatchItem{ID: tgt.ID, Result: *one})
-			continue
-		}
-		problem := ApplyBatchIssue{ID: tgt.ID, SHA: tgt.ExpectedSHA, Reason: err.Error()}
-		var ce *ConflictError
-		if errors.As(err, &ce) {
-			problem.Paths = ce.Paths
-			if r.SkipConflicts {
-				res.Skipped = append(res.Skipped, problem)
+	runLoop := func(lockHeld bool) error {
+		for _, tgt := range targets {
+			one, err := s.applyOne(ctx, ApplyRequest{
+				Run:         res.Run,
+				ID:          tgt.ID,
+				ExpectedSHA: tgt.ExpectedSHA,
+				DryRun:      r.DryRun,
+				Force:       r.Force,
+			}, preview, lockHeld)
+			if err == nil {
+				res.Applied = append(res.Applied, ApplyBatchItem{ID: tgt.ID, Result: *one})
 				continue
 			}
+			problem := ApplyBatchIssue{ID: tgt.ID, SHA: tgt.ExpectedSHA, Reason: err.Error()}
+			var ce *ConflictError
+			if errors.As(err, &ce) {
+				problem.Paths = ce.Paths
+				if r.SkipConflicts {
+					res.Skipped = append(res.Skipped, problem)
+					continue
+				}
+			}
+			var pae *PartialApplyError
+			if errors.As(err, &pae) {
+				problem.PartialPaths = slices.Clone(pae.Paths)
+			}
+			// A failed receipt happens after disk was changed completely. Preserve
+			// the complete write result so callers know which files actually landed.
+			if one != nil {
+				problem.Written = one
+			}
+			res.Failed = &problem
+			return fmt.Errorf("batch stopped at %s: %w", tgt.ID, err)
 		}
-		// A failed receipt happens after disk was changed. Preserve the
-		// complete write result so callers know which files actually landed.
-		if one != nil {
-			problem.Written = one
+		return nil
+	}
+	if r.DryRun {
+		if err := s.withCheckoutLock(ctx, func() error { return runLoop(true) }); err != nil {
+			return res, err
 		}
-		res.Failed = &problem
-		return res, fmt.Errorf("batch stopped at %s: %w", tgt.ID, err)
+		return res, nil
+	}
+	if err := runLoop(false); err != nil {
+		return res, err
 	}
 	return res, nil
 }

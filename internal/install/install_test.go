@@ -37,12 +37,12 @@ func TestFreshInstall(t *testing.T) {
 	golden(t, "agy.json", r.read(agyFile))
 	golden(t, "pi.json", r.read(piFile))
 	golden(t, "opencode.json", r.read(opencodeFile))
-	if want := []string{"claude mcp get swarm", addCall}; !slices.Equal(r.calls, want) {
+	if want := []string{addCall}; !slices.Equal(r.calls, want) {
 		t.Errorf("calls = %q, want %q", r.calls, want)
 	}
 	// The child sees the profile the installer was given: none, so unset.
-	if want := []string{"HOME=" + r.home, "CLAUDE_CONFIG_DIR="}; !slices.Equal(r.envs[1], want) {
-		t.Errorf("claude env = %q, want %q", r.envs[1], want)
+	if want := []string{"HOME=" + r.home, "CLAUDE_CONFIG_DIR="}; !slices.Equal(r.envs[0], want) {
+		t.Errorf("claude env = %q, want %q", r.envs[0], want)
 	}
 	for _, s := range []string{claudeSkill, codexSkill, agySkill, piSkill, opencodeSkill} {
 		body := r.read(s)
@@ -125,7 +125,7 @@ func TestBinaryMoved(t *testing.T) {
 	if !ok {
 		t.Fatal(out)
 	}
-	wantCalls := []string{"claude mcp get swarm", "claude mcp remove swarm --scope user",
+	wantCalls := []string{"claude mcp remove swarm --scope user",
 		"claude mcp add --scope user --transport stdio swarm -- " + moved + " mcp --lead-harness claude"}
 	if !slices.Equal(r.calls, wantCalls) {
 		t.Errorf("calls = %q, want %q", r.calls, wantCalls)
@@ -236,7 +236,7 @@ func TestUninstallRestores(t *testing.T) {
 		t.Fatal(out)
 	}
 	golden(t, "uninstall.out", out)
-	if want := []string{"claude mcp get swarm", "claude mcp remove swarm --scope user"}; !slices.Equal(r.calls, want) {
+	if want := []string{"claude mcp remove swarm --scope user"}; !slices.Equal(r.calls, want) {
 		t.Errorf("calls = %q, want %q", r.calls, want)
 	}
 	after := snapshot(t, r.home)
@@ -516,8 +516,8 @@ func TestEnvRelocatesHarnessDirs(t *testing.T) {
 			t.Errorf("%s written despite the override", f)
 		}
 	}
-	if !slices.Contains(r.envs[1], "CLAUDE_CONFIG_DIR="+r.path("alt/claude")) {
-		t.Errorf("claude env = %q", r.envs[1])
+	if !slices.Contains(r.envs[0], "CLAUDE_CONFIG_DIR="+r.path("alt/claude")) {
+		t.Errorf("claude env = %q", r.envs[0])
 	}
 }
 
@@ -589,6 +589,79 @@ func TestLink(t *testing.T) {
 			t.Errorf("got:\n%s", out)
 		}
 	})
+}
+
+func TestCustomMCPEntryProtectedUnlessForce(t *testing.T) {
+	r := newRig(t)
+	r.harnessDirs("claude", "agy", "pi", "opencode")
+	r.bins = []string{"claude"}
+	customJSON := `{"mcpServers":{"swarm":{"command":"/opt/custom-mcp","args":["serve"]}}}`
+	customOpenCode := `{"mcp":{"servers":{"swarm":{"type":"local","command":["/opt/custom-mcp","serve"]}}}}`
+	r.write(".claude.json", customJSON)
+	r.write(agyFile, customJSON)
+	r.write(piFile, customJSON)
+	r.write(opencodeFile, customOpenCode)
+
+	out, ok := r.install(only("claude", "agy", "pi", "opencode"))
+	if !ok {
+		t.Fatalf("install failed:\n%s", out)
+	}
+	for _, h := range []string{"claude", "agy", "pi", "opencode"} {
+		if !strings.Contains(out, h) || !strings.Contains(out, "left alone") {
+			t.Errorf("expected %s custom entry left alone:\n%s", h, out)
+		}
+	}
+	if r.read(piFile) != customJSON || r.read(agyFile) != customJSON || r.read(opencodeFile) != customOpenCode || len(r.calls) != 0 {
+		t.Fatalf("custom MCP entry overwritten without --force; calls=%q", r.calls)
+	}
+
+	// Uninstall without --force also leaves custom entries alone.
+	if out, ok := r.uninstall(only("claude", "agy", "pi", "opencode")); !ok {
+		t.Fatalf("uninstall failed:\n%s", out)
+	}
+	if r.read(piFile) != customJSON || r.read(agyFile) != customJSON || r.read(opencodeFile) != customOpenCode || len(r.calls) != 0 {
+		t.Fatalf("custom MCP entry removed without --force; calls=%q", r.calls)
+	}
+
+	// Install with --force replaces them.
+	if out, ok := r.install(only("claude", "agy", "pi", "opencode"), force); !ok {
+		t.Fatalf("force install failed:\n%s", out)
+	}
+	for _, f := range []string{agyFile, piFile, opencodeFile} {
+		if !strings.Contains(r.read(f), testBinary) {
+			t.Errorf("%s not replaced under --force:\n%s", f, r.read(f))
+		}
+	}
+	if !slices.Contains(r.calls, addCall) {
+		t.Errorf("claude not replaced under --force: %q", r.calls)
+	}
+
+	// Re-write custom entry and verify uninstall --force removes it.
+	r.calls = nil
+	r.write(piFile, customJSON)
+	if out, ok := r.uninstall(only("pi"), force); !ok {
+		t.Fatalf("force uninstall failed:\n%s", out)
+	}
+	if !r.missing(piFile) {
+		t.Errorf("pi custom file not removed under --force:\n%s", r.read(piFile))
+	}
+}
+
+func TestClaudeProjectScopeDoesNotBreakUserScope(t *testing.T) {
+	r := newRig(t)
+	r.harnessDirs("claude")
+	r.bins = []string{"claude"}
+	// User-scope .claude.json has no swarm entry (e.g. a project .mcp.json exists
+	// outside user scope); installer reads .claude.json and calls `add` directly
+	// without running `claude mcp get` or `claude mcp remove --scope user`.
+	r.write(".claude.json", `{"mcpServers":{}}`)
+	out, ok := r.install(only("claude"))
+	if !ok {
+		t.Fatalf("install failed:\n%s", out)
+	}
+	if want := []string{addCall}; !slices.Equal(r.calls, want) {
+		t.Errorf("calls = %q, want %q", r.calls, want)
+	}
 }
 
 func mapsEqual(a, b map[string]string) bool {

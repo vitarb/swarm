@@ -58,7 +58,7 @@ var commands = []command{
 	{"doctor", "check this machine and its harnesses", runDoctor},
 	{"login", "sign a harness in for sandboxed use: login agy [--force]", runLogin},
 	{"install", "register with the harnesses here [--harness H]... [--skill-only] [--no-hooks] [--service] [--force] [--dry-run]", runInstall},
-	{"uninstall", "undo install [--harness H]... [--no-hooks] [--service] [--dry-run]", runUninstall},
+	{"uninstall", "undo install [--harness H]... [--no-hooks] [--service] [--force] [--dry-run]", runUninstall},
 	{"mcp", "serve MCP tools on stdio [--dir DIR] [--session NAME] [--lead-harness NAME]", runMCP},
 	{"context", "show active Swarm runs and busy models for this repo without starting a daemon [--dir DIR] [--quiet-if-idle]", runContext},
 	{"hook", "emit context updates for agy, claude or codex", runHook},

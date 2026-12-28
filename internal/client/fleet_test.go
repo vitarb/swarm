@@ -22,14 +22,14 @@ func TestFleetInfosAndResolvedModelProjection(t *testing.T) {
 				Harnesses: map[string]api.HarnessStatus{
 					"pi": {
 						Installed: true, Ready: true,
-						Models:  []string{"qwen4-local/qwen4-35b-mxfp8"},
-						Aliases: map[string]string{"qwen4": "qwen4-local/qwen4-35b-mxfp8"},
+						Models:  []string{"mid-local/coder-32b"},
+						Aliases: map[string]string{"qwen4": "mid-local/coder-32b"},
 					},
 				},
 			},
 			Inference: []api.InferenceModel{
-				{Model: "qwen4-local/qwen4-35b-mxfp8", State: api.ModelReady, Slots: 16, Busy: 2},
-				{Model: "deepseek-local/deepseek-v4.1-flash-1214", State: api.ModelOffline},
+				{Model: "mid-local/coder-32b", State: api.ModelReady, Slots: 16, Busy: 2},
+				{Model: "large-local/coder-large", State: api.ModelOffline},
 			},
 		},
 		{
@@ -55,7 +55,7 @@ func TestFleetInfosAndResolvedModelProjection(t *testing.T) {
 	if a.ID != "gpu-a" || a.Priority != 10 || a.FreeTasks != 2 {
 		t.Fatalf("gpu-a fleet node = %+v", a)
 	}
-	if a.Harnesses["pi"].Aliases["qwen4"] != "qwen4-local/qwen4-35b-mxfp8" {
+	if a.Harnesses["pi"].Aliases["qwen4"] != "mid-local/coder-32b" {
 		t.Fatalf("gpu-a pi aliases = %+v", a.Harnesses["pi"].Aliases)
 	}
 	if len(a.Inference) != 2 || a.Inference[0].State != api.ModelReady || a.Inference[0].Busy != 2 || a.Inference[1].State != api.ModelOffline {
@@ -74,17 +74,17 @@ func TestFleetInfosAndResolvedModelProjection(t *testing.T) {
 				SpecRev: 2,
 				State:   model.StateRunning,
 				Attempts: []*model.Attempt{
-					{ID: "a1", Task: "w1", N: 1, SpecRev: 2, Phase: model.PhaseRunning, Node: "gpu-a", Model: "qwen4-local/qwen4-35b-mxfp8"},
+					{ID: "a1", Task: "w1", N: 1, SpecRev: 2, Phase: model.PhaseRunning, Node: "gpu-a", Model: "mid-local/coder-32b"},
 				},
 			},
 		},
 	}
 	ag := projectAgent(&api.RunView{Run: run}, run.Tasks["w1"], nil, model.AddrLead, "", run.Created, HintsCLI)
-	if ag.Model != "qwen4" || ag.ResolvedModel != "qwen4-local/qwen4-35b-mxfp8" {
+	if ag.Model != "qwen4" || ag.ResolvedModel != "mid-local/coder-32b" {
 		t.Fatalf("projected agent model=%q resolved=%q", ag.Model, ag.ResolvedModel)
 	}
 	ats := attempts(&api.RunView{Run: run}, run.Tasks["w1"], run.Created)
-	if len(ats) != 1 || ats[0].Model != "qwen4-local/qwen4-35b-mxfp8" || ats[0].RequestedModel != "qwen4" {
+	if len(ats) != 1 || ats[0].Model != "mid-local/coder-32b" || ats[0].RequestedModel != "qwen4" {
 		t.Fatalf("projected attempts = %+v", ats)
 	}
 }

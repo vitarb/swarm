@@ -36,7 +36,7 @@ func TestInspectAttemptReceipts(t *testing.T) {
 	lostAt := t0.Add(15 * time.Second)
 	a1 := &model.Attempt{
 		ID: "r-rcpt-1", Task: "a1", N: 1, Cause: model.CauseInitial, SpecRev: 1,
-		Phase: model.PhaseFinished, Node: "anton",
+		Phase: model.PhaseFinished, Node: "node-a",
 		Created: t0, Placed: t0.Add(500 * time.Millisecond), Started: t0.Add(1 * time.Second), Finished: t0.Add(20 * time.Second),
 		Lost: &model.Mark{Time: lostAt, Reason: "node lost"},
 		Result: &model.AttemptFinished{
@@ -48,7 +48,7 @@ func TestInspectAttemptReceipts(t *testing.T) {
 	}
 	a2 := &model.Attempt{
 		ID: "r-rcpt-2", Task: "a1", N: 2, Cause: model.CauseManual, SpecRev: 2,
-		Phase: model.PhaseFinished, Node: "anton", Model: "gemini-4-neon-high",
+		Phase: model.PhaseFinished, Node: "node-a", Model: "gemini-4-neon-high",
 		Created: t0.Add(25 * time.Second), Placed: t0.Add(26 * time.Second), Started: t0.Add(27 * time.Second), Finished: t0.Add(67 * time.Second),
 		Result: &model.AttemptFinished{
 			Attempt: "r-rcpt-2", Outcome: model.OutcomeDone, Exit: &exitZero,
@@ -61,7 +61,7 @@ func TestInspectAttemptReceipts(t *testing.T) {
 	}
 	a3 := &model.Attempt{
 		ID: "r-rcpt-3", Task: "a1", N: 3, Cause: model.CauseManual, SpecRev: 2,
-		Phase: model.PhaseRunning, Node: "anton",
+		Phase: model.PhaseRunning, Node: "node-a",
 		Created: t0.Add(70 * time.Second), Placed: t0.Add(70*time.Second + 200*time.Millisecond), Started: t0.Add(71 * time.Second),
 	}
 

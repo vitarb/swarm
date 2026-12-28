@@ -125,7 +125,7 @@ func ModelLocality(harness, selector string, inference []InferenceModel) string 
 // ModelsConflictGPU reports whether two distinct concrete selectors on the same
 // node share mutually exclusive GPU hardware according to topology.
 //
-// Matches local-model/backend.py lock rules:
+// Rules:
 //   - Same model never conflicts with itself.
 //   - Absent topology (cloud models, checks, unconfigured nodes) or Unconstrained
 //     never triggers GPU conflicts.

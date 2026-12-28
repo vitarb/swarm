@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -44,8 +45,12 @@ var codexApproved = []string{
 	"retry_agent",
 	"accept_agent",
 	"cancel_agent",
+	"interrupt_agent",
 	"close_run",
 }
+
+// CodexApproved returns the MCP tool names auto-approved in Codex's config.toml.
+func CodexApproved() []string { return slices.Clone(codexApproved) }
 
 func codexBlock(server, binary string, args []string) string {
 	var b strings.Builder

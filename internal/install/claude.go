@@ -6,26 +6,41 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/vitarb/swarm/internal/config"
 )
 
 // Claude Code owns its config file and rewrites it constantly, so we go
 // through its CLI to change it and only read the file to skip a no-op.
 
+type claudeReg struct {
+	command   string
+	args      []string
+	customEnv bool
+	exists    bool
+}
+
 func (j *job) claude(ctx context.Context, mcpArgs []string) {
 	command := append([]string{j.Binary}, mcpArgs...)
 	add := append([]string{"mcp", "add", "--scope", "user", "--transport", "stdio", j.server, "--"}, command...)
 	remove := []string{"mcp", "remove", j.server, "--scope", "user"}
-	registered, known := j.claudeRegistered()
+	reg, known := j.claudeRegistered()
 	target := strings.Join(command, " ")
 
 	if j.remove {
-		if known && registered == "" {
+		if known && !reg.exists {
 			j.say("claude", "mcp", "absent "+j.server)
 			return
 		}
-	} else if registered == target {
+	} else if known && reg.exists && reg.command == j.Binary && slices.Equal(reg.args, mcpArgs) && !reg.customEnv {
 		j.say("claude", "mcp", fmt.Sprintf("unchanged %s -> %s", j.server, target))
+		return
+	}
+	if known && reg.exists && !j.Force && !j.isManagedClaude(reg) {
+		j.say("claude", "mcp", fmt.Sprintf("left alone %s: existing custom user-scope entry (pass --force to overwrite)", j.server))
 		return
 	}
 	exe, err := j.LookPath("claude")
@@ -45,8 +60,15 @@ func (j *job) claude(ctx context.Context, mcpArgs []string) {
 		}
 		return
 	}
-	// Adding a name that exists fails, so an old registration goes first.
-	exists := j.claudeRun(ctx, exe, "mcp", "get", j.server) == nil
+	// Check user-scope config when readable so a project-scoped .mcp.json entry
+	// does not break user-scope registration. Fall back to `claude mcp get`
+	// only when the user config could not be parsed.
+	exists := false
+	if known {
+		exists = reg.exists
+	} else {
+		exists = j.claudeRun(ctx, exe, "mcp", "get", j.server) == nil
+	}
 	if exists {
 		if err := j.claudeRun(ctx, exe, remove...); err != nil {
 			j.fail("claude", "mcp", err)
@@ -68,6 +90,20 @@ func (j *job) claude(ctx context.Context, mcpArgs []string) {
 	j.did("claude", "mcp", "registered", fmt.Sprintf("%s -> %s", j.server, target))
 }
 
+// isManagedClaude reports whether a user-scope Claude MCP entry matches a
+// registration created by swarm install (current or legacy untagged).
+func (j *job) isManagedClaude(reg claudeReg) bool {
+	if !reg.exists || reg.customEnv {
+		return false
+	}
+	if !filepath.IsAbs(reg.command) || (filepath.Base(reg.command) != config.AppName && reg.command != j.Binary) {
+		return false
+	}
+	untagged := slices.Equal(reg.args, []string{"mcp"})
+	tagged := len(reg.args) == 3 && slices.Equal(reg.args, mcpArgs(reg.args[2]))
+	return untagged || tagged
+}
+
 // claudeRun runs the claude CLI against the same profile the installer was
 // given: CLAUDE_CONFIG_DIR is passed through, or unset when it was not set.
 func (j *job) claudeRun(ctx context.Context, exe string, args ...string) error {
@@ -86,28 +122,33 @@ func (j *job) claudeRun(ctx context.Context, exe string, args ...string) error {
 }
 
 // claudeRegistered reads the user-scope registration from Claude Code's
-// global config: "<command> <args>" or "", and whether the file could be
-// read at all.
-func (j *job) claudeRegistered() (cmdline string, known bool) {
+// global config, reporting whether the file could be parsed (or did not exist).
+func (j *job) claudeRegistered() (reg claudeReg, known bool) {
 	path, _ := j.jsonMCPPath("claude")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", os.IsNotExist(err)
+		return claudeReg{}, os.IsNotExist(err)
 	}
 	var cfg struct {
 		MCPServers map[string]struct {
-			Command string   `json:"command"`
-			Args    []string `json:"args"`
+			Command string         `json:"command"`
+			Args    []string       `json:"args"`
+			Env     map[string]any `json:"env"`
 		} `json:"mcpServers"`
 	}
 	if json.Unmarshal(data, &cfg) != nil {
-		return "", false
+		return claudeReg{}, false
 	}
 	s, ok := cfg.MCPServers[j.server]
 	if !ok {
-		return "", true
+		return claudeReg{}, true
 	}
-	return strings.Join(append([]string{s.Command}, s.Args...), " "), true
+	return claudeReg{
+		command:   s.Command,
+		args:      s.Args,
+		customEnv: len(s.Env) > 0,
+		exists:    true,
+	}, true
 }
 
 func firstLine(s string) string {

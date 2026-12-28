@@ -111,12 +111,13 @@ An **L** marks a long-polling endpoint.
 | Group | Routes |
 |---|---|
 | Nodes | `POST /v1/nodes/{id}/register`, `…/poll` (L), `…/drain`, `…/leave`, `…/revoke`, `GET /v1/nodes` |
-| Attempts | `POST /v1/attempts/{aid}/records`, `PUT`/`GET /v1/attempts/{aid}/logs/{name}?offset=` (GET is L) |
+| Attempts | `POST /v1/attempts/{aid}/records`, `POST /v1/attempts/{aid}/live-diff`, `PUT`/`GET /v1/attempts/{aid}/logs/{name}?offset=` (GET is L) |
 | Artifacts, git objects | `PUT`/`GET`/`HEAD /v1/artifacts/{sha}`, `POST /v1/git/have`, `GET /v1/git/ancestry`, `POST`/`GET /v1/git/bundle` |
-| Runs | `POST /v1/runs`, `GET /v1/runs`, `GET /v1/runs/{r}` (L), `…/events?after=` (L), `POST /v1/runs/{r}/members`, `POST /v1/runs/{r}/members/{m}/leave`, `POST /v1/runs/{r}/title`, `POST /v1/runs/{r}/summary`, `POST /v1/runs/{r}/close`, `GET /v1/stats` |
-| Tasks | `POST /v1/runs/{r}/tasks`, `…/tasks/{t}/update`, `…/tasks/{t}/accept`, `…/tasks/{t}/cancel`, `…/tasks/{t}/retry` |
+| Runs & diagnostics | `POST /v1/worker/resolve`, `POST /v1/runs`, `GET /v1/runs`, `GET /v1/runs/{r}` (L), `…/events?after=` (L), `POST /v1/runs/{r}/members`, `POST /v1/runs/{r}/members/{m}/leave`, `POST /v1/runs/{r}/title`, `POST /v1/runs/{r}/summary`, `POST /v1/runs/{r}/close`, `GET /v1/stats`, `GET /v1/economics`, `GET /v1/insights`, `POST /v1/insights/ack`, `POST /v1/config/reload` |
+| Tasks | `POST /v1/runs/{r}/tasks`, `…/tasks/{t}/update`, `…/tasks/{t}/accept`, `…/tasks/{t}/cancel`, `…/tasks/{t}/interrupt`, `GET …/tasks/{t}/live-diff`, `…/tasks/{t}/retry` |
 | Actions | `POST …/messages`, `…/applied` |
-| Server | `GET /v1/health`, `POST /v1/shutdown` (only from the server's own machine: `swarm server stop`, and a newer client replacing a stale local server), `GET /v1/binary?os=&arch=` (the server's executable or cached cross-platform build, for joining and idle-safe self-updates; never served to an agent), `POST /v1/join-tickets` (admin/local: mint short-lived enrollment ticket), `POST /v1/join` (redeem ticket for scoped per-node bearer token) |
+| Leases | `POST /v1/leases`, `GET /v1/leases`, `POST /v1/leases/{l}/renew`, `POST /v1/leases/{l}/bind`, `DELETE /v1/leases/{l}` |
+| Server & auth | `GET /v1/health`, `POST /v1/shutdown` (only from the server's own machine: `swarm server stop`, and a newer client replacing a stale local server), `GET /v1/binary?os=&arch=` (the server's executable or cached cross-platform build, for joining and idle-safe self-updates; never served to an agent), `POST /v1/join-tickets` (admin/local: mint short-lived enrollment ticket), `POST /v1/join` (redeem ticket for scoped per-node bearer token), `POST /v1/ui-tickets` (admin/local: mint single-use 60s browser dashboard ticket) |
 
 Transfers stream to a temporary file, verify sha256, then rename.
 

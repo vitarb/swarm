@@ -42,8 +42,8 @@ func TestStatsCanonicalRepoKeyGroupingAndAliasResolution(t *testing.T) {
 	runOne("app", "github.com/org-a/app", false, 20_000, 200, 100)
 	runOne("app", "github.com/org-b/app", false, 40_000, 400, 200)
 
-	// Local-only RepoKey -> compact label local:anton/012345.
-	runOne("scratchpad", "local:anton:0123456789abcdef", false, 5_000, 50, 25)
+	// Local-only RepoKey -> compact label local:node-a/012345.
+	runOne("scratchpad", "local:node-a:0123456789abcdef", false, 5_000, 50, 25)
 
 	// Legacy unkeyed repo sharing basename "swarm" -> MUST NOT merge with keyed github.com/vitarb/swarm!
 	runOne("swarm", "", false, 60_000, 600, 300)
@@ -83,8 +83,8 @@ func TestStatsCanonicalRepoKeyGroupingAndAliasResolution(t *testing.T) {
 	if _, ok := byRepo["org-b/app"]; !ok {
 		t.Fatalf("missing disambiguated org-b/app row: %+v", byRepo)
 	}
-	localRow, ok := byRepo["local:anton/012345"]
-	if !ok || localRow.RepoKey != "local:anton:0123456789abcdef" || localRow.Attempts != 1 {
+	localRow, ok := byRepo["local:node-a/012345"]
+	if !ok || localRow.RepoKey != "local:node-a:0123456789abcdef" || localRow.Attempts != 1 {
 		t.Fatalf("local repo row = %+v", localRow)
 	}
 
@@ -117,16 +117,16 @@ func TestStatsCanonicalRepoKeyGroupingAndAliasResolution(t *testing.T) {
 func TestStatsFilteredByRunEconomicsAndTiming(t *testing.T) {
 	h := newHarness(t)
 	info := nodeInfo(1, 8, 16384, 8)
-	info.Harnesses["pi"] = api.HarnessStatus{Installed: true, Ready: true, Models: []string{"muse-local/muse"}}
+	info.Harnesses["pi"] = api.HarnessStatus{Installed: true, Ready: true, Models: []string{"local/coder-small"}}
 	info.Harnesses["codex"] = api.HarnessStatus{Installed: true, Ready: true, Models: []string{"gpt-6.2-sol"}}
 	n := h.node("n1", info)
 
 	spec := testSpec()
-	spec.Repo = "turbogoat"
+	spec.Repo = "demo-app"
 	runID := h.run(spec)
 	artReq := agentReq("art")
 	artReq.Harness = "pi"
-	artReq.Model = "muse-local/muse"
+	artReq.Model = "local/coder-small"
 	simReq := agentReq("sim")
 	simReq.Harness = "codex"
 	simReq.Model = "gpt-6.2-sol"

@@ -221,7 +221,7 @@ func TestReverseProxyAndLoopbackTokenHardening(t *testing.T) {
 		t.Fatalf("scoped node token over loopback escalated to CreateRun: %v", err)
 	}
 
-	// 4. Dashboard /?token=... behind HTTPS proxy marks cookie Secure (including
+	// 4. Dashboard /?ticket=... behind HTTPS proxy marks cookie Secure (including
 	// multi-hop X-Forwarded-Proto and quoted RFC 7239 Forwarded headers).
 	for _, hdr := range []map[string]string{
 		{"X-Forwarded-Proto": "https"},
@@ -229,7 +229,11 @@ func TestReverseProxyAndLoopbackTokenHardening(t *testing.T) {
 		{"X-Forwarded-Proto": "https, http"},
 		{"Forwarded": `for=203.0.113.9;proto="https"`},
 	} {
-		resp := request(t, e, "/?token="+testToken, hdr)
+		ut, err := e.lead.CreateUITicket(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := request(t, e, "/?ticket="+ut.Ticket, hdr)
 		if resp.StatusCode != http.StatusSeeOther || len(resp.Cookies()) != 1 || !resp.Cookies()[0].Secure {
 			t.Fatalf("expected Secure cookie for %v, got %s %+v", hdr, resp.Status, resp.Cookies())
 		}

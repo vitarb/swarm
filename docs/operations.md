@@ -12,9 +12,9 @@ Swarm ships as one executable. `make build` writes `bin/swarm` in a source check
 | Component | How it runs | Lifecycle & notes |
 |---|---|---|
 | **Server + UI + local Node** (`swarm server`) | One process listening on `http://127.0.0.1:8743` by default. | Starts on demand with the first CLI or MCP call that needs it, such as `swarm status`. To start it at login, run `swarm install --service` to install `~/.config/systemd/user/swarm.service`. Serves the HTTP API, the embedded web dashboard (`swarm ui`), and this machine's embedded node (`--no-node` gives a server-only hub). `swarm server stop` stops it gracefully while running workers keep executing and reconnect when the server restarts. |
-| **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. |
+| **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. On Ubuntu 24.04+ with AppArmor user-namespace restrictions enabled (`kernel.apparmor_restrict_unprivileged_userns=1`), allow `bwrap` via an AppArmor profile or sysctl. |
 | **MCP bridge** (`swarm mcp`) | The coding assistant starts the bridge over stdio. | Provides the [Lead tools](#cli-and-mcp-commands) for directing runs. |
-| **AgY auth sidecar** (`swarm-agy-auth.service`) | Transient `systemd --user` unit running `swarm _agy-serve`. | Hosts a private `dbus-daemon` + `gnome-keyring-daemon` under `$XDG_RUNTIME_DIR/swarm-agy/` so AgY workers get isolated credentials. Enrolled per machine via `swarm login agy`. Claude, Codex, and Pi do not use a sidecar; their tokens are projected per attempt. |
+| **AgY auth sidecar** (`swarm-agy-auth.service`) | Transient `systemd --user` unit running `swarm _agy-serve`. | Hosts a private `dbus-daemon` + `gnome-keyring-daemon` under `$XDG_RUNTIME_DIR/swarm-agy/` so AgY workers get isolated credentials (requires systemd 256+ and both host packages). Enrolled per machine via `swarm login agy`. Claude, Codex, and Pi do not use a sidecar; their tokens are projected per attempt. |
 | **Remote node** (`swarm node`) | Persistent user service `swarm-node.service` on extra machines. | Installed by `swarm nodes add <ssh-host>` or `swarm node join` (from the short-lived ticket command printed by `swarm nodes add`), removed by `swarm node leave`. Automatically fetches the server binary when its SHA-256 changes (idle-safe soft drain, `[node] auto_update = true`) or on a protocol mismatch. |
 
 > [!WARNING]
@@ -121,6 +121,12 @@ The CLI and the Lead tools operate on the same runs. Use `swarm status` to find 
 | `swarm cancel` | `cancel_agent` | Stop an agent and its children. |
 | `swarm apply` | `apply_patch` | Merge a reviewed patch into this checkout by SHA. Batch application is CLI-only. |
 | `swarm runs close` | `close_run` | Close a settled run. Only the CLI supports forced closure. |
+
+Additional CLI-only operator and workflow commands:
+
+- **Diagnostics & configuration:** `swarm doctor`, `swarm runs --stats`, `swarm insights`, `swarm alerts ack`, `swarm config show`, `swarm config reload`, `swarm events [--receipts --follow]`
+- **Monitors & host management:** `swarm top`, `swarm ui`, `swarm nodes`, `swarm node join` / `leave`, `swarm lease`, `swarm login agy`, `swarm server` / `swarm server stop`
+- **Messages & worker helpers:** `swarm messages`, `swarm note`, `swarm inspect ID handoff`, `swarm pull`, `swarm ask` (inside sandboxes)
 
 ### Sharing a run
 
@@ -307,7 +313,7 @@ Press `f` in `swarm top` to see a model on the selected host when space
 permits. Swarm favors a ready model and shows the configured summary model
 when idle.
 
-To opt in, place one TOML profile per direct local `llama.cpp` (or optional `basalt`) server under `~/.config/local-model/profiles/<name>.toml` matching the Pi `provider` and `baseUrl` in `models.json`:
+To opt in, place one TOML profile per direct local `llama.cpp` (or optional `basalt`) server under `$XDG_CONFIG_HOME/local-model/profiles/<name>.toml` (default `~/.config/local-model/profiles/<name>.toml`) matching the Pi `provider` and `baseUrl` in `models.json`:
 
 ```toml
 backend = "llama.cpp"          # "llama.cpp" or "basalt"
@@ -523,8 +529,8 @@ syntax and changed lines together. Commands and check logs stay literal.
 The log shows up to 120 recent events, newest first. Large streams start
 with the newest 256 KiB. Tiles show code excerpts when an agent reports
 edits. `--interval` controls log polling and defaults to one second. Check
-output, diffs, published files and final answers preview the first 256 KiB
-on demand. Use
+output previews the last 256 KiB (tail) on demand, while diffs, published
+files and final answers preview the first 256 KiB. Use
 `swarm inspect` for full output. For screen sharing, `--scrub` masks node
 names, the local hostname and common private path prefixes. Review the
 contents of code and logs before sharing.

@@ -222,7 +222,7 @@ func TestWorkerHookAgyInboxConcurrentFlockSingleNotification(t *testing.T) {
 	}
 }
 
-func TestWorkerHookCodexAndClaudePostToolWithSeqMarker(t *testing.T) {
+func TestWorkerHookCodexPostToolWithSeqMarker(t *testing.T) {
 	tmp := t.TempDir()
 	inbox := filepath.Join(tmp, "inbox")
 	home := filepath.Join(tmp, "home")
@@ -260,9 +260,19 @@ func TestWorkerHookCodexAndClaudePostToolWithSeqMarker(t *testing.T) {
 	if strings.Contains(got, "SECRET_PEER_OVERRIDE") {
 		t.Fatalf("raw message leaked into hook output: %s", got)
 	}
+	// Repeat codex invocation sees no new messages; claude post-tool is unsupported and returns {}.
 	out.Reset()
-	runWorkerHook(c, []string{"claude", "post-tool"})
+	if code := runWorkerHook(c, []string{"codex", "post-tool"}); code != exitOK {
+		t.Fatalf("repeat exit code = %d", code)
+	}
 	if strings.TrimSpace(out.String()) != "{}" {
 		t.Fatalf("repeat invocation = %q, want {}", out.String())
+	}
+	out.Reset()
+	if code := runWorkerHook(c, []string{"claude", "post-tool"}); code != exitOK {
+		t.Fatalf("claude exit code = %d", code)
+	}
+	if strings.TrimSpace(out.String()) != "{}" {
+		t.Fatalf("claude post-tool = %q, want {}", out.String())
 	}
 }

@@ -475,7 +475,7 @@ func TestMCPEphemeralExitCleansMemberAndAllowsCloseRun(t *testing.T) {
 
 func TestMCPLazyLeadRefreshesAfterGitInit(t *testing.T) {
 	home := t.TempDir()
-	project := filepath.Join(home, "turbogoat")
+	project := filepath.Join(home, "demo-app")
 	if err := os.MkdirAll(project, 0o755); err != nil {
 		t.Fatal(err)
 	}

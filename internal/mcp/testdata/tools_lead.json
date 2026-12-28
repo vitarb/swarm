@@ -742,8 +742,7 @@
           }
         },
         "required": [
-          "to",
-          "text"
+          "to"
         ],
         "additionalProperties": false
       }

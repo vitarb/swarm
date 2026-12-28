@@ -62,13 +62,28 @@ func Run(ctx context.Context, cfg Config) error {
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 
-	// Enter alt-screen and hide cursor on real terminals.
-	if ttyOut {
-		_, _ = io.WriteString(cfg.Out, "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
-		defer func() {
-			_, _ = io.WriteString(cfg.Out, "\x1b[?25h\x1b[?1049l")
-		}()
+	// Enter alt-screen and hide cursor on real terminals, and ensure terminal
+	// state is restored promptly on exit before waiting for network goroutines.
+	var restoreRaw func()
+	var rawActive bool
+	termActive := false
+	enterTerm := func() {
+		if ttyOut && !termActive {
+			_, _ = io.WriteString(cfg.Out, "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H")
+			termActive = true
+		}
 	}
+	restoreTerm := func() {
+		if restoreRaw != nil {
+			restoreRaw()
+			restoreRaw = nil
+		}
+		if termActive {
+			_, _ = io.WriteString(cfg.Out, "\x1b[?25h\x1b[?1049l")
+			termActive = false
+		}
+	}
+	enterTerm()
 
 	keyCh := make(chan key, 16)
 	updates := make(chan struct{}, 1)
@@ -78,19 +93,34 @@ func Run(ctx context.Context, cfg Config) error {
 	cfg.In = nil // A noninteractive monitor must never wait for a selection.
 	if ttyOut && isTerminal(in) {
 		if restore, ok := enableRaw(int(in.Fd())); ok {
-			defer restore()
+			restoreRaw = restore
+			rawActive = true
 			cfg.In = in
 			wg.Go(func() { readKeys(runCtx, int(in.Fd()), keyCh) })
 		}
 	}
 	defer func() {
 		cancelRun()
+		restoreTerm()
 		wg.Wait()
 	}()
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGWINCH)
-	defer signal.Stop(sigCh)
+	// Keep exit signals separate from SIGWINCH so rapid resize bursts never
+	// fill the channel and drop SIGINT/SIGTERM/SIGHUP.
+	exitCh := make(chan os.Signal, 2)
+	signal.Notify(exitCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(exitCh)
+
+	winchCh := make(chan os.Signal, 1)
+	signal.Notify(winchCh, syscall.SIGWINCH)
+	defer signal.Stop(winchCh)
+
+	var tstpCh chan os.Signal
+	if ttyOut {
+		tstpCh = make(chan os.Signal, 1)
+		signal.Notify(tstpCh, syscall.SIGTSTP)
+		defer signal.Stop(tstpCh)
+	}
 
 	state := newRunner(cfg)
 	wg.Go(func() { state.watchRuns(runCtx, updates) })
@@ -123,8 +153,31 @@ func Run(ctx context.Context, cfg Config) error {
 		select {
 		case <-runCtx.Done():
 			return nil
-		case sig := <-sigCh:
-			if sig != syscall.SIGWINCH {
+		case <-exitCh:
+			return nil
+		case <-winchCh:
+		case <-tstpCh:
+			restoreTerm()
+			contCh := make(chan os.Signal, 1)
+			signal.Notify(contCh, syscall.SIGCONT)
+			signal.Reset(syscall.SIGTSTP)
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTSTP)
+			select {
+			case <-contCh:
+				signal.Stop(contCh)
+				signal.Notify(tstpCh, syscall.SIGTSTP)
+				enterTerm()
+				if rawActive && isTerminal(in) {
+					if restore, ok := enableRaw(int(in.Fd())); ok {
+						restoreRaw = restore
+					}
+				}
+				screen.frame, screen.w, screen.h = "", 0, 0
+			case <-exitCh:
+				signal.Stop(contCh)
+				return nil
+			case <-runCtx.Done():
+				signal.Stop(contCh)
 				return nil
 			}
 		case k := <-keyCh:

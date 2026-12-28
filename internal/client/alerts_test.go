@@ -9,16 +9,16 @@ import (
 func TestFilterAlertsForRun(t *testing.T) {
 	alerts := []api.InsightFinding{
 		{
-			ID:       "timeout_incident:anton:pi:qwen4:fix",
+			ID:       "timeout_incident:node-a:pi:qwen4:fix",
 			Category: "timeout_incident",
 			Severity: "high",
-			Evidence: []api.InsightEvidence{{Node: "anton", Model: "qwen4"}},
+			Evidence: []api.InsightEvidence{{Node: "node-a", Model: "qwen4"}},
 		},
 		{
-			ID:       "timeout_incident:anton:pi:mistral:audit",
+			ID:       "timeout_incident:node-a:pi:mistral:audit",
 			Category: "timeout_incident",
 			Severity: "high",
-			Evidence: []api.InsightEvidence{{Node: "anton", Model: "mistral"}},
+			Evidence: []api.InsightEvidence{{Node: "node-a", Model: "mistral"}},
 		},
 		{
 			ID:       "config_hygiene:stale",
@@ -40,7 +40,7 @@ func TestFilterAlertsForRun(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("filtered alerts = %+v, want 2", got)
 	}
-	if got[0].ID != "timeout_incident:anton:pi:mistral:audit" || got[1].ID != "config_hygiene:stale" {
+	if got[0].ID != "timeout_incident:node-a:pi:mistral:audit" || got[1].ID != "config_hygiene:stale" {
 		t.Fatalf("unexpected filtered alerts: %+v", got)
 	}
 }

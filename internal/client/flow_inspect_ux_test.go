@@ -245,18 +245,18 @@ func TestBatchCapacityWarnings(t *testing.T) {
 	free4 := 4
 	busy0 := 0
 	nodes := []api.NodeView{{
-		ID:    "anton",
+		ID:    "node-a",
 		State: api.NodeReady,
 		Info: api.NodeInfo{
-			Harnesses:     map[string]api.HarnessStatus{"pi": {Installed: true, Ready: true, Models: []string{"muse-local/muse"}}},
-			ModelTopology: map[string]api.ModelTopology{"muse-local/muse": {Slots: []string{"0"}}},
+			Harnesses:     map[string]api.HarnessStatus{"pi": {Installed: true, Ready: true, Models: []string{"local/coder-small"}}},
+			ModelTopology: map[string]api.ModelTopology{"local/coder-small": {Slots: []string{"0"}}},
 		},
 	}}
 	econ := &api.EconomicsResponse{
 		Candidates: []api.CandidateEconomics{{
-			Node:     "anton",
+			Node:     "node-a",
 			Harness:  "pi",
-			Model:    "muse-local/muse",
+			Model:    "local/coder-small",
 			Locality: "local",
 			Capacity: api.CandidateCapacity{
 				InferenceState:     api.ModelReady,
@@ -272,7 +272,7 @@ func TestBatchCapacityWarnings(t *testing.T) {
 			ID:      model.TaskID("art" + string(rune('a'+i))),
 			Kind:    model.KindAgent,
 			Harness: "pi",
-			Model:   "muse-local/muse",
+			Model:   "local/coder-small",
 		}
 	}
 	// Hold one and make one dependent -> only 4 concurrent ready root tasks, fitting 4 slots.

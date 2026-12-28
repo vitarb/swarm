@@ -262,7 +262,7 @@ func leadTools(l client.Lead) []*tool {
 				{name: "dir", kind: kString, desc: "Git checkout or working directory path. Defaults to the MCP server's launch directory."},
 				{name: "session", kind: kString, desc: "Session name. Defaults to the MCP server's session."},
 			},
-			required: []string{"to", "text"},
+			required: []string{"to"},
 			run:      data(l.Message),
 		},
 		{
@@ -528,4 +528,14 @@ func viewText(in *client.Inspection) string {
 		return in.Text
 	}
 	return fmt.Sprintf("[truncated: showing %d of %d bytes]\n%s", len(in.Text), in.Bytes, in.Text)
+}
+
+// LeadToolNames returns the registered Lead MCP tool names.
+func LeadToolNames() []string {
+	tools := leadTools((*client.Session)(nil))
+	names := make([]string, len(tools))
+	for i, t := range tools {
+		names[i] = t.name
+	}
+	return names
 }

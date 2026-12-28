@@ -47,8 +47,8 @@ func TestETAReplayFixtures(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 
 	t.Run("fixture1_cold_speed_tier_same_model_routing", func(t *testing.T) {
-		anton := makePiOffer("anton", 10, "slow", 4, api.ModelReady, 0)
-		archon := makePiOffer("archon", 1, "fast", 4, api.ModelReady, 0)
+		nodeA := makePiOffer("node-a", 10, "slow", 4, api.ModelReady, 0)
+		nodeB := makePiOffer("node-b", 1, "fast", 4, api.ModelReady, 0)
 		w := Want{
 			Run: "r1", Task: "t1", Attempt: "r1-1",
 			Declared: now, Created: now,
@@ -61,20 +61,20 @@ func TestETAReplayFixtures(t *testing.T) {
 			Now:    now,
 			Since:  now.Add(-time.Hour),
 		}
-		pShadow := PlaceWithOptions([]Want{w}, nil, []Offer{anton, archon}, nil, nil, shadowOpts)
-		if len(pShadow.Placed) != 1 || pShadow.Placed[0].Node != "anton" {
-			t.Fatalf("shadow mode must preserve legacy priority on anton, got %+v", pShadow.Placed)
+		pShadow := PlaceWithOptions([]Want{w}, nil, []Offer{nodeA, nodeB}, nil, nil, shadowOpts)
+		if len(pShadow.Placed) != 1 || pShadow.Placed[0].Node != "node-a" {
+			t.Fatalf("shadow mode must preserve legacy priority on node-a, got %+v", pShadow.Placed)
 		}
 		ev := pShadow.Placed[0].Evidence
-		if ev == nil || ev.FitCount != 2 || ev.ShadowFitNode != "archon" || ev.ShadowNode != "archon" {
-			t.Fatalf("expected FitCount=2 and ShadowFitNode=archon, got %+v", ev)
+		if ev == nil || ev.FitCount != 2 || ev.ShadowFitNode != "node-b" || ev.ShadowNode != "node-b" {
+			t.Fatalf("expected FitCount=2 and ShadowFitNode=node-b, got %+v", ev)
 		}
 
 		rankOpts := shadowOpts
 		rankOpts.Policy.Scheduler.Mode = "rank_fit"
-		pRank := PlaceWithOptions([]Want{w}, nil, []Offer{anton, archon}, nil, nil, rankOpts)
-		if len(pRank.Placed) != 1 || pRank.Placed[0].Node != "archon" {
-			t.Fatalf("rank_fit must route same-model task to faster archon, got %+v", pRank.Placed)
+		pRank := PlaceWithOptions([]Want{w}, nil, []Offer{nodeA, nodeB}, nil, nil, rankOpts)
+		if len(pRank.Placed) != 1 || pRank.Placed[0].Node != "node-b" {
+			t.Fatalf("rank_fit must route same-model task to faster nodeB, got %+v", pRank.Placed)
 		}
 		if pRank.Placed[0].Evidence.FitCount != 2 {
 			t.Fatalf("expected FitCount=2, got %d", pRank.Placed[0].Evidence.FitCount)
@@ -205,20 +205,20 @@ func TestETAReplayFixtures(t *testing.T) {
 	})
 
 	t.Run("fixture4_shadow_wait_records_fit_count_and_shadow_fit_separately", func(t *testing.T) {
-		// anton is full (1 busy blocker, 20s left, fast 100s) -> online but NOT fit!
-		// archon (400s) and backup (450s) fit -> FitCount MUST be 2 (not 3).
-		anton := makePiOffer("anton", 10, "very_fast", 1, api.ModelReady, 1)
-		archon := makePiOffer("archon", 5, "slow", 2, api.ModelReady, 0)
+		// nodeA is full (1 busy blocker, 20s left, fast 100s) -> online but NOT fit!
+		// nodeB (400s) and backup (450s) fit -> FitCount MUST be 2 (not 3).
+		nodeA := makePiOffer("node-a", 10, "very_fast", 1, api.ModelReady, 1)
+		nodeB := makePiOffer("node-b", 5, "slow", 2, api.ModelReady, 0)
 		backup := makePiOffer("backup", 1, "slow", 2, api.ModelReady, 0)
 		tel := &etaTelemetry{
 			perfByWorkload: map[etaPerfKey]etaPerfStat{
-				{nodeKey: "anton", harness: "pi", model: "local/m", workloadClass: "code_leaf"}:  {samples: 8, medianWallS: 100},
-				{nodeKey: "archon", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
+				{nodeKey: "node-a", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 100},
+				{nodeKey: "node-b", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
 				{nodeKey: "backup", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 450},
 			},
 		}
 		blocker := Holding{
-			Run: "r0", Attempt: "r0-1", Node: "anton", Harness: "pi", Model: "local/m",
+			Run: "r0", Attempt: "r0-1", Node: "node-a", Harness: "pi", Model: "local/m",
 			Res: res(1, 1024), Started: now.Add(-80 * time.Second), WorkloadClass: "code_leaf",
 		}
 		w := Want{
@@ -233,33 +233,33 @@ func TestETAReplayFixtures(t *testing.T) {
 			Now:       now,
 			Since:     now.Add(-time.Hour),
 		}
-		pShadow := PlaceWithOptions([]Want{w}, []Holding{blocker}, []Offer{anton, archon, backup}, nil, nil, shadowOpts)
-		if len(pShadow.Placed) != 1 || pShadow.Placed[0].Node != "archon" {
-			t.Fatalf("shadow must place immediately on archon, got %+v", pShadow.Placed)
+		pShadow := PlaceWithOptions([]Want{w}, []Holding{blocker}, []Offer{nodeA, nodeB, backup}, nil, nil, shadowOpts)
+		if len(pShadow.Placed) != 1 || pShadow.Placed[0].Node != "node-b" {
+			t.Fatalf("shadow must place immediately on node-b, got %+v", pShadow.Placed)
 		}
 		ev := pShadow.Placed[0].Evidence
 		if ev == nil {
 			t.Fatal("expected placement evidence")
 		}
 		if ev.FitCount != 2 {
-			t.Fatalf("FitCount = %d, want 2 (only archon + backup fit, anton is busy)", ev.FitCount)
+			t.Fatalf("FitCount = %d, want 2 (only nodeB + backup fit, nodeA is busy)", ev.FitCount)
 		}
-		if ev.ShadowAction != "wait" || ev.ShadowNode != "anton" {
-			t.Fatalf("expected ShadowAction=wait targeting anton, got action=%q node=%q", ev.ShadowAction, ev.ShadowNode)
+		if ev.ShadowAction != "wait" || ev.ShadowNode != "node-a" {
+			t.Fatalf("expected ShadowAction=wait targeting nodeA, got action=%q node=%q", ev.ShadowAction, ev.ShadowNode)
 		}
-		if ev.ShadowFitNode != "archon" || ev.ShadowFitModel != "local/m" || ev.ShadowFitS <= 0 {
-			t.Fatalf("expected independent ShadowFitNode=archon even when ShadowAction=wait, got %+v", ev)
+		if ev.ShadowFitNode != "node-b" || ev.ShadowFitModel != "local/m" || ev.ShadowFitS <= 0 {
+			t.Fatalf("expected independent ShadowFitNode=node-b even when ShadowAction=wait, got %+v", ev)
 		}
 
 		// In rank_fit mode, evaluateETA short-circuits before wait simulation:
-		// places immediately on archon with shouldWait=false and ShadowAction="place".
+		// places immediately on node-b with shouldWait=false and ShadowAction="place".
 		rankOpts := shadowOpts
 		rankOpts.Policy.Scheduler.Mode = "rank_fit"
-		pRank := PlaceWithOptions([]Want{w}, []Holding{blocker}, []Offer{anton, archon, backup}, nil, nil, rankOpts)
-		if len(pRank.Placed) != 1 || pRank.Placed[0].Node != "archon" {
+		pRank := PlaceWithOptions([]Want{w}, []Holding{blocker}, []Offer{nodeA, nodeB, backup}, nil, nil, rankOpts)
+		if len(pRank.Placed) != 1 || pRank.Placed[0].Node != "node-b" {
 			t.Fatalf("rank_fit must place immediately without waiting, got %+v", pRank.Placed)
 		}
-		if pRank.Placed[0].Evidence.ShadowAction != "place" || pRank.Placed[0].Evidence.ShadowFitNode != "archon" {
+		if pRank.Placed[0].Evidence.ShadowAction != "place" || pRank.Placed[0].Evidence.ShadowFitNode != "node-b" {
 			t.Fatalf("expected rank_fit ShadowAction=place, got %+v", pRank.Placed[0].Evidence)
 		}
 	})
@@ -268,13 +268,13 @@ func TestETAReplayFixtures(t *testing.T) {
 		// Role specifies models = ["local/preferred", "local/fast-fallback"].
 		// local/preferred is cold "medium" (310s), local/fast-fallback is cold "very_fast" (130s).
 		// Both are ready (tier 3).
-		n1 := makeMultiModelPiOffer("anton", 10, 4, 65536,
+		n1 := makeMultiModelPiOffer("node-a", 10, 4, 65536,
 			[]string{"local/preferred"},
 			map[string]string{"local/preferred": "medium"},
 			nil,
 			[]api.InferenceModel{{Model: "local/preferred", State: api.ModelReady, Slots: 4, Busy: 0}},
 		)
-		n2 := makeMultiModelPiOffer("archon", 10, 4, 65536,
+		n2 := makeMultiModelPiOffer("node-b", 10, 4, 65536,
 			[]string{"local/fast-fallback"},
 			map[string]string{"local/fast-fallback": "very_fast"},
 			nil,
@@ -296,7 +296,7 @@ func TestETAReplayFixtures(t *testing.T) {
 		// 1. Uncalibrated: cold speed_tier alone MUST NOT let rank-1 fast-fallback
 		// eject rank-0 preferred!
 		pUncal := PlaceWithOptions([]Want{w}, nil, []Offer{n1, n2}, nil, nil, opts)
-		if len(pUncal.Placed) != 1 || pUncal.Placed[0].Node != "anton" || pUncal.Placed[0].Model != "local/preferred" {
+		if len(pUncal.Placed) != 1 || pUncal.Placed[0].Node != "node-a" || pUncal.Placed[0].Model != "local/preferred" {
 			t.Fatalf("uncalibrated cold speed prior must NOT cross models[] rank; got %+v", pUncal.Placed)
 		}
 
@@ -304,11 +304,11 @@ func TestETAReplayFixtures(t *testing.T) {
 		optsOneSide := opts
 		optsOneSide.Telemetry = &etaTelemetry{
 			perfByWorkload: map[etaPerfKey]etaPerfStat{
-				{nodeKey: "archon", harness: "pi", model: "local/fast-fallback", workloadClass: "code_leaf"}: {samples: 6, medianWallS: 90},
+				{nodeKey: "node-b", harness: "pi", model: "local/fast-fallback", workloadClass: "code_leaf"}: {samples: 6, medianWallS: 90},
 			},
 		}
 		pHalf := PlaceWithOptions([]Want{w}, nil, []Offer{n1, n2}, nil, nil, optsOneSide)
-		if len(pHalf.Placed) != 1 || pHalf.Placed[0].Node != "anton" {
+		if len(pHalf.Placed) != 1 || pHalf.Placed[0].Node != "node-a" {
 			t.Fatalf("one-sided calibration must NOT cross models[] rank; got %+v", pHalf.Placed)
 		}
 
@@ -316,12 +316,12 @@ func TestETAReplayFixtures(t *testing.T) {
 		optsBoth := opts
 		optsBoth.Telemetry = &etaTelemetry{
 			perfByWorkload: map[etaPerfKey]etaPerfStat{
-				{nodeKey: "anton", harness: "pi", model: "local/preferred", workloadClass: "code_leaf"}:      {samples: 6, medianWallS: 350},
-				{nodeKey: "archon", harness: "pi", model: "local/fast-fallback", workloadClass: "code_leaf"}: {samples: 6, medianWallS: 90},
+				{nodeKey: "node-a", harness: "pi", model: "local/preferred", workloadClass: "code_leaf"}:     {samples: 6, medianWallS: 350},
+				{nodeKey: "node-b", harness: "pi", model: "local/fast-fallback", workloadClass: "code_leaf"}: {samples: 6, medianWallS: 90},
 			},
 		}
 		pBoth := PlaceWithOptions([]Want{w}, nil, []Offer{n1, n2}, nil, nil, optsBoth)
-		if len(pBoth.Placed) != 1 || pBoth.Placed[0].Node != "archon" || pBoth.Placed[0].Model != "local/fast-fallback" {
+		if len(pBoth.Placed) != 1 || pBoth.Placed[0].Node != "node-b" || pBoth.Placed[0].Model != "local/fast-fallback" {
 			t.Fatalf("comparable calibrated evidence should allow faster fallback to win, got %+v", pBoth.Placed)
 		}
 
@@ -333,14 +333,14 @@ func TestETAReplayFixtures(t *testing.T) {
 		wPen.TimeoutClass = "long"
 		optsPen.Telemetry = &etaTelemetry{
 			timeoutByKey: map[etaTimeoutKey]etaTimeoutStat{
-				{node: "anton", harness: "pi", model: "local/preferred", workloadClass: "code_leaf", timeoutClass: "long"}: {
+				{node: "node-a", harness: "pi", model: "local/preferred", workloadClass: "code_leaf", timeoutClass: "long"}: {
 					total: 4, timeouts: 3, distinctTimeoutRuns: 2,
 					lastTimeoutAt: now.Add(-20 * time.Minute),
 				},
 			},
 		}
 		pPen := PlaceWithOptions([]Want{wPen}, nil, []Offer{n1, n2}, nil, nil, optsPen)
-		if len(pPen.Placed) != 1 || pPen.Placed[0].Node != "archon" {
+		if len(pPen.Placed) != 1 || pPen.Placed[0].Node != "node-b" {
 			t.Fatalf("empirical timeout penalty on rank-0 should permit healthy fallback, got %+v", pPen.Placed)
 		}
 	})
@@ -361,11 +361,11 @@ func TestDepth3TwoWaitingParentsScheduling(t *testing.T) {
 	}
 
 	rootWait := Holding{
-		Run: "r1", Attempt: "r1-root-1", Node: "anton", Harness: "pi", Model: "local/model-a",
+		Run: "r1", Attempt: "r1-root-1", Node: "node-a", Harness: "pi", Model: "local/model-a",
 		Res: res(2, 2048), Waiting: true,
 	}
 	subLeadWait := Holding{
-		Run: "r1", Attempt: "r1-sub-1", Node: "anton", Harness: "pi", Model: "local/model-a",
+		Run: "r1", Attempt: "r1-sub-1", Node: "node-a", Harness: "pi", Model: "local/model-a",
 		Res: res(2, 2048), Waiting: true,
 	}
 	leafWant := Want{
@@ -376,9 +376,9 @@ func TestDepth3TwoWaitingParentsScheduling(t *testing.T) {
 	}
 
 	t.Run("sufficient_memory_places_leaf", func(t *testing.T) {
-		node := makeMultiModelPiOffer("anton", 10, 1, 8192, []string{"local/model-a", "local/model-b"}, nil, sharedTopo, inf)
+		node := makeMultiModelPiOffer("node-a", 10, 1, 8192, []string{"local/model-a", "local/model-b"}, nil, sharedTopo, inf)
 		p := Place([]Want{leafWant}, []Holding{rootWait, subLeadWait}, []Offer{node}, nil)
-		if len(p.Placed) != 1 || p.Placed[0].Node != "anton" {
+		if len(p.Placed) != 1 || p.Placed[0].Node != "node-a" {
 			t.Fatalf("depth-3 leaf should place with 2 waiting parents and sufficient RAM (6144 <= 8192), got placed=%+v missed=%+v", p.Placed, p.Missed)
 		}
 	})
@@ -386,7 +386,7 @@ func TestDepth3TwoWaitingParentsScheduling(t *testing.T) {
 	t.Run("insufficient_memory_starves_cleanly", func(t *testing.T) {
 		// Node has 5120 MiB: two waiting parents reserve 4096 MiB, leaving 1024 MiB < 2048 MiB.
 		// Nothing executing will free RAM -> Starved must be true!
-		node := makeMultiModelPiOffer("anton", 10, 1, 5120, []string{"local/model-a", "local/model-b"}, nil, sharedTopo, inf)
+		node := makeMultiModelPiOffer("node-a", 10, 1, 5120, []string{"local/model-a", "local/model-b"}, nil, sharedTopo, inf)
 		p := Place([]Want{leafWant}, []Holding{rootWait, subLeadWait}, []Offer{node}, nil)
 		if len(p.Placed) != 0 {
 			t.Fatalf("expected leaf not to place when RAM exhausted, got %+v", p.Placed)
@@ -400,7 +400,7 @@ func TestDepth3TwoWaitingParentsScheduling(t *testing.T) {
 	t.Run("gpu_residency_conflict_blocks_displacing_model", func(t *testing.T) {
 		// Waiting parents hold local/model-a on gpu0. A leaf wanting conflicting
 		// local/model-b on gpu0 must be blocked from displacing model-a.
-		node := makeMultiModelPiOffer("anton", 10, 2, 16384, []string{"local/model-a", "local/model-b"}, nil, sharedTopo, inf)
+		node := makeMultiModelPiOffer("node-a", 10, 2, 16384, []string{"local/model-a", "local/model-b"}, nil, sharedTopo, inf)
 		conflictLeaf := leafWant
 		conflictLeaf.Attempt = "r1-leaf-b-1"
 		conflictLeaf.Model = "local/model-b"

@@ -24,10 +24,16 @@ import (
 const (
 	ticketPrefix    = "swj_"
 	nodeTokenPrefix = "swn_"
+	uiTicketPrefix  = "swu_"
 
 	defaultTicketTTLSeconds = 600
 	maxTicketTTLSeconds     = 24 * 3600
 	maxTicketUses           = 100
+
+	uiTicketTTL   = 60 * time.Second
+	uiSessionTTL  = 24 * time.Hour
+	maxUITickets  = 256
+	maxUISessions = 256
 )
 
 type joinTicket struct {
@@ -49,6 +55,8 @@ type authStore struct {
 	now        func() time.Time
 	path       string
 	tickets    map[string]*joinTicket // raw ticket -> remaining uses & expiry
+	uiTickets  map[string]time.Time   // raw one-time UI ticket -> expiry
+	uiSessions map[string]time.Time   // sha256(ui session cookie) -> expiry
 	byHash     map[string]model.NodeID
 	hashByNode map[model.NodeID]string
 	records    map[model.NodeID]persistedNodeToken
@@ -59,6 +67,8 @@ func newAuthStore(now func() time.Time, path string) (*authStore, error) {
 		now:        now,
 		path:       path,
 		tickets:    map[string]*joinTicket{},
+		uiTickets:  map[string]time.Time{},
+		uiSessions: map[string]time.Time{},
 		byHash:     map[string]model.NodeID{},
 		hashByNode: map[model.NodeID]string{},
 		records:    map[model.NodeID]persistedNodeToken{},
@@ -318,6 +328,98 @@ func (a *authStore) revokeNodeToken(id model.NodeID) (bool, error) {
 		return renamed, saveErr
 	}
 	return true, nil
+}
+
+// mintUITicket creates a short-lived, single-use dashboard login ticket.
+func (a *authStore) mintUITicket() (string, time.Time, error) {
+	tok, err := randomToken(uiTicketPrefix)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	now := a.now()
+	exp := now.Add(uiTicketTTL)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, t := range a.uiTickets {
+		if !now.Before(t) {
+			delete(a.uiTickets, k)
+		}
+	}
+	if len(a.uiTickets) >= maxUITickets {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, t := range a.uiTickets {
+			if oldestKey == "" || t.Before(oldestExp) {
+				oldestKey, oldestExp = k, t
+			}
+		}
+		delete(a.uiTickets, oldestKey)
+	}
+	a.uiTickets[tok] = exp
+	return tok, exp, nil
+}
+
+// redeemUITicket atomically consumes a single-use UI ticket and mints a
+// revocable in-memory dashboard session token.
+func (a *authStore) redeemUITicket(ticket string) (string, bool, error) {
+	if !strings.HasPrefix(ticket, uiTicketPrefix) {
+		return "", false, nil
+	}
+	now := a.now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exp, ok := a.uiTickets[ticket]
+	if !ok {
+		return "", false, nil
+	}
+	delete(a.uiTickets, ticket)
+	if !now.Before(exp) {
+		return "", false, nil
+	}
+	sess, err := randomToken("sws_")
+	if err != nil {
+		return "", false, err
+	}
+	for k, t := range a.uiSessions {
+		if !now.Before(t) {
+			delete(a.uiSessions, k)
+		}
+	}
+	if len(a.uiSessions) >= maxUISessions {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, t := range a.uiSessions {
+			if oldestKey == "" || t.Before(oldestExp) {
+				oldestKey, oldestExp = k, t
+			}
+		}
+		delete(a.uiSessions, oldestKey)
+	}
+	a.uiSessions[hashToken(sess)] = now.Add(uiSessionTTL)
+	return sess, true, nil
+}
+
+func (a *authStore) validUISession(sess string) bool {
+	if sess == "" {
+		return false
+	}
+	now := a.now()
+	h := hashToken(sess)
+	a.mu.RLock()
+	exp, ok := a.uiSessions[h]
+	a.mu.RUnlock()
+	return ok && now.Before(exp)
+}
+
+// createUITicket mints a short-lived single-use dashboard sign-in ticket (operator-only).
+func (s *Server) createUITicket(w http.ResponseWriter, r *http.Request) {
+	tok, exp, err := s.auth.mintUITicket()
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, api.UITicketResponse{Ticket: tok, ExpiresAt: exp.UTC()})
 }
 
 // createJoinTicket mints a short-lived enrollment ticket (operator-only).

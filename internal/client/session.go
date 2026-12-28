@@ -86,7 +86,8 @@ type Session struct {
 	store        *repo.Store                    // the repository's snapshot store, opened on first use
 	scratchStore *repo.Store                    // shared _empty.git store for workspace="none" runs
 
-	server *os.Process // a server this session started, if any
+	server      *os.Process // a server this session started, if any
+	autoStarted bool        // true when connect() just started or restarted the local server
 }
 
 var _ Lead = (*Session)(nil)
@@ -179,7 +180,7 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	}
 	pruneCursors(s.state, s.cursorFile(), time.Now())
 	if s.api = o.API; s.api == nil {
-		if s.api, s.server, s.serverHealth, err = connect(ctx, s.cfg, o); err != nil {
+		if s.api, s.server, s.autoStarted, s.serverHealth, err = connect(ctx, s.cfg, o); err != nil {
 			return nil, err
 		}
 		if addr := s.cfg.Client.Server; loopback(addr) && !o.NoAutoRestart && o.Getenv("SWARM_NO_AUTOSTART") != "1" {
@@ -229,6 +230,17 @@ func (s *Session) rootOrDir() string {
 // RepoRoot returns the git repository root detected when this session opened,
 // or "" if Dir was outside a git repository.
 func (s *Session) RepoRoot() string { return s.root }
+
+// waitEmbeddedNode reports whether this session just auto-started a local
+// server that runs an embedded node, so first-run worker resolution should
+// wait bounded by startWait while that embedded node registers.
+func (s *Session) waitEmbeddedNode() bool {
+	if !s.autoStarted {
+		return false
+	}
+	cfg := s.currentConfig()
+	return cfg == nil || cfg.Server.Node
+}
 
 // currentConfig returns the last loaded config safely under s.mu.
 func (s *Session) currentConfig() *config.Config {

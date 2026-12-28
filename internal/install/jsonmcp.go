@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+
+	"github.com/vitarb/swarm/internal/config"
 )
 
 // The JSON entry shapes, as structs so the keys keep a readable order.
@@ -94,6 +97,14 @@ func (j *job) jsonMCPAt(h, path string, keyPath []string, entry any) {
 	doc := old
 	if len(bytes.TrimSpace(doc)) == 0 {
 		doc = []byte("{}\n")
+	}
+	if !j.Force && exists {
+		if _, servers, oerr := objectAt(doc, keyPath); oerr == nil && servers != nil {
+			if m := servers.find(j.server); m != nil && !j.isManagedJSONMCP(h, doc[m.valStart:m.valEnd]) {
+				j.say(h, "mcp", fmt.Sprintf("left alone %s: existing custom %q entry (pass --force to overwrite)", j.short(path), j.server))
+				return
+			}
+		}
 	}
 	var updated []byte
 	var unchanged bool
@@ -233,4 +244,48 @@ func sameJSON(raw []byte, v any) bool {
 func isEmptyObject(doc []byte) bool {
 	var m map[string]any
 	return json.Unmarshal(doc, &m) == nil && len(m) == 0
+}
+
+// isManagedJSONMCP reports whether a raw JSON MCP entry matches a shape
+// created by swarm install (current or legacy untagged), without custom env or
+// user-added fields.
+func (j *job) isManagedJSONMCP(h string, raw []byte) bool {
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil || len(fields) == 0 {
+		return false
+	}
+	var allowed map[string]bool
+	var cmd mcpCommand
+	switch h {
+	case "opencode":
+		var e opencodeEntry
+		if json.Unmarshal(raw, &e) != nil || e.Type != "local" || len(e.Command) == 0 {
+			return false
+		}
+		cmd = mcpCommand{Command: e.Command[0], Args: e.Command[1:]}
+		allowed = map[string]bool{"type": true, "command": true, "timeout": true}
+	case "agy":
+		if json.Unmarshal(raw, &cmd) != nil {
+			return false
+		}
+		allowed = map[string]bool{"command": true, "args": true, "timeoutSeconds": true, "tools": true}
+	case "pi":
+		if json.Unmarshal(raw, &cmd) != nil {
+			return false
+		}
+		allowed = map[string]bool{"command": true, "args": true, "exposure": true}
+	default:
+		return false
+	}
+	for k := range fields {
+		if !allowed[k] {
+			return false
+		}
+	}
+	if !filepath.IsAbs(cmd.Command) || (filepath.Base(cmd.Command) != config.AppName && cmd.Command != j.Binary) {
+		return false
+	}
+	untagged := slices.Equal(cmd.Args, []string{"mcp"})
+	tagged := len(cmd.Args) == 3 && slices.Equal(cmd.Args, mcpArgs(cmd.Args[2]))
+	return untagged || tagged
 }

@@ -395,6 +395,26 @@ func TestPiProbe(t *testing.T) {
 	if st := (pi{}).Probe(context.Background(), ProbeOptions{Getenv: e.getenv}); st.Ready || !strings.Contains(st.Detail, "nobody") {
 		t.Errorf("unknown default provider: %+v", st)
 	}
+	// Expired default OAuth keeps Pi ready when another usable provider exists,
+	// clearing DefaultModel and reporting a warning.
+	writeJSON(t, filepath.Join(agent, "settings.json"), map[string]any{"defaultProvider": "anthropic", "defaultModel": "claude-z"})
+	writeJSON(t, filepath.Join(agent, "auth.json"), map[string]any{
+		"anthropic": map[string]any{"type": "oauth", "access": "fake-a", "expires": time.Now().Add(time.Minute).UnixMilli()},
+	})
+	if st := (pi{}).Probe(context.Background(), ProbeOptions{Getenv: e.getenv}); !st.Ready || st.DefaultModel != "" || !strings.Contains(st.Detail, "expires in less than 3 minutes") {
+		t.Errorf("expired default oauth with local models.json: %+v", st)
+	}
+	// Without a default provider, an expired-only auth setup is not ready.
+	writeJSON(t, filepath.Join(agent, "settings.json"), map[string]any{})
+	writeJSON(t, filepath.Join(agent, "models.json"), map[string]any{"providers": map[string]any{}})
+	if st := (pi{}).Probe(context.Background(), ProbeOptions{Getenv: e.getenv}); st.Ready || !strings.Contains(st.Detail, "expired") {
+		t.Errorf("no default provider with expired oauth only: %+v", st)
+	}
+	// Malformed auth.json parse error is surfaced when no usable provider exists.
+	writeFile(t, filepath.Join(agent, "auth.json"), "{bad", 0o600)
+	if st := (pi{}).Probe(context.Background(), ProbeOptions{Getenv: e.getenv}); st.Ready || !strings.Contains(st.Detail, "not valid JSON") {
+		t.Errorf("malformed auth.json: %+v", st)
+	}
 	if st := (pi{}).Probe(context.Background(), ProbeOptions{Getenv: newTestEnv(t).getenv}); st.Installed {
 		t.Errorf("not installed: %+v", st)
 	}

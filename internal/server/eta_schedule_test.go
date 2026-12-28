@@ -38,8 +38,8 @@ func makePiOffer(id model.NodeID, priority int, speedTier string, maxTasks int, 
 
 func TestWave4DecomposedGenerationPriorAndNoDoubleScaling(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	anton := makePiOffer("anton", 10, "very_fast", 4, api.ModelReady, 0)
-	archon := makePiOffer("archon", 1, "slow", 4, api.ModelReady, 0)
+	nodeA := makePiOffer("node-a", 10, "very_fast", 4, api.ModelReady, 0)
+	nodeB := makePiOffer("node-b", 1, "slow", 4, api.ModelReady, 0)
 	w := Want{
 		Run: "r1", Task: "t1", Attempt: "r1-1",
 		Declared: now, Created: now,
@@ -55,8 +55,8 @@ func TestWave4DecomposedGenerationPriorAndNoDoubleScaling(t *testing.T) {
 	}
 
 	// Cold-start: speedPrior applies ONLY to genRef (120s), NOT fixed setup+tools+prefill (70s).
-	scFast := scoreCandidateETA(w, candidate{node: anton, concrete: "local/m"}, ld, opts, map[nodeModel]bool{})
-	scSlow := scoreCandidateETA(w, candidate{node: archon, concrete: "local/m"}, ld, opts, map[nodeModel]bool{})
+	scFast := scoreCandidateETA(w, candidate{node: nodeA, concrete: "local/m"}, ld, opts, map[nodeModel]bool{})
+	scSlow := scoreCandidateETA(w, candidate{node: nodeB, concrete: "local/m"}, ld, opts, map[nodeModel]bool{})
 	// very_fast (2.0): 70 + 120/2 = 130s; slow (0.25): 70 + 120/0.25 = 550s.
 	if math.Abs(scFast.etaS-130.0) > 0.1 || math.Abs(scSlow.etaS-550.0) > 0.1 {
 		t.Fatalf("decomposed cold-start prior mismatch: very_fast=%.1f (want 130), slow=%.1f (want 550)", scFast.etaS, scSlow.etaS)
@@ -69,11 +69,11 @@ func TestWave4DecomposedGenerationPriorAndNoDoubleScaling(t *testing.T) {
 	// medianWallS (200s) MUST NOT be double-scaled by 1/0.25 -> must converge toward 200s!
 	tel := &etaTelemetry{
 		perfByWorkload: map[etaPerfKey]etaPerfStat{
-			{nodeKey: "archon", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 30, medianWallS: 200},
+			{nodeKey: "node-b", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 30, medianWallS: 200},
 		},
 	}
 	opts.Telemetry = tel
-	scCal := scoreCandidateETA(w, candidate{node: archon, concrete: "local/m"}, ld, opts, map[nodeModel]bool{})
+	scCal := scoreCandidateETA(w, candidate{node: nodeB, concrete: "local/m"}, ld, opts, map[nodeModel]bool{})
 	if !scCal.calibrated {
 		t.Fatal("expected calibrated=true at 30 samples")
 	}
@@ -129,13 +129,13 @@ func TestWave4ShadowModeNonInterference(t *testing.T) {
 
 func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	// anton has 1 slot (busy with blocker), fast 100s; archon has 1 free slot, slow 400s.
-	anton := makePiOffer("anton", 10, "very_fast", 1, api.ModelReady, 1)
-	archon := makePiOffer("archon", 1, "slow", 1, api.ModelReady, 0)
+	// nodeA has 1 slot (busy with blocker), fast 100s; nodeB has 1 free slot, slow 400s.
+	nodeA := makePiOffer("node-a", 10, "very_fast", 1, api.ModelReady, 1)
+	nodeB := makePiOffer("node-b", 1, "slow", 1, api.ModelReady, 0)
 	tel := &etaTelemetry{
 		perfByWorkload: map[etaPerfKey]etaPerfStat{
-			{nodeKey: "anton", harness: "pi", model: "local/m", workloadClass: "code_leaf"}:  {samples: 8, medianWallS: 100},
-			{nodeKey: "archon", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
+			{nodeKey: "node-a", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 100},
+			{nodeKey: "node-b", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
 		},
 	}
 	opts := PlaceOptions{
@@ -147,7 +147,7 @@ func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 
 	// 1. Blocker started 80s ago (expDur=100s -> rem=20s <= 45s): total ETA 120s vs 400s -> defers!
 	shortBlocker := Holding{
-		Run: "r0", Attempt: "r0-1", Node: "anton", Harness: "pi", Model: "local/m",
+		Run: "r0", Attempt: "r0-1", Node: "node-a", Harness: "pi", Model: "local/m",
 		Res: res(1, 1024), Started: now.Add(-80 * time.Second), WorkloadClass: "code_leaf",
 	}
 	w := Want{
@@ -155,7 +155,7 @@ func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 		Harness: "pi", Model: "local/m", Res: res(1, 1024), MaxParallel: 8,
 		WorkloadClass: "code_leaf", TimeoutClass: "medium",
 	}
-	pWait := PlaceWithOptions([]Want{w}, []Holding{shortBlocker}, []Offer{anton, archon}, nil, nil, opts)
+	pWait := PlaceWithOptions([]Want{w}, []Holding{shortBlocker}, []Offer{nodeA, nodeB}, nil, nil, opts)
 	if len(pWait.Placed) != 0 {
 		t.Fatalf("expected voluntary wait, but placed %+v", pWait.Placed)
 	}
@@ -163,12 +163,12 @@ func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 		t.Fatalf("expected non-starved voluntary wait Miss, got %+v", m)
 	}
 
-	// 2. Exact expiry at max_wait_seconds (45s): places immediately on fallback archon!
+	// 2. Exact expiry at max_wait_seconds (45s): places immediately on fallback nodeB!
 	wExpired := w
 	wExpired.Created = now.Add(-45 * time.Second)
-	pExp := PlaceWithOptions([]Want{wExpired}, []Holding{shortBlocker}, []Offer{anton, archon}, nil, nil, opts)
-	if len(pExp.Placed) != 1 || pExp.Placed[0].Node != "archon" {
-		t.Fatalf("expected exact expiry at 45s to place on fallback archon, got %+v", pExp)
+	pExp := PlaceWithOptions([]Want{wExpired}, []Holding{shortBlocker}, []Offer{nodeA, nodeB}, nil, nil, opts)
+	if len(pExp.Placed) != 1 || pExp.Placed[0].Node != "node-b" {
+		t.Fatalf("expected exact expiry at 45s to place on fallback nodeB, got %+v", pExp)
 	}
 
 	// 3. Server restart clamp: Created was 10m ago, but server started 10s ago ->
@@ -177,7 +177,7 @@ func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 	optsRestart.Since = now.Add(-10 * time.Second)
 	wOld := w
 	wOld.Created = now.Add(-10 * time.Minute)
-	pRestart := PlaceWithOptions([]Want{wOld}, []Holding{shortBlocker}, []Offer{anton, archon}, nil, nil, optsRestart)
+	pRestart := PlaceWithOptions([]Want{wOld}, []Holding{shortBlocker}, []Offer{nodeA, nodeB}, nil, nil, optsRestart)
 	if len(pRestart.Placed) != 0 {
 		t.Fatalf("expected restart-clamped wait age (10s < 45s) to defer, got %+v", pRestart.Placed)
 	}
@@ -185,9 +185,9 @@ func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 	// 4. Unclamped long blocker (1500s workload, 100s elapsed -> rem=1400s): NEVER clamped to 45s -> spills immediately!
 	telLong := &etaTelemetry{
 		perfByWorkload: map[etaPerfKey]etaPerfStat{
-			{nodeKey: "anton", harness: "pi", model: "local/m", workloadClass: "accept"}:     {samples: 8, medianWallS: 1500},
-			{nodeKey: "anton", harness: "pi", model: "local/m", workloadClass: "code_leaf"}:  {samples: 8, medianWallS: 100},
-			{nodeKey: "archon", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
+			{nodeKey: "node-a", harness: "pi", model: "local/m", workloadClass: "accept"}:    {samples: 8, medianWallS: 1500},
+			{nodeKey: "node-a", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 100},
+			{nodeKey: "node-b", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
 		},
 	}
 	longBlocker := shortBlocker
@@ -195,40 +195,40 @@ func TestWave4BoundedWaitExpiryUnclampedBlockerAndRestartClamp(t *testing.T) {
 	longBlocker.Started = now.Add(-100 * time.Second)
 	optsLong := opts
 	optsLong.Telemetry = telLong
-	pLong := PlaceWithOptions([]Want{w}, []Holding{longBlocker}, []Offer{anton, archon}, nil, nil, optsLong)
-	if len(pLong.Placed) != 1 || pLong.Placed[0].Node != "archon" {
-		t.Fatalf("1400s blocker must NEVER clamp to 45s; expected immediate spillover to archon, got %+v", pLong)
+	pLong := PlaceWithOptions([]Want{w}, []Holding{longBlocker}, []Offer{nodeA, nodeB}, nil, nil, optsLong)
+	if len(pLong.Placed) != 1 || pLong.Placed[0].Node != "node-b" {
+		t.Fatalf("1400s blocker must NEVER clamp to 45s; expected immediate spillover to nodeB, got %+v", pLong)
 	}
 
 	// 5. Overrunning blocker (elapsed 130s >= expDur 100s): uncertain -> abstains & spills!
 	overBlocker := shortBlocker
 	overBlocker.Started = now.Add(-130 * time.Second)
-	pOver := PlaceWithOptions([]Want{w}, []Holding{overBlocker}, []Offer{anton, archon}, nil, nil, opts)
-	if len(pOver.Placed) != 1 || pOver.Placed[0].Node != "archon" {
-		t.Fatalf("overrunning blocker must abstain and spill to archon, got %+v", pOver)
+	pOver := PlaceWithOptions([]Want{w}, []Holding{overBlocker}, []Offer{nodeA, nodeB}, nil, nil, opts)
+	if len(pOver.Placed) != 1 || pOver.Placed[0].Node != "node-b" {
+		t.Fatalf("overrunning blocker must abstain and spill to nodeB, got %+v", pOver)
 	}
 
 	// 6. Coarse speed_tier alone (uncalibrated telemetry) MUST NEVER trigger voluntary wait!
 	optsUncal := opts
 	optsUncal.Telemetry = &etaTelemetry{}
-	pUncal := PlaceWithOptions([]Want{w}, []Holding{shortBlocker}, []Offer{anton, archon}, nil, nil, optsUncal)
-	if len(pUncal.Placed) != 1 || pUncal.Placed[0].Node != "archon" {
+	pUncal := PlaceWithOptions([]Want{w}, []Holding{shortBlocker}, []Offer{nodeA, nodeB}, nil, nil, optsUncal)
+	if len(pUncal.Placed) != 1 || pUncal.Placed[0].Node != "node-b" {
 		t.Fatalf("uncalibrated coarse speed_tier alone must never trigger wait, got %+v", pUncal)
 	}
 }
 
 func TestWave4TwoRunsCompetingForOneReleaseAndDisappearingFallback(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	anton := makePiOffer("anton", 10, "very_fast", 1, api.ModelReady, 1)
-	archon := makePiOffer("archon", 1, "slow", 2, api.ModelReady, 0)
+	nodeA := makePiOffer("node-a", 10, "very_fast", 1, api.ModelReady, 1)
+	nodeB := makePiOffer("node-b", 1, "slow", 2, api.ModelReady, 0)
 	tel := &etaTelemetry{
 		perfByWorkload: map[etaPerfKey]etaPerfStat{
-			{nodeKey: "anton", harness: "pi", model: "local/m", workloadClass: "code_leaf"}:  {samples: 8, medianWallS: 100},
-			{nodeKey: "archon", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
+			{nodeKey: "node-a", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 100},
+			{nodeKey: "node-b", harness: "pi", model: "local/m", workloadClass: "code_leaf"}: {samples: 8, medianWallS: 400},
 		},
 	}
 	blocker := Holding{
-		Run: "r0", Attempt: "r0-1", Node: "anton", Harness: "pi", Model: "local/m",
+		Run: "r0", Attempt: "r0-1", Node: "node-a", Harness: "pi", Model: "local/m",
 		Res: res(1, 1024), Started: now.Add(-80 * time.Second), WorkloadClass: "code_leaf",
 	}
 	w1 := Want{
@@ -246,31 +246,31 @@ func TestWave4TwoRunsCompetingForOneReleaseAndDisappearingFallback(t *testing.T)
 		Since:     now.Add(-time.Hour),
 	}
 
-	// w1 (older) claims anton's single releasing slot and defers; w2 cannot
-	// double-count the same release and spills immediately to archon!
-	p := PlaceWithOptions([]Want{w1, w2}, []Holding{blocker}, []Offer{anton, archon}, nil, nil, opts)
+	// w1 (older) claims nodeA's single releasing slot and defers; w2 cannot
+	// double-count the same release and spills immediately to nodeB!
+	p := PlaceWithOptions([]Want{w1, w2}, []Holding{blocker}, []Offer{nodeA, nodeB}, nil, nil, opts)
 	if _, missed1 := p.Missed["r1-1"]; !missed1 {
-		t.Fatalf("expected older w1 to defer for anton, got placed=%+v", p.Placed)
+		t.Fatalf("expected older w1 to defer for nodeA, got placed=%+v", p.Placed)
 	}
-	if len(p.Placed) != 1 || p.Placed[0].Attempt != "r2-1" || p.Placed[0].Node != "archon" {
-		t.Fatalf("expected newer w2 to spill to archon instead of double-claiming release, got %+v", p)
+	if len(p.Placed) != 1 || p.Placed[0].Attempt != "r2-1" || p.Placed[0].Node != "node-b" {
+		t.Fatalf("expected newer w2 to spill to nodeB instead of double-claiming release, got %+v", p)
 	}
 
-	// Disappearing fallback: if archon disappears while anton is blocked by
+	// Disappearing fallback: if nodeB disappears while nodeA is blocked by
 	// external unknown load (Busy=-1), w1 must cleanly become Starved=true!
-	antonExt := makePiOffer("anton", 10, "very_fast", 1, api.ModelReady, -1)
-	pGone := PlaceWithOptions([]Want{w1}, []Holding{blocker}, []Offer{antonExt}, nil, nil, opts)
+	nodeAExt := makePiOffer("node-a", 10, "very_fast", 1, api.ModelReady, -1)
+	pGone := PlaceWithOptions([]Want{w1}, []Holding{blocker}, []Offer{nodeAExt}, nil, nil, opts)
 	if m, ok := pGone.Missed["r1-1"]; !ok {
 		t.Fatalf("expected w1 missed when fallback gone, got %+v", pGone)
 	} else if m.Starved {
-		// Blocker is a live executing Swarm holding on anton -> can drain (Starved=false).
+		// Blocker is a live executing Swarm holding on node-a -> can drain (Starved=false).
 	}
 	// If blocker is waiting-only and fallback is gone -> Starved=true!
 	waitBlocker := blocker
 	waitBlocker.Waiting = true
-	antonOnlyWait := makePiOffer("anton", 10, "very_fast", 1, api.ModelReady, 0)
-	antonOnlyWait.Info.MemoryMiB = 1024 // waitBlocker consumes all 1024 MiB
-	pStarve := PlaceWithOptions([]Want{w1}, []Holding{waitBlocker}, []Offer{antonOnlyWait}, nil, nil, opts)
+	nodeAOnlyWait := makePiOffer("node-a", 10, "very_fast", 1, api.ModelReady, 0)
+	nodeAOnlyWait.Info.MemoryMiB = 1024 // waitBlocker consumes all 1024 MiB
+	pStarve := PlaceWithOptions([]Want{w1}, []Holding{waitBlocker}, []Offer{nodeAOnlyWait}, nil, nil, opts)
 	if m := pStarve.Missed["r1-1"]; !m.Starved {
 		t.Fatalf("expected Starved=true when fallback disappears and only waiting blocker remains, got %+v", m)
 	}
