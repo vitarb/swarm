@@ -240,32 +240,38 @@ func TestMonitorSurvivesLeaderCancel(t *testing.T) {
 			followerErrs <- err
 		}()
 	}
-	// Wait until both followers have registered on the shared flight.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		h.mu.Lock()
-		slot := h.watches[v.Run.ID]
-		ready := slot != nil && slot.inflight != nil && slot.inflight.waiters == 3
-		h.mu.Unlock()
-		if ready {
-			break
+	// Client cancellation can return before the HTTP handler has detached.
+	// Observe both transitions on the original poll under the handler lock.
+	var flight *pollFlight
+	waitForViewers := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			h.mu.Lock()
+			slot := h.watches[v.Run.ID]
+			if slot == nil || slot.current == nil || slot.current.version != initial.Version ||
+				slot.inflight == nil || (flight != nil && slot.inflight != flight) {
+				h.mu.Unlock()
+				t.Fatalf("lost original frame or poll while waiting for %d viewers", want)
+			}
+			flight = slot.inflight
+			got := flight.waiters
+			h.mu.Unlock()
+			if got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("shared poll has %d viewers, want %d", got, want)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-
-	// Cancel the leader viewer: upstream must stay alive for the two followers,
-	// and slot.current must remain intact.
+	waitForViewers(3)
 	cancelLeader()
 	if err := <-leaderDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("leader err = %v, want context.Canceled", err)
 	}
-	h.mu.Lock()
-	slot := h.watches[v.Run.ID]
-	if slot == nil || slot.current == nil || slot.inflight == nil || slot.inflight.waiters != 2 {
-		h.mu.Unlock()
-		t.Fatalf("slot corrupted after leader cancel: %+v", slot)
-	}
-	h.mu.Unlock()
+	waitForViewers(2)
 
 	close(wake)
 	for range 2 {
