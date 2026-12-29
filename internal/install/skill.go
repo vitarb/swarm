@@ -35,7 +35,7 @@ func isOurSkill(data []byte) bool {
 }
 
 func (j *job) skill(h, path string) {
-	old, exists, err := readOptional(path)
+	old, exists, err := ReadProfile(path)
 	if err != nil {
 		j.fail(h, "skill", err)
 		return
@@ -46,7 +46,7 @@ func (j *job) skill(h, path string) {
 		case !exists:
 			j.say(h, "skill", "absent "+j.short(path))
 		case !ours:
-			j.say(h, "skill", fmt.Sprintf("left alone %s: not written by %s install", j.short(path), config.AppName))
+			j.skip(h, "skill", fmt.Sprintf("left alone %s: not written by %s install", j.short(path), config.AppName))
 		default:
 			if !j.DryRun {
 				if err := os.Remove(path); err != nil {
@@ -62,12 +62,12 @@ func (j *job) skill(h, path string) {
 	want := renderSkill()
 	switch {
 	case exists && !ours && !j.Force:
-		j.say(h, "skill", fmt.Sprintf("left alone %s: not written by %s install (--force replaces it)", j.short(path), config.AppName))
+		j.skip(h, "skill", fmt.Sprintf("left alone %s: not written by %s install (--force replaces it)", j.short(path), config.AppName))
 	case exists && string(old) == want:
 		j.say(h, "skill", "unchanged "+j.short(path))
 	default:
 		if !j.DryRun {
-			if err := writeAtomic(path, []byte(want), 0o644); err != nil {
+			if err := WriteProfile(path, []byte(want), 0o644); err != nil {
 				j.fail(h, "skill", err)
 				return
 			}

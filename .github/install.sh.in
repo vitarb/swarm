@@ -1,0 +1,57 @@
+#!/bin/sh
+# Swarm @TAG@. This installer and its archive digests are generated together.
+# Pass options to setup with: curl -fsSL <installer URL> | sh -s -- --binary-only
+set -eu
+
+fail() {
+    printf 'Swarm installer: %s\n' "$*" >&2
+    exit 1
+}
+
+install_swarm() {
+    for tool in uname curl mktemp sha256sum tar gzip chmod rm; do
+        command -v "$tool" > /dev/null 2>&1 || fail "missing $tool. Install it and try again."
+    done
+    os=$(uname -s)
+    [ "$os" = Linux ] || fail "Linux required, found $os."
+    cpu=$(uname -m)
+    case "$cpu" in
+        x86_64 | amd64)
+            arch=amd64
+            expected=@AMD64@
+            ;;
+        aarch64 | arm64)
+            arch=arm64
+            expected=@ARM64@
+            ;;
+        *) fail "unsupported CPU $cpu. Choose a Linux amd64 or arm64 host." ;;
+    esac
+    case "${HOME:-}" in
+        /*) ;;
+        *) fail "set HOME to an absolute path." ;;
+    esac
+
+    # Work in a private directory on the user's filesystem, even on noexec /tmp.
+    stage=$(mktemp -d "$HOME/.swarm-install.XXXXXXXX") || fail "cannot stage the download in HOME."
+    trap 'rm -rf "$stage"' 0
+    trap 'exit 1' HUP INT TERM
+
+    pkg=swarm_@TAG@_linux_$arch
+    url=https://github.com/vitarb/swarm/releases/download/@TAG@/$pkg.tar.gz
+    archive=$stage/archive.tar.gz
+    printf 'Downloading Swarm @TAG@ for Linux %s...\n' "$arch" >&2
+    curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 15 --max-time 180 \
+        -o "$archive" "$url" || fail "download failed for $url"
+    actual=$(sha256sum < "$archive")
+    [ "${actual%% *}" = "$expected" ] || fail "SHA-256 mismatch for $pkg.tar.gz. Nothing installed."
+
+    # Stream only the executable. Never unpack archive paths into the user's home.
+    unset TAR_OPTIONS
+    tar -xzOf "$archive" "$pkg/swarm" > "$stage/swarm" || fail "could not extract $pkg/swarm."
+    [ -s "$stage/swarm" ] || fail "empty executable in $pkg.tar.gz."
+    chmod 700 "$stage/swarm"
+    "$stage/swarm" setup --install-binary "$@"
+}
+
+# Keep all steps in a function so a partial download cannot run half the installer.
+install_swarm "$@"

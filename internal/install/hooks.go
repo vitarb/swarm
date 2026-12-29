@@ -55,7 +55,7 @@ func (j *job) hook(h, dir string) {
 // agyHook manages the top-level "<appName>" key in ~/.gemini/config/hooks.json
 // using byte-preserving JSON editing so all other user hooks stay verbatim.
 func (j *job) agyHook(path string) {
-	old, exists, err := readOptional(path)
+	old, exists, err := ReadProfile(path)
 	if err != nil {
 		j.fail("agy", "hook", err)
 		return
@@ -77,6 +77,14 @@ func (j *job) agyHook(path string) {
 			},
 		},
 	}
+	if !j.Force {
+		if _, root, err := objectAt(doc, nil); err == nil {
+			if m := root.find(config.AppName); m != nil && !managedAgYHook(doc[m.valStart:m.valEnd], entry.PreInvocation[0].Command) {
+				j.skip("agy", "hook", fmt.Sprintf("left alone %s: custom %s hook", j.short(path), config.AppName))
+				return
+			}
+		}
+	}
 	var updated []byte
 	var unchanged bool
 	if j.remove {
@@ -87,7 +95,7 @@ func (j *job) agyHook(path string) {
 	var bad badFile
 	switch {
 	case errors.As(err, &bad):
-		j.say("agy", "hook", fmt.Sprintf("left alone %s: %s", j.short(path), bad.why))
+		j.skip("agy", "hook", fmt.Sprintf("left alone %s: %s", j.short(path), bad.why))
 		return
 	case err != nil:
 		j.fail("agy", "hook", err)
@@ -115,12 +123,21 @@ func (j *job) agyHook(path string) {
 	}
 }
 
+func managedAgYHook(raw []byte, want string) bool {
+	var e agyHookEntry
+	if json.Unmarshal(raw, &e) != nil || len(e.PreInvocation) != 1 || !sameJSON(raw, e) {
+		return false
+	}
+	cmd := e.PreInvocation[0]
+	return cmd.Type == "command" && isSwarmHookCommand(cmd.Command, want, "agy")
+}
+
 // matcherHook manages our UserPromptSubmit entry inside Claude Code's
 // settings.json or Codex's hooks.json without clobbering unrelated keys or
 // user hooks. It also migrates legacy SessionStart Swarm entries away, for
 // install and uninstall alike, keeping every user SessionStart hook intact.
 func (j *job) matcherHook(h, path, command string) {
-	old, exists, err := readOptional(path)
+	old, exists, err := ReadProfile(path)
 	if err != nil {
 		j.fail(h, "hook", err)
 		return
@@ -132,14 +149,14 @@ func (j *job) matcherHook(h, path, command string) {
 	root := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(old)) > 0 {
 		if err := json.Unmarshal(old, &root); err != nil || root == nil {
-			j.say(h, "hook", fmt.Sprintf("left alone %s: does not parse as JSON object (%v)", j.short(path), err))
+			j.skip(h, "hook", fmt.Sprintf("left alone %s: does not parse as JSON object", j.short(path)))
 			return
 		}
 	}
 	hooksObj := map[string]json.RawMessage{}
 	if rawHooks, ok := root["hooks"]; ok && len(bytes.TrimSpace(rawHooks)) > 0 {
 		if err := json.Unmarshal(rawHooks, &hooksObj); err != nil || hooksObj == nil {
-			j.say(h, "hook", fmt.Sprintf("left alone %s: hooks is not a JSON object", j.short(path)))
+			j.skip(h, "hook", fmt.Sprintf("left alone %s: hooks is not a JSON object", j.short(path)))
 			return
 		}
 	}
@@ -154,12 +171,12 @@ func (j *job) matcherHook(h, path, command string) {
 	}
 	ssEntries, err := entriesOf("SessionStart")
 	if err != nil {
-		j.say(h, "hook", fmt.Sprintf("left alone %s: %s", j.short(path), err))
+		j.skip(h, "hook", fmt.Sprintf("left alone %s: %s", j.short(path), err))
 		return
 	}
 	upsEntries, err := entriesOf("UserPromptSubmit")
 	if err != nil {
-		j.say(h, "hook", fmt.Sprintf("left alone %s: %s", j.short(path), err))
+		j.skip(h, "hook", fmt.Sprintf("left alone %s: %s", j.short(path), err))
 		return
 	}
 
@@ -371,7 +388,7 @@ func (j *job) piHook(path string) {
 	legacy := strings.TrimSuffix(path, ".js") + ".mjs"
 	legacyRemoved := false
 	if legacy != path {
-		if lold, lexists, lerr := readOptional(legacy); lerr == nil && lexists && isOurPiHook(lold) {
+		if lold, lexists, lerr := ReadProfile(legacy); lerr == nil && lexists && isOurPiHook(lold) {
 			if !j.DryRun {
 				_ = os.Remove(legacy)
 			}
@@ -379,7 +396,7 @@ func (j *job) piHook(path string) {
 		}
 	}
 
-	old, exists, err := readOptional(path)
+	old, exists, err := ReadProfile(path)
 	if err != nil {
 		j.fail("pi", "hook", err)
 		return
@@ -395,7 +412,7 @@ func (j *job) piHook(path string) {
 			}
 			j.did("pi", "hook", "removed", j.short(legacy))
 		case !ours:
-			j.say("pi", "hook", fmt.Sprintf("left alone %s: not written by %s install", j.short(path), config.AppName))
+			j.skip("pi", "hook", fmt.Sprintf("left alone %s: not written by %s install", j.short(path), config.AppName))
 		default:
 			if !j.DryRun {
 				if err := os.Remove(path); err != nil {
@@ -411,12 +428,12 @@ func (j *job) piHook(path string) {
 	want := renderPiContextExtension(j.Binary)
 	switch {
 	case exists && !ours && !j.Force:
-		j.say("pi", "hook", fmt.Sprintf("left alone %s: not written by %s install (--force replaces it)", j.short(path), config.AppName))
+		j.skip("pi", "hook", fmt.Sprintf("left alone %s: not written by %s install (--force replaces it)", j.short(path), config.AppName))
 	case exists && string(old) == want:
 		j.say("pi", "hook", "unchanged "+j.short(path))
 	default:
 		if !j.DryRun {
-			if err := writeAtomic(path, []byte(want), 0o644); err != nil {
+			if err := WriteProfile(path, []byte(want), 0o644); err != nil {
 				j.fail("pi", "hook", err)
 				return
 			}

@@ -20,13 +20,25 @@ func (j *job) link() {
 			return d != "" && filepath.Clean(j.expand(d)) == dir
 		})
 	}
+	// A link may be user-managed even when its target points at this binary.
+	// Only follow a moved binary or uninstall the link we previously created.
+	receipt := filepath.Join(localBin, "."+config.AppName+"-link")
+	previous, recorded, err := ReadProfile(receipt)
+	if err != nil {
+		j.fail("bin", "link", err)
+		return
+	}
 	target, err := os.Readlink(path)
-	isLink := err == nil
-	ours := isLink && (target == j.Binary || filepath.Base(target) == config.AppName || filepath.Base(target) == filepath.Base(j.Binary))
+	ours := err == nil && recorded && string(previous) == target
 
 	if j.remove {
 		if ours {
-			j.apply("link", "removed", j.short(path), func() error { return os.Remove(path) })
+			j.apply("link", "removed", j.short(path), func() error {
+				if err := os.Remove(path); err != nil {
+					return err
+				}
+				return os.Remove(receipt)
+			})
 		}
 		return
 	}
@@ -35,14 +47,13 @@ func (j *job) link() {
 		j.say("bin", "link", fmt.Sprintf("unchanged %s -> %s", j.short(path), j.Binary))
 		return
 	case ours:
-		// The binary moved: follow it rather than leave a stale link that
-		// may come first on PATH.
+		// Follow a moved binary, even if its new directory is on PATH.
 	case onPath(binDir):
 		return
 	case !onPath(localBin):
 		j.say("bin", "path", fmt.Sprintf("%s is not on PATH; add it so the skill's `%s` commands work", binDir, config.AppName))
 		return
-	case exists(path):
+	case recorded || !os.IsNotExist(err):
 		j.say("bin", "link", fmt.Sprintf("left alone %s: not a link we made; put %s on PATH instead", j.short(path), binDir))
 		return
 	}
@@ -50,20 +61,30 @@ func (j *job) link() {
 		if err := os.MkdirAll(localBin, 0o755); err != nil {
 			return err
 		}
-		// Make the new link beside the old one and rename it over, so the
-		// name never points nowhere.
-		tmp := path + ".new"
-		os.Remove(tmp)
-		if err := os.Symlink(j.Binary, tmp); err != nil {
+		if !ours {
+			if err := os.Symlink(j.Binary, path); err != nil {
+				return err
+			}
+			if err := WriteProfile(receipt, []byte(j.Binary), 0600); err != nil {
+				os.Remove(path)
+				return err
+			}
+			return nil
+		}
+		tmp, err := os.MkdirTemp(localBin, "."+config.AppName+"-link-*")
+		if err != nil {
 			return err
 		}
-		return os.Rename(tmp, path)
+		defer os.RemoveAll(tmp)
+		staged := filepath.Join(tmp, config.AppName)
+		if err := os.Symlink(j.Binary, staged); err != nil {
+			return err
+		}
+		if err := os.Rename(staged, path); err != nil {
+			return err
+		}
+		return WriteProfile(receipt, []byte(j.Binary), 0600)
 	})
-}
-
-func exists(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
 }
 
 // apply runs change unless this is a dry run, and reports it.

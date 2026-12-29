@@ -6,6 +6,7 @@ You can build Swarm and run the tests without a model account or an existing Swa
 
 - **Go 1.26** or newer (plus a C compiler for `go test -race`)
 - **Linux** (`x86_64` or `arm64`) with `systemd --user`, cgroup v2, `git >= 2.40`, `bubblewrap`, and `passt` (for full integration tests)
+- **Installer tests** need Python 3.10+, OpenSSL, curl, Bash, tar, gzip and standard Linux utilities.
 
 ## Building and testing
 
@@ -13,11 +14,13 @@ You can build Swarm and run the tests without a model account or an existing Swa
 # Fast unit tests (skips real systemd/bwrap/pasta integration tests)
 go test -short -race ./...
 
-# Full verification: go vet, gofmt check, full -race tests, static binary build
+# Full verification: go vet, gofmt check, full -race tests, static build and installer smoke test
 make check
 ```
 
-GitHub Actions runs one Linux job for public pull requests and pushes to `master`. It checks formatting and vet, runs the short race suite, builds the CLI once, then exercises the real sandbox and checks the CLI diagnostics. On a private repository, use **Actions → CI → Run workflow** to verify a specific branch after local checks pass. Release tags always run verification before packaging.
+GitHub Actions runs one Linux job for public pull requests and pushes to `master`. It checks formatting and vet, runs the short race suite, builds the CLI, tests the installer, then exercises the real sandbox and checks the CLI diagnostics. On a private repository, use **Actions → CI → Run workflow** to verify a specific branch after local checks pass. Release tags always run verification before packaging.
+
+To check installation alone, run `make check-installer`. The test serves release fixtures over local HTTPS, rejects corrupt or incomplete downloads and checks the built binary in a temporary home. It never contacts GitHub or changes your profiles.
 
 For a focused end-to-end test with a scripted worker and real Linux sandbox, run `go test -v ./internal/client -run ^TestTeamSystemd$ -count=1`. This needs no model login. Check the verbose output for a pass or a skip on your host.
 
@@ -66,4 +69,4 @@ Package layer boundaries from [docs/architecture.md](docs/architecture.md) are e
 
 ## Releases
 
-Pushing a `v*` tag triggers publication. Use a semantic version such as `v0.1.0` or `v0.1.0-rc.1`. A hyphen in the tag marks a GitHub prerelease. The release workflow runs the shared CI checks before building Linux archives for amd64 and arm64 with checksums and third-party notices. Before tagging, run `make check` on a supported host and review the [upgrade notes](docs/operations.md#upgrades-and-recovery).
+Pushing a `v*` tag triggers publication. Use a semantic version such as `v0.2.0` or `v0.2.0-rc.1`. A hyphen in the tag marks a GitHub prerelease. The release workflow runs the shared CI checks before building Linux archives for amd64 and arm64 with checksums and third-party notices. It generates `install.sh` from the two archive digests and verifies the finished assets before publishing them together. Before tagging, run `make check` on a supported host and review the [upgrade notes](docs/operations.md#upgrades-and-recovery).

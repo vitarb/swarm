@@ -31,6 +31,7 @@ import (
 // hidden are the programs swarm runs as itself inside units and sandboxes.
 // They are not for people and are left out of the usage text.
 var hidden = []command{
+	{"_refresh", "refresh an integration during a release upgrade", runRefresh},
 	{"_supervise", "run an attempt's job (a unit's main process) DIR", runSupervise},
 	{"_finish", "record systemd's verdict (a unit's ExecStopPost) DIR", runFinish},
 	{"_fake-harness", "the fake agent CLI for tests", runFakeHarness},
@@ -175,6 +176,9 @@ func runAgyServe(c *cli, args []string) int {
 }
 
 type doctorReport struct {
+	Scope     string            `json:"scope"`
+	Readiness string            `json:"readiness"`
+	Summary   string            `json:"summary"`
 	OK        bool              `json:"ok"`
 	Server    doctorFinding     `json:"server"`
 	Host      []doctorFinding   `json:"host"`
@@ -184,9 +188,10 @@ type doctorReport struct {
 }
 
 type doctorFinding struct {
-	Level  runtime.Level `json:"level"`
-	Name   string        `json:"name"`
-	Detail string        `json:"detail"`
+	Level   runtime.Level `json:"level"`
+	Name    string        `json:"name"`
+	Detail  string        `json:"detail"`
+	Package string        `json:"package,omitempty"`
 }
 
 const doctorLevelAbsent runtime.Level = "absent"
@@ -200,27 +205,71 @@ type doctorHarness struct {
 	Detail    string        `json:"detail,omitempty"`
 }
 
-// runDoctor prints the server and host checks and each harness's probe. It
-// exits 1 if anything failed.
+// runDoctor reports whether the configured execution path is usable.
+// Strict mode checks local worker requirements even for a remote client.
 func runDoctor(c *cli, args []string) int {
 	fs := c.flags("doctor")
 	asJSON := fs.Bool("json", false, "print the report as JSON on stdout, even when checks fail (exit 1)")
+	strict := fs.Bool("strict", false, "also require local worker prerequisites and every installed worker login")
 	if code, ok := c.parse(fs, args); !ok {
 		return code
 	}
-	cfg, err := config.Load(config.Options{Env: c.env})
+	report, err := buildDoctor(c, *strict)
 	if err != nil {
+		if *asJSON {
+			return doctorReport{Readiness: "blocked", Summary: "Swarm configuration could not be loaded. Run swarm config check."}.write(c, true)
+		}
 		fmt.Fprintln(c.stderr, "swarm:", err)
 		return exitError
+	}
+	// Only doctor compares registrations against its own executable. Setup
+	// inspects them separately using the final path after bootstrapping.
+	bin, _ := installBinary()
+	for _, d := range install.CheckDrift(install.Options{Getenv: c.env, Home: c.env("HOME"), Binary: bin}) {
+		fix := fmt.Sprintf("`swarm install --harness %s` (keep `--no-hooks` if used before), then restart the assistant", d.Harness)
+		if d.MCP != "" {
+			report.Host = append(report.Host, doctorFinding{Level: runtime.LevelWarn, Name: "mcp:" + d.Harness, Detail: d.MCP + ". Run " + fix})
+		} else {
+			fix = "`swarm install --skill-only`"
+		}
+		if d.Skill != "" {
+			report.Host = append(report.Host, doctorFinding{Level: runtime.LevelWarn, Name: "skill:" + d.Harness, Detail: d.Skill + ". Run " + fix})
+		}
+	}
+	return report.write(c, *asJSON)
+}
+
+func buildDoctor(c *cli, strict bool) (doctorReport, error) {
+	cfg, err := config.Load(config.Options{Env: c.env})
+	if err != nil {
+		return doctorReport{}, err
 	}
 	ctx := context.Background()
 	level, detail := doctorServer(ctx, cfg)
 	server := doctorFinding{Level: runtime.Level(level), Name: "server", Detail: detail}
-	report := newDoctorReport(server, runtime.CheckHost(ctx))
+	scope := "local"
+	switch {
+	case cfg.Client.TokenFile == "" && exists(nodeTokenFile(cfg, c.env)):
+		scope = "node"
+	case !cfg.Server.Node || !loopbackURL(cfg.Client.Server) && !isOwnServer(cfg.Client.Server, cfg.Server.Listen):
+		scope = "remote"
+	}
+	hostChecks := runtime.CheckHost
+	if scope == "remote" && !strict {
+		hostChecks = runtime.CheckClient
+	}
+	report := newDoctorReport(server, hostChecks(ctx))
+	report.Scope = scope
 	probed := map[string]harness.Status{}
 	for name, hc := range cfg.Node.Harness.All() {
 		ad, _ := harness.Get(name, c.env)
 		st := ad.Probe(ctx, harness.ProbeOptions{Getenv: c.env, Binary: hc.Binary})
+		if name == "agy" && st.Installed && (scope != "remote" || strict) {
+			if _, err := harness.AgyCredentialTool(ctx, c.env); err != nil {
+				st.Ready = false
+				st.Detail = err.Error()
+			}
+		}
 		probed[name] = st
 		report.addHarness(name, st)
 	}
@@ -238,21 +287,12 @@ func runDoctor(c *cli, args []string) int {
 			Detail: d.Detail,
 		})
 	}
-	bin, _ := installBinary()
-	for _, d := range install.CheckDrift(install.Options{Getenv: c.env, Home: c.env("HOME"), Binary: bin}) {
-		fix := fmt.Sprintf("`swarm install --harness %s` (keep `--no-hooks` if used before), then restart the assistant", d.Harness)
-		if d.MCP != "" {
-			report.Host = append(report.Host, doctorFinding{Level: runtime.LevelWarn, Name: "mcp:" + d.Harness, Detail: d.MCP + ". Run " + fix})
-		} else {
-			fix = "`swarm install --skill-only`"
-		}
-		if d.Skill != "" {
-			report.Host = append(report.Host, doctorFinding{Level: runtime.LevelWarn, Name: "skill:" + d.Harness, Detail: d.Skill + ". Run " + fix})
-		}
-	}
 	report.Worker, report.Placement = doctorPlacement(ctx, c, cfg, server.Level == runtime.LevelOK)
-	return report.write(c, *asJSON)
+	report.assess(strict)
+	return report, nil
 }
+
+const deferredPlacement = "server not running, selection deferred until first use"
 
 // Preview a new run against the current configuration. Opening a Lead session
 // would start a stopped server or restart one running a different version.
@@ -296,8 +336,15 @@ func doctorPlacement(ctx context.Context, c *cli, cfg *config.Config, serverOK b
 	}
 	worker, err := cl.ResolveWorker(ctx, api.WorkerRequest{Spec: spec, LeadHarness: client.DetectLeadHarness(c.env)})
 	if err != nil {
-		if errors.Is(err, syscall.ECONNREFUSED) {
-			return &api.WorkerChoice{Problem: "server not running, selection deferred until first use"}, detail
+		if errors.Is(err, syscall.ECONNREFUSED) && loopbackURL(cfg.Client.Server) {
+			if c.env("SWARM_NO_AUTOSTART") == "1" {
+				return &api.WorkerChoice{Problem: "server stopped and automatic start disabled. Run swarm server."}, detail
+			}
+			choice := &api.WorkerChoice{Problem: deferredPlacement}
+			if spec.Defaults.Harness != model.AutoHarness {
+				choice.Harness = spec.Defaults.Harness
+			}
+			return choice, detail
 		}
 		return &api.WorkerChoice{Problem: err.Error()}, detail
 	}
@@ -383,13 +430,58 @@ func (r *doctorReport) addHarness(name string, st harness.Status) {
 	case !st.Installed:
 		level = doctorLevelAbsent // An absent harness is optional.
 	case !st.Ready:
-		level = runtime.LevelFail
-		r.OK = false
+		level = runtime.LevelWarn
 	}
 	r.Harnesses = append(r.Harnesses, doctorHarness{
 		Name: name, Level: level, Installed: st.Installed, Ready: st.Ready,
 		Version: st.Version, Detail: st.Detail,
 	})
+}
+
+// assess defers judging an unready worker until we know which alternatives
+// are usable. Fleet placement takes precedence over local CLI discovery.
+func (r *doctorReport) assess(strict bool) {
+	choice := r.Worker
+	local := r.Scope == "node" || (r.Scope == "local" && choice.Problem == deferredPlacement)
+	var ready, bad []string
+	for _, h := range r.Harnesses {
+		if h.Ready {
+			ready = append(ready, h.Name)
+		} else if h.Installed {
+			bad = append(bad, h.Name)
+		}
+	}
+	for i, h := range r.Harnesses {
+		if h.Installed && !h.Ready && (strict || local && (len(ready) == 0 || choice.Harness == h.Name)) {
+			r.Harnesses[i].Level = runtime.LevelFail
+		}
+	}
+	status, summary := "ready", ""
+	switch {
+	case !r.OK:
+		status, summary = "blocked", "Resolve the failed server or host checks above."
+	case strict && len(bad) > 0:
+		status, summary = "action_required", "Fix the installed workers listed above: "+strings.Join(bad, ", ")
+	case local && choice.Harness != "" && !slices.Contains(ready, choice.Harness):
+		status, summary = "action_required", "Configure the selected "+choice.Harness+" worker or change defaults.harness."
+	case local && len(ready) == 0:
+		status, summary = "action_required", "Install and sign in to at least one worker CLI."
+	case local:
+		summary = "Local checks passed for " + strings.Join(ready, ", ") + "."
+	case choice.Waiting || choice.Problem == deferredPlacement:
+		status, summary = "unverified", "No live worker confirmed. Check swarm nodes."
+	case choice.Harness != "" && choice.Problem != "":
+		status, summary = "blocked", choice.Problem
+	case choice.Harness == "" && len(choice.Eligible) > 0:
+		summary = "Choose an available worker or use a configured role."
+	case choice.Harness != "" && len(choice.Nodes) > 0:
+		summary = choice.Harness + " can run on " + strings.Join(choice.Nodes, ", ") + "."
+	default:
+		status, summary = "unverified", "Could not resolve a worker. Check swarm nodes and the placement details above."
+	}
+	r.OK = status == "ready"
+	r.Readiness = status
+	r.Summary = summary
 }
 
 func (r doctorReport) write(c *cli, asJSON bool) int {
@@ -427,19 +519,27 @@ func (r doctorReport) writeText(w io.Writer) {
 		}
 		fmt.Fprintf(w, "  %-4s %-10s %s\n", level, h.Name, line)
 	}
-	if !installed {
+	if !installed && r.Scope != "remote" {
 		fmt.Fprintln(w, "No agent CLI is installed here: install claude, codex, agy or pi and log in to it, and this machine can run agents.")
 	}
-	printWorkerChoice(w, r.Worker)
+	deferred := r.Worker != nil && r.Worker.Problem == deferredPlacement
+	if deferred && r.Worker.Harness == "" {
+		fmt.Fprintln(w, "default worker: selected on first use")
+	} else {
+		printWorkerChoice(w, r.Worker)
+	}
 	if r.Placement != "" {
 		fmt.Fprintln(w, "placement:", r.Placement)
 	}
-	if r.Worker != nil && r.Worker.Harness != "" {
+	if !deferred && r.Worker != nil && r.Worker.Harness != "" {
 		names := strings.Join(r.Worker.Nodes, ", ")
 		if names == "" {
 			names = "none"
 		}
 		fmt.Fprintf(w, "eligible nodes for %s: %s\n", r.Worker.Harness, names)
+	}
+	if r.Readiness != "" {
+		fmt.Fprintf(w, "worker readiness (%s): %s  %s\n", r.Scope, strings.ReplaceAll(r.Readiness, "_", " "), r.Summary)
 	}
 }
 

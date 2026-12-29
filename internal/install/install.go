@@ -34,18 +34,22 @@ type Runner func(ctx context.Context, cmd Cmd) ([]byte, error)
 
 // Options is everything install and uninstall may touch.
 type Options struct {
-	Getenv    func(string) string
-	Home      string
-	LookPath  func(name string) (string, error)
-	Run       Runner
-	Binary    string   // absolute path of the swarm binary the harnesses start
-	Only      []string // --harness; empty means every harness that is present
-	Force     bool     // replace skill/hook files we did not write
-	DryRun    bool
-	Service   bool
-	NoHooks   bool // --no-hooks: skip context hook installation/removal
-	SkillOnly bool // --skill-only: update managed SKILL.md files only (leave MCP, hooks, link, and service untouched)
-	Out       io.Writer
+	Getenv          func(string) string
+	Home            string
+	LookPath        func(name string) (string, error)
+	Run             Runner
+	Binary          string   // absolute path of the swarm binary the harnesses start
+	Only            []string // --harness; empty means every harness that is present
+	Force           bool     // replace skill/hook files we did not write
+	DryRun          bool
+	Service         bool
+	NoHooks         bool            // --no-hooks: skip context hook installation/removal
+	HookPreferences map[string]bool // Per-assistant choices from a previous setup.
+	RequireAll      bool            // Fail if any requested integration change must be skipped.
+	SkipHarnesses   bool            // Manage only the binary link and optional service.
+	SkipLink        bool            // Do not create, move, or remove the optional ~/.local/bin link.
+	SkillOnly       bool            // --skill-only: update managed SKILL.md files only (leave MCP, hooks, link, and service untouched)
+	Out             io.Writer
 }
 
 // Install registers swarm with each harness. It reports false if any action
@@ -61,18 +65,34 @@ func serverName() string { return strings.ReplaceAll(config.AppName, "-", "_") }
 
 type job struct {
 	Options
-	remove  bool
-	server  string
-	failed  bool
-	changed bool
+	remove     bool
+	server     string
+	failed     bool
+	changed    bool
+	conflict   string
+	managedMCP mcpCommand
 }
 
 func newJob(o Options, remove bool) *job {
+	if o.Getenv == nil {
+		o.Getenv = func(string) string { return "" }
+	}
+	if o.LookPath == nil {
+		o.LookPath = PathLookup(o.Getenv)
+	}
+	if o.Out == nil {
+		o.Out = io.Discard
+	}
 	return &job{Options: o, remove: remove, server: serverName()}
 }
 
 func mcpArgs(h string) []string {
 	return []string{"mcp", "--lead-harness", h}
+}
+
+func (o Options) WantsHooks(h string) bool {
+	enabled, recorded := o.HookPreferences[h]
+	return !o.NoHooks && (!recorded || enabled)
 }
 
 func (j *job) run(ctx context.Context) bool {
@@ -86,33 +106,20 @@ func (j *job) run(ctx context.Context) bool {
 	}
 	for _, h := range Harnesses {
 		if !j.present(h) {
-			if !j.remove && len(j.Only) == 0 {
+			if !j.remove && !j.SkipHarnesses && len(j.Only) == 0 {
 				j.say(h, "-", fmt.Sprintf("not found (pass --harness %s to set it up anyway)", h))
 			}
 			continue
 		}
-		dir := j.harnessDir(h)
-		if !j.SkillOnly {
-			// The host may clear its environment or inherit another harness's
-			// session IDs. Identify it directly in the MCP registration.
-			args := mcpArgs(h)
-			switch h {
-			case "claude":
-				j.claude(ctx, args)
-			case "codex":
-				j.codex(dir, args)
-			default:
-				path, keys := j.jsonMCPPath(h)
-				j.jsonMCPAt(h, path, keys, jsonMCPEntry(h, j.Binary, args))
-			}
-		}
-		j.skill(h, filepath.Join(dir, "skills", config.AppName, "SKILL.md"))
-		if !j.SkillOnly && !j.NoHooks {
-			j.hook(h, dir)
+		j.register(ctx, h)
+		if !j.SkillOnly && j.WantsHooks(h) {
+			j.hook(h, j.harnessDir(h))
 		}
 	}
 	if !j.SkillOnly {
-		j.link()
+		if !j.SkipLink {
+			j.link()
+		}
 		j.service(ctx)
 	}
 	if j.changed && !j.DryRun {
@@ -127,14 +134,44 @@ func (j *job) run(ctx context.Context) bool {
 	return !j.failed
 }
 
+func (j *job) register(ctx context.Context, h string) {
+	dir := j.harnessDir(h)
+	if !j.SkillOnly {
+		// The host may clear its environment or inherit another harness's
+		// session IDs. Identify it directly in the MCP registration.
+		args := mcpArgs(h)
+		switch h {
+		case "claude":
+			j.claude(ctx, args)
+		case "codex":
+			j.codex(dir, args)
+		default:
+			path, keys := j.jsonMCPPath(h)
+			j.jsonMCPAt(h, path, keys, jsonMCPEntry(h, j.Binary, args))
+		}
+	}
+	j.skill(h, filepath.Join(dir, "skills", config.AppName, "SKILL.md"))
+}
+
 // present says whether to handle harness h: named by --harness, or (with no
-// --harness) its config directory exists or its CLI is on PATH.
+// --harness) its profile exists or its CLI is on PATH.
 func (j *job) present(h string) bool {
+	if j.SkipHarnesses {
+		return false
+	}
 	if len(j.Only) > 0 {
 		return slices.Contains(j.Only, h)
 	}
-	if _, err := os.Stat(j.harnessDir(h)); err == nil {
+	if _, err := os.Lstat(j.harnessDir(h)); err == nil {
 		return true
+	}
+	// The default user-scope registration lives outside ~/.claude. A
+	// missing CLI or removed skill directory can leave it behind.
+	if h == "claude" {
+		path, _ := j.jsonMCPPath(h)
+		if _, err := os.Lstat(path); err == nil {
+			return true
+		}
 	}
 	_, err := j.LookPath(h)
 	return err == nil
@@ -183,9 +220,21 @@ func (j *job) say(harness, what, msg string) {
 	fmt.Fprintf(j.Out, "%-8s %-7s %s\n", harness, what, msg)
 }
 
+// Record skipped changes separately from messages so inspection never relies on
+// parsing terminal output.
+func (j *job) skip(harness, what, msg string) {
+	if j.RequireAll {
+		j.failed = true
+	}
+	if j.conflict == "" {
+		j.conflict = msg
+	}
+	j.say(harness, what, msg)
+}
+
 func (j *job) fail(harness, what string, err error) {
 	j.failed = true
-	j.say(harness, what, "failed: "+err.Error())
+	j.skip(harness, what, "failed: "+err.Error())
 }
 
 // did reports a change, or the change a dry run would make.

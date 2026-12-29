@@ -352,13 +352,9 @@ func TestCheckHostReal(t *testing.T) {
 	if len(findings) == 0 || findings[0].Name != "os" {
 		t.Fatalf("the first finding is not the OS check: %+v", findings)
 	}
-	for _, name := range []string{"git", "systemd", "cgroup-v2", "dns", "bwrap"} {
+	for _, name := range []string{"git", "systemd", "cgroup-v2", "dns", "bwrap", "pasta"} {
 		if !seen[name] {
 			t.Errorf("no %s finding", name)
 		}
-	}
-	// pasta is only probed once bwrap is present.
-	if _, err := lookBwrap(); err == nil && !seen["pasta"] {
-		t.Error("no pasta finding although bwrap is installed")
 	}
 }

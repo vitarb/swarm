@@ -1,46 +1,38 @@
 package install
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-
-	"github.com/vitarb/swarm/internal/config"
 )
 
 // Claude Code owns its config file and rewrites it constantly, so we go
 // through its CLI to change it and only read the file to skip a no-op.
 
-type claudeReg struct {
-	command   string
-	args      []string
-	customEnv bool
-	exists    bool
-}
-
 func (j *job) claude(ctx context.Context, mcpArgs []string) {
 	command := append([]string{j.Binary}, mcpArgs...)
 	add := append([]string{"mcp", "add", "--scope", "user", "--transport", "stdio", j.server, "--"}, command...)
 	remove := []string{"mcp", "remove", j.server, "--scope", "user"}
-	reg, known := j.claudeRegistered()
+	raw, err := j.claudeRegistered()
+	if err != nil {
+		j.fail("claude", "mcp", err)
+		return
+	}
 	target := strings.Join(command, " ")
+	j.managedMCP = j.managedJSONCommand("claude", raw)
 
 	if j.remove {
-		if known && !reg.exists {
+		if raw == nil {
 			j.say("claude", "mcp", "absent "+j.server)
 			return
 		}
-	} else if known && reg.exists && reg.command == j.Binary && slices.Equal(reg.args, mcpArgs) && !reg.customEnv {
+	} else if j.managedMCP.Command == j.Binary && slices.Equal(j.managedMCP.Args, mcpArgs) {
 		j.say("claude", "mcp", fmt.Sprintf("unchanged %s -> %s", j.server, target))
 		return
 	}
-	if known && reg.exists && !j.Force && !j.isManagedClaude(reg) {
-		j.say("claude", "mcp", fmt.Sprintf("left alone %s: existing custom user-scope entry (pass --force to overwrite)", j.server))
+	if raw != nil && !j.Force && j.managedMCP.Command == "" {
+		j.skip("claude", "mcp", fmt.Sprintf("left alone %s: existing custom user-scope entry (pass --force to overwrite)", j.server))
 		return
 	}
 	exe, err := j.LookPath("claude")
@@ -49,7 +41,7 @@ func (j *job) claude(ctx context.Context, mcpArgs []string) {
 		if j.remove {
 			args = remove
 		}
-		j.say("claude", "mcp", "claude is not on PATH; run later: "+shellJoin(append([]string{"claude"}, args...)))
+		j.skip("claude", "mcp", "claude is not on PATH; run later: "+shellJoin(append([]string{"claude"}, args...)))
 		return
 	}
 	if j.DryRun {
@@ -60,27 +52,14 @@ func (j *job) claude(ctx context.Context, mcpArgs []string) {
 		}
 		return
 	}
-	// Check user-scope config when readable so a project-scoped .mcp.json entry
-	// does not break user-scope registration. Fall back to `claude mcp get`
-	// only when the user config could not be parsed.
-	exists := false
-	if known {
-		exists = reg.exists
-	} else {
-		exists = j.claudeRun(ctx, exe, "mcp", "get", j.server) == nil
-	}
-	if exists {
+	if raw != nil {
 		if err := j.claudeRun(ctx, exe, remove...); err != nil {
 			j.fail("claude", "mcp", err)
 			return
 		}
 	}
 	if j.remove {
-		if exists {
-			j.did("claude", "mcp", "removed", j.server)
-		} else {
-			j.say("claude", "mcp", "absent "+j.server)
-		}
+		j.did("claude", "mcp", "removed", j.server)
 		return
 	}
 	if err := j.claudeRun(ctx, exe, add...); err != nil {
@@ -88,20 +67,6 @@ func (j *job) claude(ctx context.Context, mcpArgs []string) {
 		return
 	}
 	j.did("claude", "mcp", "registered", fmt.Sprintf("%s -> %s", j.server, target))
-}
-
-// isManagedClaude reports whether a user-scope Claude MCP entry matches a
-// registration created by swarm install (current or legacy untagged).
-func (j *job) isManagedClaude(reg claudeReg) bool {
-	if !reg.exists || reg.customEnv {
-		return false
-	}
-	if !filepath.IsAbs(reg.command) || (filepath.Base(reg.command) != config.AppName && reg.command != j.Binary) {
-		return false
-	}
-	untagged := slices.Equal(reg.args, []string{"mcp"})
-	tagged := len(reg.args) == 3 && slices.Equal(reg.args, mcpArgs(reg.args[2]))
-	return untagged || tagged
 }
 
 // claudeRun runs the claude CLI against the same profile the installer was
@@ -122,33 +87,25 @@ func (j *job) claudeRun(ctx context.Context, exe string, args ...string) error {
 }
 
 // claudeRegistered reads the user-scope registration from Claude Code's
-// global config, reporting whether the file could be parsed (or did not exist).
-func (j *job) claudeRegistered() (reg claudeReg, known bool) {
-	path, _ := j.jsonMCPPath("claude")
-	data, err := os.ReadFile(path)
+// global config. A missing registration returns nil without an error.
+func (j *job) claudeRegistered() ([]byte, error) {
+	path, keys := j.jsonMCPPath("claude")
+	data, exists, err := ReadProfile(path)
+	if err != nil || !exists {
+		return nil, err
+	}
+	_, servers, err := objectAt(data, keys)
 	if err != nil {
-		return claudeReg{}, os.IsNotExist(err)
+		return nil, fmt.Errorf("cannot parse %s: %w", j.short(path), err)
 	}
-	var cfg struct {
-		MCPServers map[string]struct {
-			Command string         `json:"command"`
-			Args    []string       `json:"args"`
-			Env     map[string]any `json:"env"`
-		} `json:"mcpServers"`
+	if servers == nil {
+		return nil, nil
 	}
-	if json.Unmarshal(data, &cfg) != nil {
-		return claudeReg{}, false
+	m := servers.find(j.server)
+	if m == nil {
+		return nil, nil
 	}
-	s, ok := cfg.MCPServers[j.server]
-	if !ok {
-		return claudeReg{}, true
-	}
-	return claudeReg{
-		command:   s.Command,
-		args:      s.Args,
-		customEnv: len(s.Env) > 0,
-		exists:    true,
-	}, true
+	return data[m.valStart:m.valEnd], nil
 }
 
 func firstLine(s string) string {
@@ -158,7 +115,7 @@ func firstLine(s string) string {
 
 // shellJoin quotes words for a command the user will paste.
 func shellJoin(words []string) string {
-	var b bytes.Buffer
+	var b strings.Builder
 	for i, w := range words {
 		if i > 0 {
 			b.WriteByte(' ')

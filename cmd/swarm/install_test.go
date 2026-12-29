@@ -64,3 +64,36 @@ func TestInstallSmoke(t *testing.T) {
 		}
 	}
 }
+
+func TestDisconnectOneKeepsSharedServiceAndLink(t *testing.T) {
+	r := newJoinRig(t)
+	m := newMachine(t, r.stubs)
+	local := filepath.Join(m.home, ".local", "bin")
+	m.vars["PATH"] += string(os.PathListSeparator) + local
+	if code, out := m.sh("install", "--service", "--harness", "codex,pi"); code != 0 {
+		t.Fatal(out)
+	}
+	r.takeCalls()
+	if code, out := m.sh("uninstall", "--harness", "codex"); code != 0 {
+		t.Fatal(out)
+	}
+	if calls := r.takeCalls(); len(calls) != 0 {
+		t.Errorf("disconnect changed systemd: %q", calls)
+	}
+	if _, err := os.Readlink(filepath.Join(local, "swarm")); err != nil {
+		t.Error(err)
+	}
+	if exists(filepath.Join(m.home, ".codex", "config.toml")) || !exists(filepath.Join(m.home, ".pi", "agent", "mcp.json")) {
+		t.Error("incorrect registrations after disconnect")
+	}
+}
+
+func TestEmptyHarnessNeverSelectsAll(t *testing.T) {
+	m := newMachine(t, t.TempDir())
+	m.file(m.conf(), "[client]\nserver = \"http://127.0.0.1:1\"\n")
+	for _, cmd := range []string{"install", "uninstall", "setup"} {
+		if code, out := m.sh(cmd, "--dry-run", "--harness", ""); code != exitUsage {
+			t.Errorf("%s accepted an empty assistant selector (%d): %s", cmd, code, out)
+		}
+	}
+}

@@ -98,15 +98,28 @@ func codexBlockRange(text string) (start, end int) {
 		return -1, -1
 	}
 	end = start + n + 1 + len(codexEnd)
-	if end < len(text) && text[end] == '\n' {
+	if end < len(text) {
+		if text[end] != '\n' {
+			return -1, -1
+		}
 		end++
 	}
 	return start, end
 }
 
+func (j *job) codexCommand(block string) mcpCommand {
+	var cfg struct {
+		Servers map[string]mcpCommand `toml:"mcp_servers"`
+	}
+	if _, err := toml.Decode(block, &cfg); err != nil {
+		return mcpCommand{}
+	}
+	return cfg.Servers[j.server]
+}
+
 func (j *job) codex(dir string, args []string) {
 	path := filepath.Join(dir, "config.toml")
-	data, exists, err := readOptional(path)
+	data, exists, err := ReadProfile(path)
 	if err != nil {
 		j.fail("codex", "mcp", err)
 		return
@@ -115,7 +128,23 @@ func (j *job) codex(dir string, args []string) {
 	at, end := codexBlockRange(text)
 	rest := text
 	if at >= 0 {
+		j.managedMCP = j.codexCommand(text[at:end])
+		if j.managedMCP.Command == "" {
+			j.skip("codex", "mcp", fmt.Sprintf("left alone %s: invalid managed block", j.short(path)))
+			return
+		}
 		rest = text[:at] + text[end:]
+	}
+	var parsed struct {
+		MCPServers map[string]any `toml:"mcp_servers"`
+	}
+	if _, err := toml.Decode(rest, &parsed); err != nil {
+		j.skip("codex", "mcp", fmt.Sprintf("left alone %s: does not parse as TOML", j.short(path)))
+		return
+	}
+	if _, ok := parsed.MCPServers[j.server]; ok {
+		j.skip("codex", "mcp", fmt.Sprintf("left alone %s: it already has an unmarked [mcp_servers.%s]; remove it and rerun", j.short(path), j.server))
+		return
 	}
 	if j.remove {
 		if at < 0 {
@@ -131,17 +160,6 @@ func (j *job) codex(dir string, args []string) {
 			out = []byte(rest)
 		}
 		j.writeCodex(path, out, "removed", "from")
-		return
-	}
-	var parsed struct {
-		MCPServers map[string]any `toml:"mcp_servers"`
-	}
-	if _, err := toml.Decode(rest, &parsed); err != nil {
-		j.say("codex", "mcp", fmt.Sprintf("left alone %s: does not parse as TOML (%v)", j.short(path), err))
-		return
-	}
-	if _, ok := parsed.MCPServers[j.server]; ok {
-		j.say("codex", "mcp", fmt.Sprintf("left alone %s: it already has an unmarked [mcp_servers.%s]; remove it and rerun", j.short(path), j.server))
 		return
 	}
 	block := codexBlock(j.server, j.Binary, args)

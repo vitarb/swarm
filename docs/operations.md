@@ -1,6 +1,6 @@
 # Operating Swarm
 
-[Setup](../README.md#quick-start) · [Configuration](#2-configuration-layers) · [CLI and MCP](#cli-and-mcp-commands) · [Upgrades](#upgrades-and-recovery) · [Remote nodes](#add-drain-revoke-or-remove-a-remote-machine) · [Terminal](#terminal-monitor) · [Browser](#web-console)
+[Setup](install.md) · [Configuration](#2-configuration-layers) · [CLI and MCP](#cli-and-mcp-commands) · [Upgrades](#upgrades-and-recovery) · [Remote nodes](#add-drain-revoke-or-remove-a-remote-machine) · [Terminal](#terminal-monitor) · [Browser](#web-console)
 
 Swarm ships as one executable. `make build` writes `bin/swarm` in a source checkout. Keep the binary on your `PATH` and at a stable location if you register it with an assistant or a user service. Run `swarm version --json` to see the version and wire protocol.
 
@@ -12,7 +12,7 @@ Swarm ships as one executable. `make build` writes `bin/swarm` in a source check
 | Component | How it runs | Lifecycle & notes |
 |---|---|---|
 | **Server + UI + local Node** (`swarm server`) | One process listening on `http://127.0.0.1:8743` by default. | Starts on demand with the first CLI or MCP call that needs it, such as `swarm status`. To start it at login, run `swarm install --service` to install `~/.config/systemd/user/swarm.service`. Serves the HTTP API, the embedded web dashboard (`swarm ui`), and this machine's embedded node (`--no-node` gives a server-only hub). `swarm server stop` stops it gracefully while running workers keep executing and reconnect when the server restarts. |
-| **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. On Ubuntu 24.04+ with AppArmor user-namespace restrictions enabled (`kernel.apparmor_restrict_unprivileged_userns=1`), allow `bwrap` via an AppArmor profile or sysctl. |
+| **Worker units** (`swarm-<tag>-<attempt>.service`) | One transient `systemd --user` unit per attempt. | Enforces cgroup v2 `MemoryMax` (hard cap, no swap), `CPUQuota`, and `TasksMax`, running `pasta` (isolated network namespace) + `bwrap` (isolated filesystem). Surviving units re-attach across server restarts. Check [Linux prerequisites](install.md#linux-prerequisites) if AppArmor blocks namespace creation. |
 | **MCP bridge** (`swarm mcp`) | The coding assistant starts the bridge over stdio. | Provides the [Lead tools](#cli-and-mcp-commands) for directing runs. |
 | **AgY auth sidecar** (`swarm-agy-auth.service`) | Transient `systemd --user` unit running `swarm _agy-serve`. | Hosts a private `dbus-daemon` + `gnome-keyring-daemon` under `$XDG_RUNTIME_DIR/swarm-agy/` so AgY workers get isolated credentials (requires systemd 256+ and both host packages). Enrolled per machine via `swarm login agy`. Claude, Codex, and Pi do not use a sidecar; their tokens are projected per attempt. |
 | **Remote node** (`swarm node`) | Persistent user service `swarm-node.service` on extra machines. | Installed by `swarm nodes add <ssh-host>` or `swarm node join` (from the short-lived ticket command printed by `swarm nodes add`), removed by `swarm node leave`. Automatically fetches the server binary when its SHA-256 changes (idle-safe soft drain, `[node] auto_update = true`) or on a protocol mismatch. |
@@ -67,7 +67,7 @@ Use `swarm spawn --harness codex "…"` or `spawn_agent(task: "…", harness: "c
 
 Keep using your usual coding assistant as the lead. The Swarm skill supplies the instructions for coordinating workers. The MCP server exposes the tools that actually run tasks, check results and apply patches. Where supported, hooks bring run updates back into the conversation.
 
-Preview the changes with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. With `--harness codex`, only Codex gets the tools. You can still delegate to Claude Code workers. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
+Use [guided setup](install.md) to choose assistants and verify the result. For direct control over registration, preview with `swarm install --dry-run`, run `swarm install` and restart open sessions. Swarm registers MCP, a skill and supported hooks for each detected harness. With `--harness codex`, only Codex gets the tools. You can still delegate to Claude Code workers. When the binary directory is absent from `PATH` and `~/.local/bin` is present, the installer can link the executable there.
 
 Managed MCP registrations pass `--lead-harness` so Swarm knows which assistant is directing the run. If `swarm doctor` flags an outdated executable path or lead hint, refresh just the affected assistant. For example, preview `swarm install --harness codex --dry-run`, then repeat without `--dry-run` and restart Codex. Include `--no-hooks` if you originally skipped hooks. The `--skill-only` option leaves MCP settings unchanged.
 
@@ -124,6 +124,7 @@ The CLI and the Lead tools operate on the same runs. Use `swarm status` to find 
 
 Additional CLI-only operator and workflow commands:
 
+- **Installation:** `swarm setup`, `swarm install`, `swarm upgrade`, `swarm uninstall`
 - **Diagnostics & configuration:** `swarm doctor`, `swarm runs --stats`, `swarm insights`, `swarm alerts ack`, `swarm config show`, `swarm config reload`, `swarm events [--receipts --follow]`
 - **Monitors & host management:** `swarm top`, `swarm ui`, `swarm nodes`, `swarm node join` / `leave`, `swarm lease`, `swarm login agy`, `swarm server` / `swarm server stop`
 - **Messages & worker helpers:** `swarm messages`, `swarm note`, `swarm inspect ID handoff`, `swarm pull`, `swarm ask` (inside sandboxes)
@@ -138,7 +139,11 @@ For [scratch work](patterns.md#scratch-work-outside-git) use `swarm spawn --work
 
 ### Uninstalling
 
-Finish outstanding work and close clients that might restart the server. For an on-demand server, run `swarm server stop` first. If you installed integrations, run `swarm uninstall` while the executable is still available. It stops and removes the managed user service if present and can remove the managed symlink in `~/.local/bin`. Remove the executable separately. Configuration and [state](#state-directory) remain on disk.
+Finish outstanding work and close clients that could restart the server. For installations created by the official script, preview removal with `swarm uninstall --all --dry-run`, then run `swarm uninstall --all`. This removes the managed integrations, executable and any unchanged PATH block added by setup. Your configuration, provider logins and run history remain on disk.
+
+To keep the executable or remove a manually installed copy, stop the on-demand server with `swarm server stop`. Then run `swarm uninstall` while the binary is still available. This removes managed integrations and stops and removes the managed user service if present. To disconnect just one assistant, use `swarm uninstall --harness codex` with the appropriate harness name. Preview integration changes with `--dry-run`. Remove a manual executable through its original installation method.
+
+For enrolled worker machines, use [node removal](#add-drain-revoke-or-remove-a-remote-machine).
 
 ---
 
@@ -149,6 +154,7 @@ Finish outstanding work and close clients that might restart the server. For an 
 
 | Path | Role | Safe to delete? |
 |---|---|---|
+| `install.json` | Installation receipt for the official installer, including executable identity and integration choices. | Keep for managed upgrades and removal. |
 | `server/events.db` | bbolt event log of all runs and attempts, plus known node registrations and their drain flags. | Only if wiping all run history (stop server first). |
 | `server/node_tokens.json` (`0600`) | SHA-256 hashes of per-node bearer tokens (`swn_...`) issued via join tickets (kept separate from `events.db` for safe binary rollbacks). | Deleting revokes every ticket-enrolled worker until re-joined. |
 | `server/binaries/` | Optional cached cross-platform executables (`swarm-<os>-<arch>` with optional `.version` sidecar) verified by Go buildinfo before serving. | Safe to delete; repopulate for non-native worker architectures. |
@@ -168,6 +174,12 @@ Finish outstanding work and close clients that might restart the server. For an 
 #### Routine upgrades
 
 Keep the [state directory](#state-directory) when the database format matches. A wire protocol change alone requires no database reset.
+
+**Official installer (v0.2.0 onward).** Check for a release with `swarm upgrade --check`. Finish active work across the fleet and close running assistants. Then run `swarm upgrade` to install the latest stable release. The command verifies the archive checksum and the installed executable's ownership, refreshes managed integrations and restarts the local server if it was running. Restart your assistants to load the new tools.
+
+To request a particular compatible release, use `swarm upgrade --version v0.2.0`, substituting the desired tag. This doesn't migrate the database. Enrolled worker nodes use their [existing update mechanism](#1-runtime-processes--systemd-units).
+
+**Manual, Go and pre-v0.2.0 installations.** Use the method that installed the binary.
 
 1. Finish active work and close assistant sessions. For an on-demand server, run `swarm server stop` before replacing the binary.
 2. Install the new binary at the same path. If you use the managed service, run `systemctl --user restart swarm.service`.
@@ -209,8 +221,10 @@ Skipped runs stay on disk outside automatic retention. They are absent from the 
 ## 6. Routine operations
 
 ```sh
-# Check host prerequisites, cgroup delegation, and harness logins
+# Check host prerequisites, cgroup delegation and harness logins
 swarm doctor             # In a checkout, also shows effective deps and eligible nodes for the default harness.
+swarm doctor --strict    # Also fail on installed workers that are unavailable.
+swarm doctor --json      # Machine-readable report for automation.
 
 # Inspect effective configuration and where each key came from
 swarm config show --origin

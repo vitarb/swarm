@@ -125,7 +125,7 @@ func TestDoctorReportResult(t *testing.T) {
 		wantExit    int
 	}{
 		{"all ready", runtime.LevelOK, runtime.LevelOK, harness.Status{Installed: true, Ready: true}, runtime.LevelOK, exitOK},
-		{"warning and absent harness", runtime.LevelOK, runtime.LevelWarn, harness.Status{}, "absent", exitOK},
+		{"no available local worker", runtime.LevelOK, runtime.LevelWarn, harness.Status{}, "absent", exitError},
 		{"server failure", runtime.LevelFail, runtime.LevelOK, harness.Status{Installed: true, Ready: true}, runtime.LevelOK, exitError},
 		{"host failure", runtime.LevelOK, runtime.LevelFail, harness.Status{Installed: true, Ready: true}, runtime.LevelOK, exitError},
 		{"installed harness not ready", runtime.LevelOK, runtime.LevelOK, harness.Status{Installed: true}, runtime.LevelFail, exitError},
@@ -134,6 +134,9 @@ func TestDoctorReportResult(t *testing.T) {
 			server := doctorFinding{Level: tt.serverLevel, Name: "server"}
 			report := newDoctorReport(server, []runtime.Finding{{Level: tt.hostLevel, Name: "systemd"}})
 			report.addHarness("claude", tt.status)
+			report.Scope = "local"
+			report.Worker = &api.WorkerChoice{Problem: deferredPlacement}
+			report.assess(false)
 			if report.OK != (tt.wantExit == exitOK) || report.Harnesses[0].Level != tt.wantLevel {
 				t.Errorf("OK = %t, harness level = %q, want %t and %q", report.OK, report.Harnesses[0].Level, tt.wantExit == exitOK, tt.wantLevel)
 			}
@@ -158,6 +161,9 @@ func TestDoctorReportOutput(t *testing.T) {
 	report.addHarness("claude", harness.Status{Installed: true, Ready: true, Version: "2.0", Detail: "logged in"})
 	report.addHarness("codex", harness.Status{Installed: true, Detail: "log in"})
 	report.addHarness("agy", harness.Status{})
+	report.Scope = "local"
+	report.Worker = &api.WorkerChoice{Problem: deferredPlacement}
+	report.assess(false)
 
 	const wantText = "server:\n" +
 		"  ok   server     not running (starts on first use)\n" +
@@ -165,10 +171,15 @@ func TestDoctorReportOutput(t *testing.T) {
 		"  warn linger     disabled\n" +
 		"harnesses:\n" +
 		"  ok   claude     2.0 logged in\n" +
-		"  fail codex      log in\n" +
-		"  -    agy        \n"
+		"  warn codex      log in\n" +
+		"  -    agy        \n" +
+		"default worker: selected on first use\n" +
+		"worker readiness (local): ready  Local checks passed for claude.\n"
 	const wantJSON = `{
-  "ok": false,
+  "scope": "local",
+  "readiness": "ready",
+  "summary": "Local checks passed for claude.",
+  "ok": true,
   "server": {
     "level": "ok",
     "name": "server",
@@ -192,7 +203,7 @@ func TestDoctorReportOutput(t *testing.T) {
     },
     {
       "name": "codex",
-      "level": "fail",
+      "level": "warn",
       "installed": true,
       "ready": false,
       "detail": "log in"
@@ -203,7 +214,10 @@ func TestDoctorReportOutput(t *testing.T) {
       "installed": false,
       "ready": false
     }
-  ]
+  ],
+  "worker": {
+    "problem": "server not running, selection deferred until first use"
+  }
 }
 `
 	for _, tt := range []struct {
@@ -297,6 +311,7 @@ func TestDoctorJSON(t *testing.T) {
 func TestDoctorManagedMCPDrift(t *testing.T) {
 	home := t.TempDir()
 	env := map[string]string{"HOME": home, "PATH": home, "SWARM_CONFIG": filepath.Join(home, "swarm.toml"), "SWARM_AGENT_SOCKET": "off"}
+	write(t, env["SWARM_CONFIG"], fmt.Sprintf("[client]\nserver = %q\n", unusedURL(t)))
 	getenv := func(k string) string { return env[k] }
 	var out, stderr bytes.Buffer
 	if code := run([]string{"install", "--harness", "codex", "--no-hooks"}, &out, &stderr, getenv, home); code != exitOK {
@@ -331,4 +346,93 @@ func TestDoctorManagedMCPDrift(t *testing.T) {
 		}
 	}
 	t.Fatal("missing targeted MCP registration repair")
+}
+
+func TestDoctorWorkerReadiness(t *testing.T) {
+	for _, tt := range []struct {
+		name, scope string
+		strict      bool
+		worker      api.WorkerChoice
+		want        string
+		agyLevel    runtime.Level
+	}{
+		{"optional login", "local", false, api.WorkerChoice{Problem: deferredPlacement}, "ready", runtime.LevelWarn},
+		{"strict optional login", "local", true, api.WorkerChoice{Problem: deferredPlacement}, "action_required", runtime.LevelFail},
+		{"pinned worker lacks login", "local", false, api.WorkerChoice{Problem: deferredPlacement, Harness: "agy"}, "action_required", runtime.LevelFail},
+		{"remote node does not see operator fleet", "node", false, api.WorkerChoice{Problem: "no operator token"}, "ready", runtime.LevelWarn},
+		{"no live node", "remote", false, api.WorkerChoice{Waiting: true, Problem: "no node is online"}, "unverified", runtime.LevelWarn},
+		{"choose among viable workers", "remote", false, api.WorkerChoice{Eligible: []string{"agy", "claude"}, Problem: "multiple workers"}, "ready", runtime.LevelWarn},
+		{"configured worker unavailable", "remote", false, api.WorkerChoice{Harness: "agy", Eligible: []string{"codex"}, Problem: "unavailable"}, "blocked", runtime.LevelWarn},
+		{"remote worker with no local login", "remote", false, api.WorkerChoice{Harness: "agy", Nodes: []string{"other"}}, "ready", runtime.LevelWarn},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			report := newDoctorReport(doctorFinding{Level: runtime.LevelOK}, nil)
+			report.Scope = tt.scope
+			report.Worker = &tt.worker
+			report.addHarness("agy", harness.Status{Installed: true})
+			report.addHarness("codex", harness.Status{Installed: true, Ready: true})
+			report.assess(tt.strict)
+			if report.OK != (tt.want == "ready") || report.Readiness != tt.want || report.Harnesses[0].Level != tt.agyLevel || report.Summary == "" {
+				t.Errorf("want %s, got %+v", tt.want, report)
+			}
+		})
+	}
+}
+
+func TestDoctorRemoteClient(t *testing.T) {
+	url, token := testServer(t)
+	cl, err := api.New(url, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = cl.Register(t.Context(), "elsewhere", api.NodeInfo{Protocol: api.ProtocolVersion, Epoch: 1, CPU: 4, MemoryMiB: 8192, Harnesses: map[string]api.HarnessStatus{"claude": {Installed: true, Ready: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMachine(t, t.TempDir())
+	m.file(m.conf(), fmt.Sprintf("[client]\nserver=%q\n[server]\nnode=false\n", url))
+	m.file(m.token(), token)
+	agy := filepath.Join(m.env("PATH"), "agy")
+	if err := os.WriteFile(agy, []byte("#!/bin/sh\necho 1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(m.home))
+	code, body := m.sh("doctor", "--json")
+	var report doctorReport
+	if err := json.Unmarshal([]byte(body), &report); err != nil {
+		t.Fatalf("json: %v %s", err, body)
+	}
+	if code != exitOK || !report.OK || report.Scope != "remote" || report.Readiness != "ready" || report.Worker.Harness != "claude" {
+		t.Fatalf("unexpected remote readiness (%d): %s", code, body)
+	}
+	for _, finding := range report.Host {
+		if finding.Name == "systemd" || finding.Name == "bwrap" || finding.Name == "pasta" {
+			t.Fatalf("client should not probe local worker: %+v", finding)
+		}
+	}
+	if strings.Contains(body, "systemd-creds") {
+		t.Fatalf("unexpected local AgY credential probe: %s", body)
+	}
+	code, body = m.sh("doctor", "--strict", "--json")
+	var strict doctorReport
+	if err := json.Unmarshal([]byte(body), &strict); err != nil {
+		t.Fatalf("json: %v %s", err, body)
+	}
+	if code != exitError || strict.OK || strict.Scope != "remote" ||
+		!slices.ContainsFunc(strict.Host, func(f doctorFinding) bool { return f.Name == "bwrap" }) ||
+		!slices.ContainsFunc(strict.Harnesses, func(h doctorHarness) bool {
+			return h.Name == "agy" && h.Level == runtime.LevelFail && strings.Contains(h.Detail, "systemd-creds")
+		}) {
+		t.Fatalf("strict mode should require local prerequisites and installed worker logins (%d): %s", code, body)
+	}
+}
+
+func TestDoctorInvalidConfigJSON(t *testing.T) {
+	m := newMachine(t, t.TempDir())
+	m.file(m.conf(), "[client]\nserver = 'sentinel")
+	code, body := m.sh("doctor", "--json")
+	var report doctorReport
+	if err := json.Unmarshal([]byte(body), &report); err != nil || code != exitError || report.OK || report.Readiness != "blocked" || strings.Contains(body, "sentinel") {
+		t.Fatalf("expected blocked report without config contents, got (%d): %s", code, body)
+	}
 }

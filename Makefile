@@ -5,7 +5,7 @@ GO ?= go
 # from an older one, and a node follows its server's.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test vet check
+.PHONY: build test vet check check-installer
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/swarm ./cmd/swarm
 
@@ -16,4 +16,7 @@ vet:
 	$(GO) vet ./...
 	test -z "$$("$$($(GO) env GOROOT)/bin/gofmt" -l .)"
 
-check: vet test build
+check-installer: build
+	python3 .github/test-installer.py ./bin/swarm
+
+check: vet test check-installer

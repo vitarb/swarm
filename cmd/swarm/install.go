@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,29 +29,54 @@ var (
 func runInstall(c *cli, args []string) int   { return installCmd(c, "install", args) }
 func runUninstall(c *cli, args []string) int { return installCmd(c, "uninstall", args) }
 
+func assistantFlag(f *flag.FlagSet, selected *[]string) {
+	f.Func("harness", "select "+strings.Join(install.Harnesses, ", ")+" (repeatable)", func(value string) error {
+		return selectAssistants(selected, value)
+	})
+}
+
+func selectAssistants(selected *[]string, value string) error {
+	for item := range strings.SplitSeq(value, ",") {
+		name := strings.TrimSpace(item)
+		if !slices.Contains(install.Harnesses, name) {
+			return fmt.Errorf("unknown harness %q (want %s)", name, strings.Join(install.Harnesses, ", "))
+		}
+		if !slices.Contains(*selected, name) {
+			*selected = append(*selected, name)
+		}
+	}
+	return nil
+}
+
 func installCmd(c *cli, name string, args []string) int {
 	fs := c.flags(name)
-	var only idsFlag
-	fs.Var(&only, "harness", "only this harness: claude, codex, agy, pi or opencode (repeatable)")
+	var only []string
+	assistantFlag(fs, &only)
 	dry := fs.Bool("dry-run", false, "print what would change; write and run nothing")
 	service := fs.Bool("service", false, "also manage the systemd user service that keeps the server running")
 	noHooks := fs.Bool("no-hooks", false, "skip installing or removing context hooks")
 	force := false
+	removeAll := false
 	skillOnly := false
 	if name == "install" {
 		fs.BoolVar(&force, "force", false, "replace skill files or custom MCP entries that install did not write")
 		fs.BoolVar(&skillOnly, "skill-only", false, "only sync managed SKILL.md files (leave MCP, hooks, link, and service untouched)")
 	} else {
+		fs.BoolVar(&removeAll, "all", false, "also remove the managed executable and shell PATH entry, preserving state")
 		fs.BoolVar(&force, "force", false, "also remove custom MCP entries that install did not write")
 	}
 	if code, ok := c.parse(fs, args); !ok {
 		return code
 	}
-	for _, h := range only {
-		if !slices.Contains(install.Harnesses, h) {
-			fmt.Fprintf(c.stderr, "swarm %s: unknown harness %q (want %s)\n", name, h, strings.Join(install.Harnesses, ", "))
+	if removeAll {
+		if force || *service || *noHooks || len(only) > 0 {
+			fmt.Fprintln(c.stderr, "swarm uninstall: --all only supports --dry-run")
 			return exitUsage
 		}
+		if err := uninstallAll(c, *dry); err != nil {
+			return c.fail(err)
+		}
+		return exitOK
 	}
 	bin := ""
 	if !skillOnly {
@@ -68,8 +94,33 @@ func installCmd(c *cli, name string, args []string) int {
 	do := install.Install
 	if name == "uninstall" {
 		do = install.Uninstall
+		o.SkipLink = len(only) > 0
 	}
-	if !do(context.Background(), o) {
+	var receipt *installReceipt
+	if !*dry && bin == userBinary(c) {
+		unlock, err := lockInstallation(c)
+		if err != nil {
+			return c.fail(err)
+		}
+		defer unlock()
+		receipt, err = readReceipt(c)
+		if err != nil {
+			return c.fail(err)
+		}
+		if receipt != nil {
+			if err := receipt.verify(); err != nil {
+				return c.fail(err)
+			}
+			if err := receipt.checkProfiles(o.Only, install.Inspect(o)); err != nil {
+				return c.fail(err)
+			}
+		}
+	}
+	ok := do(context.Background(), o)
+	if err := receipt.record(c, o, name == "uninstall"); err != nil {
+		return c.fail(err)
+	}
+	if !ok {
 		return exitError
 	}
 	return exitOK

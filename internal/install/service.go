@@ -99,18 +99,21 @@ func NodeService(ctx context.Context, o Options, remove bool) bool {
 func (j *job) service(ctx context.Context) { j.unit(ctx, serverUnit(j.Binary)) }
 
 func (j *job) unit(ctx context.Context, u unit) {
+	if !j.Service && (!j.remove || len(j.Only) > 0) {
+		return
+	}
 	path := UnitFile(j.Getenv, j.Home, u.name)
-	old, exists, err := readOptional(path)
+	old, exists, err := ReadProfile(path)
 	if err != nil {
 		j.fail("systemd", "service", err)
 		return
 	}
 	ours := exists && strings.HasPrefix(string(old), u.marker+"\n")
 	switch {
-	case !j.Service && !(j.remove && ours):
+	case !j.Service && !ours:
 		return // without --service an existing unit is left as it is
 	case exists && !ours:
-		j.say("systemd", "service", fmt.Sprintf("left alone %s: not written by %s", j.short(path), u.by))
+		j.skip("systemd", "service", fmt.Sprintf("left alone %s: not written by %s", j.short(path), u.by))
 		return
 	case j.remove && !exists:
 		j.say("systemd", "service", "absent "+j.short(path))
@@ -151,7 +154,7 @@ func (j *job) unit(ctx context.Context, u unit) {
 		}
 		j.did("systemd", "service", "removed", j.short(path))
 	default:
-		if err := writeAtomic(path, []byte(want), 0o644); err != nil {
+		if err := WriteProfile(path, []byte(want), 0o644); err != nil {
 			j.fail("systemd", "service", err)
 			return
 		}

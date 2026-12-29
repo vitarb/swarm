@@ -62,11 +62,8 @@ func AgyLogin(ctx context.Context, o AgyLoginOptions) error {
 	if err != nil {
 		return err
 	}
-	tools, err := agyHostTools(getenv)
+	creds, err := AgyCredentialTool(ctx, getenv)
 	if err != nil {
-		return err
-	}
-	if err := checkUserCreds(ctx, tools["systemd-creds"]); err != nil {
 		return err
 	}
 
@@ -81,7 +78,7 @@ func AgyLogin(ctx context.Context, o AgyLoginOptions) error {
 	if err := flockContext(ctx, lock); err != nil {
 		return err
 	}
-	if err := ensureKeyringCred(ctx, p.state, tools["systemd-creds"]); err != nil {
+	if err := ensureKeyringCred(ctx, p.state, creds); err != nil {
 		return err
 	}
 	if err := ensureAgyService(ctx, getenv); err != nil {
@@ -147,6 +144,20 @@ func agyModels(out []byte) []string {
 		}
 	}
 	return ids
+}
+
+// AgyCredentialTool checks the host tools required for AgY workers and
+// returns the credential helper without creating a keyring or signing in.
+func AgyCredentialTool(ctx context.Context, getenv func(string) string) (string, error) {
+	tools, err := agyHostTools(envOrOS(getenv))
+	if err != nil {
+		return "", err
+	}
+	creds := tools["systemd-creds"]
+	if err := checkUserCreds(ctx, creds); err != nil {
+		return "", err
+	}
+	return creds, nil
 }
 
 // checkUserCreds fails when systemd-creds has no --user mode (systemd
