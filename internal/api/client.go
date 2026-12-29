@@ -105,7 +105,11 @@ func New(baseURL, token string, opts ...Option) (*Client, error) {
 		timeout: DefaultTimeout,
 		// No Client.Timeout: it would cover reading a streamed body too.
 		// Calls bound the wait for headers themselves (see do).
-		hc: &http.Client{Transport: tr},
+		// API calls carry scoped credentials and never redirect. Even a
+		// different port on the same host can be an unrelated service.
+		hc: &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 	}
 	for _, o := range opts {
 		o(c)

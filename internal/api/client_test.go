@@ -537,3 +537,18 @@ func TestRetry(t *testing.T) {
 		t.Errorf("connection refused: %d tries, %v", tries, err)
 	}
 }
+
+func TestDoNotFollowServerRedirects(t *testing.T) {
+	var redirected atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		redirected.Store(true)
+		w.Write([]byte("[]"))
+	}))
+	defer other.Close()
+	cl, _ := stub(t, func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, other.URL, http.StatusTemporaryRedirect)
+	})
+	if _, err := cl.Nodes(t.Context()); err == nil || redirected.Load() {
+		t.Fatalf("client followed API redirect: hit=%v, err=%v", redirected.Load(), err)
+	}
+}
