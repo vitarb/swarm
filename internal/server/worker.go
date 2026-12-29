@@ -106,7 +106,7 @@ func (e *Engine) workerChoice(spec model.RunSpec, lead string, tasks []model.Tas
 		case len(choice.Eligible) == 1:
 			choice.Harness, choice.Reason = choice.Eligible[0], "only eligible worker"
 		default:
-			choice.Problem = fmt.Sprintf("multiple eligible worker harnesses (%s); choose a task harness (--harness %[2]s), use a configured role, or set harness = %[2]q under [defaults] in swarm.toml", strings.Join(choice.Eligible, ", "), choice.Eligible[0])
+			choice.Problem = fmt.Sprintf("multiple eligible worker harnesses (%s); choose a harness (--harness %[2]s on spawn or flow, MCP harness: %[2]q), use a configured role, or set harness = %[2]q under [defaults] in swarm.toml", strings.Join(choice.Eligible, ", "), choice.Eligible[0])
 		}
 	}
 	choice.Nodes = byHarness[choice.Harness]

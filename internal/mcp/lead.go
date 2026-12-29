@@ -190,6 +190,7 @@ func leadTools(l client.Lead) []*tool {
 			params: []param{
 				{name: "flow", kind: kString, desc: "Built-in recipe (implement-accept, implement-concurrent) or [flows.<name>] preset."},
 				{name: "task", kind: kString, desc: "Overall task description for the flow."},
+				{name: "harness", kind: kString, desc: "Worker harness for flow steps without a slice or role harness (claude, codex, agy, pi)."},
 				{name: "prefix", kind: kString, desc: "Optional task id prefix (auto-generated without collisions when omitted)."},
 				{
 					name:         "slices",

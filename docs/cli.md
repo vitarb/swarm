@@ -66,6 +66,8 @@ swarm flow implement-accept --dry-run --prefix retry "Add retry backoff" \
   --slice "client=Use exponential backoff in the HTTP client"
 ```
 
+If Swarm asks which worker to use, add `--harness codex` or choose another available worker. Explicit roles and per-slice choices still take precedence.
+
 Adapt the task to your project and remove `--dry-run` to launch it. The two builders can run in parallel. The acceptance agent integrates their changes and publishes a review.
 
 ```sh

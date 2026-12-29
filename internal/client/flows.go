@@ -69,6 +69,9 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	if r.Workspace != "" && r.Workspace != "none" {
 		return nil, fmt.Errorf("workspace %q must be empty or \"none\"", r.Workspace)
 	}
+	if r.Harness != "" && !knownHarness(r.Harness) {
+		return nil, fmt.Errorf("harness %q is not one of claude, codex, agy, pi", r.Harness)
+	}
 	if r.Prefix != "" && !model.ValidName(r.Prefix) {
 		return nil, fmt.Errorf("prefix %q is not a valid name: use lowercase letters, digits, '.', '_' and '-'", r.Prefix)
 	}
@@ -216,7 +219,10 @@ func (s *Session) SpawnFlow(ctx context.Context, r SpawnFlowRequest) (*SpawnFlow
 	// Reject internal task ID collisions (for example a slice named "accept",
 	// "integrate", or "review") up front during preview and execution.
 	seenID := make(map[string]bool, len(tasks))
-	for _, t := range tasks {
+	for i, t := range tasks {
+		if r.Harness != "" && targetSpec.NeedsWorker(model.TaskSpec{Role: t.Role, Harness: t.Harness}) {
+			tasks[i].Harness = r.Harness
+		}
 		if seenID[t.ID] {
 			return nil, fmt.Errorf("flow generated duplicate task id %q; rename the colliding slice id", t.ID)
 		}

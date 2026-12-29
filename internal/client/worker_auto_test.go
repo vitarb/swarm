@@ -155,6 +155,41 @@ func TestAutoWorkerFirstImplicitBatch(t *testing.T) {
 	}
 }
 
+func TestAutoWorkerFlowHarness(t *testing.T) {
+	e := autoWorkerEnv(t, "codex", "claude")
+	s := autoLead(e, e.repo, "")
+	req := SpawnFlowRequest{
+		Flow: "implement-accept", Task: "build feature", Prefix: "trial", Preview: true, Harness: "unknown",
+		Slices: []FlowSlice{
+			{ID: "docs", Task: "write docs", Harness: "claude"},
+			{ID: "code", Task: "build feature"},
+			{ID: "tests", Task: "write tests", Role: "reviewer"},
+		},
+	}
+	_, err := s.SpawnFlow(e.ctx, req)
+	mustErr(t, err, "harness", "unknown")
+
+	req.Harness = "codex"
+	plan, err := s.SpawnFlow(e.ctx, req)
+	want := []string{"claude", "codex", "claude", "codex"}
+	if err != nil || plan.Worker != nil || len(plan.Tasks) != len(want) {
+		t.Fatalf("explicit flow preview = %+v, %v", plan, err)
+	}
+	req.Preview = false
+	got, err := s.SpawnFlow(e.ctx, req)
+	if err != nil || len(got.Agents) != len(want) {
+		t.Fatalf("explicit flow = %+v, %v", got, err)
+	}
+	for i, harness := range want {
+		if plan.Tasks[i].Harness != harness || got.Agents[i].Harness != harness {
+			t.Fatalf("task %d: preview %q, declared %q, want %q", i, plan.Tasks[i].Harness, got.Agents[i].Harness, harness)
+		}
+	}
+	// An explicit choice for one flow must not bind the shared run's default.
+	_, err = s.Spawn(e.ctx, SpawnRequest{Task: "ambiguous"})
+	mustErr(t, err, "harness", "claude", "codex")
+}
+
 func TestAutoWorkerFlowPreviewAndSharedRun(t *testing.T) {
 	e := autoWorkerEnv(t, "codex", "claude")
 	s := autoLead(e, e.repo, "codex")

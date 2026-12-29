@@ -475,6 +475,10 @@
             "type": "string",
             "description": "Overall task description for the flow."
           },
+          "harness": {
+            "type": "string",
+            "description": "Worker harness for flow steps without a slice or role harness (claude, codex, agy, pi)."
+          },
           "prefix": {
             "type": "string",
             "description": "Optional task id prefix (auto-generated without collisions when omitted)."

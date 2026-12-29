@@ -474,6 +474,7 @@ type SpawnFlowRequest struct {
 	Flow           string                   `json:"flow"`
 	Task           string                   `json:"task"`
 	Prefix         string                   `json:"prefix,omitempty"`
+	Harness        string                   `json:"harness,omitempty"`
 	Slices         []FlowSlice              `json:"slices,omitempty"`
 	Roles          map[string]string        `json:"roles,omitempty"`
 	CPU            float64                  `json:"cpu,omitempty"`

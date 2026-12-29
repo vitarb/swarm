@@ -231,6 +231,7 @@ func runFlow(c *cli, args []string) int {
 	)
 	file := fs.String("file", "", "read the task from this file")
 	fs.StringVar(&r.Prefix, "prefix", "", "task id prefix (default: collision-free auto-prefix)")
+	fs.StringVar(&r.Harness, "harness", "", "worker harness for flow steps without a slice or role harness (claude, codex, agy, pi)")
 	fs.Var(&slices, "slice", "parallel slice ('task', 'id=task', or 'id@role=task', repeatable)")
 	fs.Var(roles, "role", "override a flow step role as step=role (repeatable)")
 	fs.Float64Var(&r.CPU, "cpu", 0, "default CPU cores for flow tasks without explicit step/slice overrides")

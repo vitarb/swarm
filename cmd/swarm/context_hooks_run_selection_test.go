@@ -114,6 +114,10 @@ func TestV5ContextAndHooks(t *testing.T) {
 		!strings.Contains(flowPreview, "preview flow implement-accept") || !strings.Contains(flowPreview, "ia-impl") || !strings.Contains(flowPreview, "ia-accept") {
 		t.Fatalf("swarm flow --dry-run = %q", flowPreview)
 	}
+	override := e.mustIn(wtB, "flow", "implement-accept", "--harness", "pi", "--dry-run", "design caching")
+	if strings.Count(override, "harness=pi") != 2 {
+		t.Fatalf("swarm flow --harness --dry-run = %q", override)
+	}
 	promptOut := e.mustIn(wtB, "inspect", "w1", "prompt")
 	if !strings.Contains(promptOut, "FAKE_SLEEP:30") {
 		t.Fatalf("swarm inspect w1 prompt = %q", promptOut)
