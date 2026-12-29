@@ -64,6 +64,15 @@ def run_suite(url, chromium_path, shots_dir):
         page.on("console", lambda m: errors.append(f"1680 console.{m.type}: {m.text}") if m.type == "error" else None)
         page.goto(url, wait_until="domcontentloaded")
         wait_for_dashboard(page)
+        # The first render precedes the run list. Keep the saved filter until
+        # the server has actually reported which repositories are available.
+        repo = page.locator("#repoFilter")
+        selected = repo.select_option(label="swarm")[0]
+        page.reload(wait_until="domcontentloaded")
+        wait_for_dashboard(page)
+        assert repo.input_value() == selected, "reload lost the selected repository"
+        assert page.locator("#runList .card").count() == 1
+        repo.select_option(value="")
         page.wait_for_selector("#livePane .live-tile .live-code", timeout=10000)
         page.wait_for_selector("#telemetryRail:not([hidden]) .slot-grid .slot-sq", timeout=10000)
         assert_no_overflow(page, "1680 Live")

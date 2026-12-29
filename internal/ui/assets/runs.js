@@ -27,20 +27,19 @@
 
   function syncRepoFilter() {
     const sel = $("repoFilter");
-    if (!sel) return;
+    if (!sel || !S.runs) return;
     const repos = new Map();
-    for (const r of S.runs || []) {
+    for (const r of S.runs) {
       const id = repoIdentity(r);
       if (id && !repos.has(id)) repos.set(id, repoLabel(r) || r.repo_key);
-    }
-    if (repos.size <= 1) {
-      sel.hidden = true;
-      if (S.repoFilter && !repos.has(S.repoFilter)) S.repoFilter = "";
-      return;
     }
     if (S.repoFilter && !repos.has(S.repoFilter)) {
       S.repoFilter = "";
       store.set("repo", "");
+    }
+    if (repos.size <= 1) {
+      sel.hidden = true;
+      return;
     }
     const entries = [...repos.entries()].sort((a, b) => a[1].localeCompare(b[1]));
     const sig = JSON.stringify(entries);
