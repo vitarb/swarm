@@ -121,8 +121,12 @@ func TestServerStop(t *testing.T) {
 	if err := os.WriteFile(conf, fmt.Appendf(nil, "[client]\nserver = \"http://%s\"\n[server]\nlisten = %q\nnode = false\n", addr, addr), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// SWARM_STATE_DIR and SWARM_CONFIG take precedence over XDG paths.
+	// Keep the real server process isolated even when the caller sets them.
+	foreign := filepath.Join(t.TempDir(), "other-state")
+	t.Setenv("SWARM_STATE_DIR", foreign)
 	srv := exec.Command(bin, "server")
-	srv.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	srv.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
 	for k, v := range vars {
 		srv.Env = append(srv.Env, k+"="+v)
 	}
@@ -142,6 +146,10 @@ func TestServerStop(t *testing.T) {
 			t.Fatalf("the server did not come up: %v\n%s", err, log.String())
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+
+	if _, err := os.Lstat(foreign); !os.IsNotExist(err) {
+		t.Fatalf("server touched inherited SWARM_STATE_DIR: %v", err)
 	}
 
 	stop := func() (int, string) {

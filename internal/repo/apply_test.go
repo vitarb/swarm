@@ -288,6 +288,36 @@ func TestApplyDryRun(t *testing.T) {
 	}
 }
 
+func TestApplyPreservesPartialStagingAfterDryRun(t *testing.T) {
+	s := openStore(t)
+	dir, base := userCheckout(t, s)
+	res := task(t, s, base, edit(t, map[string]string{
+		"a.txt": strings.Replace(tenLines, "L9", "worker", 1),
+	}))
+	dry, err := s.Apply(t.Context(), dir, base, res.Commit, ApplyOptions{DryRun: true})
+	if err != nil || !dry.Exact {
+		t.Fatalf("dry run: %+v, %v", dry, err)
+	}
+
+	// While reviewing, the user stages one edit and continues typing.
+	staged := strings.Replace(tenLines, "L1\n", "staged\n", 1)
+	writeFiles(t, dir, map[string]string{"a.txt": staged})
+	mustGit(t, dir, "add", "a.txt")
+	working := strings.Replace(staged, "L3", "unstaged", 1)
+	writeFiles(t, dir, map[string]string{"a.txt": working})
+
+	if got := applyResult(t, s, dir, base, res.Commit); got.Exact {
+		t.Fatal("apply reported the reviewed tree despite intervening edits")
+	}
+	if got := gitOut(t, dir, "show", ":a.txt"); got != staged {
+		t.Fatalf("index = %q, want %q", got, staged)
+	}
+	want := strings.Replace(working, "L9", "worker", 1)
+	if got := readFile(t, filepath.Join(dir, "a.txt")); got != want {
+		t.Fatalf("worktree = %q, want %q", got, want)
+	}
+}
+
 func TestApplyPreviewCumulativeDiskGuards(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t)
