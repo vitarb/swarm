@@ -122,14 +122,21 @@ func TestMonitorsSharePollAndRecover(t *testing.T) {
 func TestMonitorCancellationAndServerRestart(t *testing.T) {
 	v := scaletest.Scenario{Agents: 8}.View(0)
 	polling := make(chan struct{})
+	detached := make(chan struct{})
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 2 {
+		switch calls.Add(1) {
+		case 1:
+			reply(w, v)
+		case 2:
 			close(polling)
 			<-r.Context().Done()
-			return
+			close(detached)
+		default:
+			next := *v
+			next.Version++
+			reply(w, &next)
 		}
-		reply(w, v)
 	}))
 	defer upstream.Close()
 	c, err := api.New(upstream.URL, "")
@@ -172,8 +179,17 @@ func TestMonitorCancellationAndServerRestart(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled viewer: %v", err)
 	}
-	if err := viewer.Monitor(quick, v.Run.ID, initial.Version, time.Second, new(Page)); err != nil || calls.Load() < 3 {
-		t.Fatalf("monitor failed to resume: %v, %d calls", err, calls.Load())
+	// The client can return before the dashboard receives cancellation.
+	// A new viewer joining before detachment should share the existing poll.
+	// Verify that the last viewer actually canceled it before testing recovery.
+	select {
+	case <-detached:
+	case <-quick.Done():
+		t.Fatal("upstream poll did not end after the last viewer left")
+	}
+	var resumed Page
+	if err := viewer.Monitor(quick, v.Run.ID, initial.Version, time.Second, &resumed); err != nil || resumed.Version != initial.Version+1 || calls.Load() != 3 {
+		t.Fatalf("monitor failed to resume: version %d, err %v, %d calls", resumed.Version, err, calls.Load())
 	}
 }
 
