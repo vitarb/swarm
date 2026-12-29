@@ -139,18 +139,18 @@ func TestUpgradeRejectsInvalidManifest(t *testing.T) {
 func TestUpgradeCheck(t *testing.T) {
 	m := newMachine(t, t.TempDir())
 	releaseServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/vitarb/swarm/releases/download/v1.2.3/SHA256SUMS.txt" {
+		if r.URL.Path != "/vitarb/swarm/releases/download/v0.1.0/SHA256SUMS.txt" {
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
-		fmt.Fprintf(w, "%064x  swarm_v1.2.3_linux_%s.tar.gz\n", 1, runtime.GOARCH)
+		fmt.Fprintf(w, "%064x  swarm_v0.1.0_linux_%s.tar.gz\n", 1, runtime.GOARCH)
 	}))
-	if code, out := m.sh("upgrade", "--check", "--version", "v1.2.3"); code != 0 || !strings.Contains(out, "v1.2.3") {
+	if code, out := m.sh("upgrade", "--check", "--version", "v0.1.0"); code != 0 || !strings.Contains(out, "v0.1.0") {
 		t.Fatalf("check: %d %s", code, out)
 	}
 	if entries, err := os.ReadDir(m.home); err != nil || len(entries) != 0 {
 		t.Fatalf("check changed state: %+v, %v", entries, err)
 	}
-	for _, bad := range []string{"", "v0.1.0", "../latest", "v1.2.3-rc1", "v0.2", "v03.0.0"} {
+	for _, bad := range []string{"", "v0.0.9", "../latest", "v1.2.3-rc1", "v0.2", "v03.0.0"} {
 		if code, out := m.sh("upgrade", "--version", bad); code != exitUsage {
 			t.Fatalf("tag %s: %d %s", bad, code, out)
 		}

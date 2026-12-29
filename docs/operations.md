@@ -175,11 +175,11 @@ For enrolled worker machines, use [node removal](#add-drain-revoke-or-remove-a-r
 
 Keep the [state directory](#state-directory) when the database format matches. A wire protocol change alone requires no database reset.
 
-**Official installer (v0.2.0 onward).** Check for a release with `swarm upgrade --check`. Finish active work across the fleet and close running assistants. Then run `swarm upgrade` to install the latest stable release. The command verifies the archive checksum and the installed executable's ownership, refreshes managed integrations and restarts the local server if it was running. Restart your assistants to load the new tools.
+**Official installer.** Check for a release with `swarm upgrade --check`. Finish active work across the fleet and close running assistants. Then run `swarm upgrade` to install the latest stable release. The command verifies the archive checksum and the installed executable's ownership, refreshes managed integrations and restarts the local server if it was running. Restart your assistants to load the new tools.
 
-To request a particular compatible release, use `swarm upgrade --version v0.2.0`, substituting the desired tag. This doesn't migrate the database. Enrolled worker nodes use their [existing update mechanism](#1-runtime-processes--systemd-units).
+To request a particular compatible release, use `swarm upgrade --version v0.1.0`, substituting the desired tag. This doesn't migrate the database. Enrolled worker nodes use their [existing update mechanism](#1-runtime-processes--systemd-units).
 
-**Manual, Go and pre-v0.2.0 installations.** Use the method that installed the binary.
+**Manual and Go installations.** Use the method that installed the binary.
 
 1. Finish active work and close assistant sessions. For an on-demand server, run `swarm server stop` before replacing the binary.
 2. Install the new binary at the same path. If you use the managed service, run `systemctl --user restart swarm.service`.

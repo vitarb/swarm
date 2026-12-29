@@ -1,6 +1,6 @@
 # Install Swarm on Linux
 
-Swarm v0.2.0 and later include an installer for x86-64 and ARM64. It runs as your normal user. You need a writable home directory, `sh`, `curl`, `tar`, `gzip` and standard utilities including `sha256sum`. You can install Swarm without Go.
+The Swarm installer supports Linux x86-64 and ARM64 and runs as your normal user. You need a writable home directory, `sh`, `curl`, `tar`, `gzip` and standard utilities including `sha256sum`. You can install Swarm without Go.
 
 [Install with an assistant](#install-with-an-assistant) · [Linux prerequisites](#linux-prerequisites) · [Verify setup](#verify-setup) · [Manual installation](#manual-installation) · [Upgrade](operations.md#upgrades-and-recovery) · [Uninstall](operations.md#uninstalling)
 
@@ -13,7 +13,7 @@ curl -fsSL https://github.com/vitarb/swarm/releases/latest/download/install.sh -
 cat install.sh
 ```
 
-To pin a version, replace `latest/download` in the URL with `download/v0.2.0` or the corresponding path for another release. After reviewing the script, run `sh install.sh`.
+To pin a version, replace `latest/download` in the URL with `download/v0.1.0` or the corresponding path for another release. After reviewing the script, run `sh install.sh`.
 
 The installer downloads the archive for its release and your CPU. Before extracting the executable, it checks the archive against an embedded SHA-256 digest. This catches damaged or mismatched archives. You still need to trust the script and the GitHub release publisher.
 
@@ -96,11 +96,11 @@ Manual binaries and source builds stay under your management. Keep the executabl
 
 **Release archive.** Download the matching Linux `.tar.gz` file and `SHA256SUMS.txt` from the [same release](https://github.com/vitarb/swarm/releases). Run `sha256sum --check --ignore-missing SHA256SUMS.txt` in the download directory and confirm that your archive is listed as `OK`. Extract the archive and put its `swarm` executable on `PATH`.
 
-**Go 1.26 or newer.** With your Go binary directory on `PATH`, install the latest version from the module.
+**Go 1.26 or newer.** Build from a fresh checkout with your Go binary directory on `PATH`.
 
 ```sh
-CGO_ENABLED=0 go install github.com/vitarb/swarm/cmd/swarm@latest
+git clone https://github.com/vitarb/swarm.git
+cd swarm
+CGO_ENABLED=0 go install ./cmd/swarm
 swarm setup
 ```
-
-From a source checkout, use `CGO_ENABLED=0 go install ./cmd/swarm` instead.

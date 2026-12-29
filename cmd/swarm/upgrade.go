@@ -203,9 +203,9 @@ func runUpgrade(c *cli, args []string) int {
 	fs := c.flags("upgrade")
 	check := fs.Bool("check", false, "report versions without installing or restarting")
 	var pin string
-	fs.Func("version", "install a specific stable release, e.g. v0.2.0", func(tag string) error {
-		if slices.Compare(releaseParts(tag), []int{0, 2, 0}) < 0 {
-			return errors.New("expected stable vX.Y.Z from v0.2.0 onward")
+	fs.Func("version", "install a specific stable release, e.g. v0.1.0", func(tag string) error {
+		if slices.Compare(releaseParts(tag), []int{0, 1, 0}) < 0 {
+			return errors.New("expected stable vX.Y.Z from v0.1.0 onward")
 		}
 		pin = tag
 		return nil
