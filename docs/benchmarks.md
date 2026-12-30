@@ -6,6 +6,8 @@ In a live drone simulation, the fastest team responded to changes 19% sooner tha
 
 [Live show](#asterwake-festival) · [Router](#four-changes-to-one-go-router) · [Task size](#how-much-work-per-agent) · [Cost model](#estimating-token-cost) · [Capacity](#monitor-and-worker-capacity) · [Token counts (CSV)](benchmarks/token-usage.csv)
 
+See the [collaboration research proposal](research/collaboration.md) for how to separate the effects of communication, task assignment and extra review.
+
 ## Asterwake Festival
 
 **In Swarm Lean, three local Muse workers helped Neon build an operator that responded to eight live cues in 21.3 seconds on average. Native Neon took 26.4 seconds.** Both met every cue. Lean kept the show on target for an extra **42.4 seconds** out of 505 scored seconds. The highest-scoring team used two local workers and one cloud worker. Its margin over Lean was 0.69 points.
