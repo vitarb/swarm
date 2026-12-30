@@ -340,7 +340,7 @@ are for observation only. Scheduling still uses reservations.
 7. *Attempts.* For every task that is ready (not cancelled, run open, dependencies done) and has no live attempt: create the first attempt; or a replacement for a lost one; or a retry after a failure marked `infra` — replacements and retries only while the task has fewer than `policy.max_attempts` attempts.
 8. *Placement.* Offer `created` attempts to the scheduler and emit `attempt.placed` (including the resolved concrete `model` when an alias matched) for each assignment.
 
-**Desired state** is derived on each poll, never stored: an attempt must stop when its task is cancelled, its task is `done` through another attempt, or the run is closed; an attempt is owed every message addressed to its task with a seq above what its node last confirmed.
+The server derives **desired state** on every poll. A worker must stop when its task is cancelled, another attempt wins, the task specification changes or the run closes. The engine indexes message event sequences by task on write and replay. A poll skips acknowledged sequences and reads the remaining candidates in order. Direct messages follow the task across retries. Board notices must still match the original attempt and pass the [board delivery rules](#agent-organizations-and-messaging). Only the event log persists.
 
 **Scheduler.** A pure function over pending attempts (oldest declaration first) and node views. A node's load is the sum of the resources of the attempts placed on it; an attempt reported as waiting counts for memory only, and holds neither a node slot nor a harness-concurrency slot.
 

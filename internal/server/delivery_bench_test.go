@@ -11,6 +11,7 @@ import (
 
 // BenchmarkDelivery measures one node's desired poll response under the engine
 // lock, excluding fixture construction, JSON encoding and the long poll wait.
+// The index case separately measures replay indexing for the direct messages.
 func BenchmarkDelivery(b *testing.B) {
 	for _, size := range []struct{ workers, history int }{{8, 100}, {32, 1000}, {128, 10000}, {1000, 100000}} {
 		b.Run(fmt.Sprintf("%dworkers/%dposts", size.workers, size.history), func(b *testing.B) {
@@ -79,6 +80,16 @@ func benchmarkDelivery(b *testing.B, workers, history int) {
 		target := tasks[i%(workers/2)]
 		post(target, []string{target})
 	}
+	b.Run("index", func(b *testing.B) {
+		events := rs.events[len(rs.events)-history:]
+		b.ReportAllocs()
+		for b.Loop() {
+			replay := newRunState(rs.id, rs.run)
+			for _, ev := range events {
+				e.index(replay, ev)
+			}
+		}
+	})
 	measure("reconnect", history)
 	ack := func() {
 		for _, d := range e.desired(n).Deliveries {

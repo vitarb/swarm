@@ -2,6 +2,7 @@ package server
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
@@ -19,19 +20,30 @@ func MustStop(run *model.Run, a *model.Attempt) bool {
 		a.SpecRev != t.SpecRev || (t.Winner != "" && t.Winner != a.ID)
 }
 
-// Owed returns the ordinary messages addressed to task that are newer than the
-// inbox seq its node confirmed.
-func Owed(run *model.Run, task model.TaskID, confirmed uint64) []model.Message {
-	var out []model.Message
-	for _, m := range run.Messages {
-		if m.Seq > confirmed && slices.Contains(m.Recipients, string(task)) {
-			out = append(out, m)
+// indexInbox runs on both live writes and replay. Keep only event sequences.
+// Direct messages follow a task across retries. Board notices share its
+// ordering but must still match the exact attempt at delivery time.
+func (rs *runState) indexInbox(seq uint64, m *model.MessagePosted) {
+	add := func(task model.TaskID) {
+		if rs.inboxes == nil {
+			rs.inboxes = make(map[model.TaskID][]uint64)
+		}
+		inbox := rs.inboxes[task]
+		if len(inbox) == 0 || inbox[len(inbox)-1] != seq {
+			rs.inboxes[task] = append(inbox, seq)
 		}
 	}
-	return out
+	for _, to := range m.Recipients {
+		if !model.IsLeadActor(to) {
+			add(model.TaskID(to))
+		}
+	}
+	for _, id := range m.NotifyAttempts {
+		add(rs.run.Attempt(id).Task)
+	}
 }
 
-// OwedForAttempt returns the messages an active governing attempt should
+// owedForAttempt returns the messages an active governing attempt should
 // receive in its inbox after confirmed seq, combining ordinary task-addressed
 // messages with attempt-scoped Board notifications.
 //
@@ -40,50 +52,25 @@ func Owed(run *model.Run, task model.TaskID, confirmed uint64) []model.Message {
 // ordinary messages continue to deliver in sequence order until the first
 // unresolved Board notification targeting this attempt, at which point delivery
 // pauses so later messages never advance the inbox watermark past it.
-func OwedForAttempt(run *model.Run, a *model.Attempt, confirmed uint64) []model.Message {
-	if run == nil || a == nil || !a.Active() || a.Lost != nil || MustStop(run, a) {
+func (rs *runState) owedForAttempt(a *model.Attempt, confirmed uint64) []model.Message {
+	run := rs.run
+	if a.Lost != nil {
 		return nil
 	}
-	t := run.Tasks[a.Task]
-	if t == nil {
+	seqs := rs.inboxes[a.Task]
+	if len(seqs) == 0 || seqs[len(seqs)-1] <= confirmed {
 		return nil
 	}
-	if g := t.GoverningAttempt(); g == nil || g.ID != a.ID {
+	if g := run.Tasks[a.Task].GoverningAttempt(); g == nil || g.ID != a.ID {
 		return nil
 	}
-	var boardByID map[string]model.BoardEntry
-	var pinned map[model.AttemptID]bool
-	loadBoard := func() {
-		if boardByID != nil {
-			return
-		}
-		entries := run.BoardEntries()
-		boardByID = make(map[string]model.BoardEntry, len(entries))
-		for _, e := range entries {
-			boardByID[e.ID] = e
-		}
-		pinned = make(map[model.AttemptID]bool, len(a.From)+len(a.Ref))
-		for _, in := range a.From {
-			if in.Attempt != "" {
-				pinned[in.Attempt] = true
-			}
-		}
-		for _, in := range a.Ref {
-			if in.Attempt != "" {
-				pinned[in.Attempt] = true
-			}
-		}
-	}
-
+	start := sort.Search(len(seqs), func(i int) bool { return seqs[i] > confirmed })
 	var out []model.Message
-	for _, m := range run.Messages {
-		if m.Seq <= confirmed {
-			continue
-		}
+	for _, seq := range seqs[start:] {
+		ev := rs.events[seq-1]
+		m := model.Message{Seq: seq, Time: ev.Time, MessagePosted: *ev.Body.(*model.MessagePosted)}
 		if m.To != model.AddrBoard {
-			if slices.Contains(m.Recipients, string(a.Task)) {
-				out = append(out, m)
-			}
+			out = append(out, m)
 			continue
 		}
 		if !slices.Contains(m.NotifyAttempts, a.ID) {
@@ -107,14 +94,16 @@ func OwedForAttempt(run *model.Run, a *model.Attempt, confirmed uint64) []model.
 			out = append(out, projectBoardInboxNote(m, a.Task, body))
 			continue
 		}
-		loadBoard()
-		entry, ok := boardByID[m.ID]
+		entry, ok := run.BoardEntry(m.ID)
 		if !ok || !entry.Active() {
 			// Suppress superseded, retracted, or invalidated undelivered notifications.
 			continue
 		}
-		if entry.Validity == model.BoardPartial && (entry.Attempt == "" || !pinned[entry.Attempt]) {
-			continue
+		if entry.Validity == model.BoardPartial {
+			pins := func(in model.Input) bool { return in.Attempt == entry.Attempt }
+			if !slices.ContainsFunc(a.From, pins) && !slices.ContainsFunc(a.Ref, pins) {
+				continue
+			}
 		}
 		header := "[" + string(m.Kind) + " " + m.ID
 		if m.Supersedes != "" {

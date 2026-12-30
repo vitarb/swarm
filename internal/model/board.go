@@ -27,6 +27,22 @@ func (e BoardEntry) Active() bool {
 	return e.Validity == BoardCurrent || e.Validity == BoardProvisional || e.Validity == BoardPartial
 }
 
+// BoardEntry looks up one non-retraction post using the standing recorded
+// by the fold, without reconstructing the entire board for each recipient.
+func (r *Run) BoardEntry(id string) (BoardEntry, bool) {
+	standing, ok := r.boardState[id]
+	if !ok {
+		return BoardEntry{}, false
+	}
+	m := r.Messages[r.messages[id]]
+	return BoardEntry{
+		Message:      m,
+		Validity:     standing.validity,
+		SupersededBy: standing.supersededBy,
+		ChangeSeq:    max(m.Seq, r.BoardChangeSeq[id]),
+	}, true
+}
+
 // BoardEntries returns all non-retraction Run Blackboard entries in
 // chronological Seq order, each tagged with derived validity and SupersededBy.
 func (r *Run) BoardEntries() []BoardEntry {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/vitarb/swarm/internal/api"
 	"github.com/vitarb/swarm/internal/model"
 )
 
@@ -39,38 +40,72 @@ func TestMustStop(t *testing.T) {
 	}
 }
 
-func TestOwed(t *testing.T) {
-	b := newRB(t, testSpec())
-	b.agent("a").agent("b")
-	post := func(id, to string, recips ...string) {
-		b.do(&model.MessagePosted{ID: id, From: "lead", To: to, Recipients: recips, Kind: model.MsgNote})
-	}
-	post("m1", "a", "a")             // seq 4
-	post("m2", "children", "a", "b") // seq 5
-	post("m3", "b", "b")             // seq 6
-	ids := func(ms []model.Message) []string {
-		var out []string
-		for _, m := range ms {
-			out = append(out, m.ID)
+func TestInboxDeliveryAcrossRestartAndRetry(t *testing.T) {
+	h := newHarness(t)
+	n := h.node("n1", nodeInfo(1, 4, 8192, 4))
+	run := h.run(testSpec())
+	h.declare(run, Caller{}, agentReq("a"), agentReq("b"))
+	var a, b model.AttemptID
+	for _, asg := range n.poll().Assignments {
+		if asg.Task.ID == "a" {
+			a = asg.Attempt
+		} else {
+			b = asg.Attempt
 		}
-		return out
+		n.start(asg.Attempt)
 	}
-	tests := []struct {
-		task      model.TaskID
-		confirmed uint64
-		want      []string
-	}{
-		{"a", 0, []string{"m1", "m2"}},
-		{"a", 4, []string{"m2"}},
-		{"a", 5, nil},
-		{"b", 0, []string{"m2", "m3"}},
-		{"b", 6, nil},
+	post := func(to, body string) api.MessageResponse {
+		t.Helper()
+		m, err := h.e.Post(run, Caller{}, api.MessageRequest{To: to, Kind: model.MsgNote, Body: body, NotifyActive: to == model.AddrBoard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
 	}
-	for _, tt := range tests {
-		if got := ids(Owed(b.run, tt.task, tt.confirmed)); !slices.Equal(got, tt.want) {
-			t.Errorf("Owed(%s, %d) = %v, want %v", tt.task, tt.confirmed, got, tt.want)
+	first := post("a", "first")
+	both := post(model.AddrChildren, "both")
+	other := post("b", "other")
+	board := post(model.AddrBoard, "shared")
+	check := func(wantA, wantB []string) {
+		t.Helper()
+		got := map[model.AttemptID][]string{}
+		for _, d := range n.poll().Deliveries {
+			for _, m := range d.Messages {
+				got[d.Attempt] = append(got[d.Attempt], m.ID)
+			}
+		}
+		if !slices.Equal(got[a], wantA) || !slices.Equal(got[b], wantB) {
+			t.Fatalf("deliveries %v, want %s=%v and %s=%v", got, a, wantA, b, wantB)
 		}
 	}
+	check([]string{first.ID, both.ID, board.ID}, []string{both.ID, other.ID, board.ID})
+	ack := func(id model.AttemptID, seq uint64) {
+		r := n.held[id]
+		r.Inbox = seq
+		n.held[id] = r
+	}
+	ack(a, first.Seq)
+	ack(b, board.Seq)
+	h.restart()
+	n.register()
+	last := post("a", "last")
+	check([]string{both.ID, board.ID, last.ID}, nil)
+	ack(a, last.Seq)
+	check(nil, nil)
+
+	// Direct notes follow the task. The board notice targeted only the
+	// original attempt, even when the retry starts with an empty inbox.
+	n.finish(a, model.AttemptFinished{Outcome: model.OutcomeFailed})
+	if _, err := h.e.Retry(run, Caller{}, "a", api.RetryRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	ids := n.assigned()
+	if len(ids) != 1 {
+		t.Fatalf("retry assignments %v, want one", ids)
+	}
+	a = ids[0]
+	n.start(a)
+	check([]string{first.ID, both.ID, last.ID}, nil)
 }
 
 func TestAssignmentPinsInputs(t *testing.T) {

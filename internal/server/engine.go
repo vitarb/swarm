@@ -80,6 +80,7 @@ type runState struct {
 	run             *model.Run
 	keys            map[string]uint64 // idempotency key -> seq
 	events          []model.Event
+	inboxes         map[model.TaskID][]uint64 // candidate message event sequences in delivery order
 	pending         map[model.TaskID]string
 	starved         map[model.AttemptID]time.Time       // Cluster.Starved for this run
 	lastProgress    map[model.AttemptID]api.Progress    // monotonic cumulative progress per active/lost attempt
@@ -362,6 +363,7 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 		e.abortLiveDiffsLocked(b.Attempt, "attempt lost before live diff completed")
 		rs.closePhase(b.Attempt, ev.Time)
 	case *model.MessagePosted:
+		rs.indexInbox(ev.Seq, b)
 		if !e.loading && b.To == model.AddrBoard {
 			e.obs.applyRunBoardStats(rs)
 		}

@@ -11,7 +11,7 @@ result might be a reason to keep some stages independent.
 |---|---|---|
 | 1. Value of peer feedback | Build the shared evaluator below, then branch from a frozen first attempt | Paired recovery and regression rates, with uncertainty and review cost |
 | 2. Collaboration protocols | Reuse the evaluator and pilot tasks from item 1 | Compare timing of communication at fixed team composition, then test the best candidate on unseen tasks |
-| 3. Message delivery cost | Independent server benchmark on a pinned revision | Establish the cost of polling under load and verify any optimization preserves delivery semantics |
+| 3. Message delivery cost | [Measured](#3-how-much-does-delivery-cost) | Recheck delivery and indexing costs together when changing routing |
 | 4. Workflow selection | Conditional on items 1 and 2 | Adopt a recommendation only where a repeated, held-out comparison justifies it |
 
 Keep experiment orchestration in the benchmark suite. Pin one Swarm revision
@@ -106,13 +106,40 @@ duplicate evidence on the board. Select warnings before observing outcomes.
 
 ## 3. How much does delivery cost?
 
-Measure the server's poll response construction with increasing history and
-worker counts. Include caught-up inboxes, sparse traffic, broadcasts and
-reconnection with a backlog. Record allocations and repeated timings.
-Profile before choosing between skipping acknowledged history and indexing
-recipients. Preserve sequence order, task delivery across retries, attempt
-specific board notifications, suppression of invalidated entries and the
-startup barrier. Retain the benchmark even if the existing path is adequate.
+The server now indexes candidate messages per task and reads board status
+from the fold. Acknowledgments belong to individual inboxes. A worker that
+never received a message can still be at sequence zero after thousands of
+unrelated posts. Searching the entire log from that sequence would still
+scan the full history on each idle poll.
+
+Run the comparison with the same benchmark file on both revisions.
+Use an idle host and pin both runs to the same CPU.
+
+```sh
+go test ./internal/server -run '^$' -bench '^BenchmarkDelivery$' -cpu=1 -benchtime=200ms -count=5
+```
+
+These are medians of five measurements on a Threadripper 9980X with
+Go 1.27.5. One simulated node holds 128 workers. Half received the 10,000
+prior direct messages in rotation. The other half received none. The
+baseline used a full scan for each worker.
+
+| Operation | Full scan | Per-task index |
+|---|---:|---:|
+| Idle poll response | 5.56 ms | 19 µs |
+| One new direct message | 5.58 ms | 20 µs |
+| Broadcast to all workers | 5.33 ms | 60 µs |
+| One board decision notifying all workers | 11.21 ms | 62 µs |
+| Redeliver the full backlog | 8.55 ms | 1.61 ms |
+| Index the 10,000 prior posts once | 0.76 ms | 1.08 ms |
+
+Poll rows measure response construction under the engine lock. They exclude
+encoding, transport, waiting and inference. The index row measures replay
+indexing alone, excluding the event fold and storage. It allocated an extra
+266 KiB in total during construction. Each indexed recipient adds an
+eight-byte sequence plus slice capacity and map overhead. The same post
+can appear in many inboxes. The benchmark also covers 8, 32 and 1,000
+workers. Repeat at the intended scale before estimating capacity.
 
 ## 4. When does a result justify a workflow change?
 

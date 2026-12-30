@@ -89,7 +89,7 @@ func TestRunBoardIsolationCapsDedupAndStats(t *testing.T) {
 		t.Fatalf("retraction should succeed at cap: %v", err)
 	}
 
-	// Verify OwedForAttempt() delivers the NotifyActive board warning as a targeted
+	// Verify polling delivers the NotifyActive board warning as a targeted
 	// inbox note ONLY to sibling b, never to isolated task iso, and never leaves raw
 	// AddrBoard messages in deliveries.
 	pollResp := n.poll()

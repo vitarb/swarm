@@ -304,7 +304,7 @@ func (e *Engine) desired(n *NodeState) api.PollResponse {
 		case !a.Active() || MustStop(rs.run, a):
 			resp.Stop = append(resp.Stop, id)
 		default:
-			if msgs := OwedForAttempt(rs.run, a, n.Held[id].Inbox); len(msgs) > 0 {
+			if msgs := rs.owedForAttempt(a, n.Held[id].Inbox); len(msgs) > 0 {
 				resp.Deliveries = append(resp.Deliveries, api.Delivery{Attempt: id, Messages: msgs})
 			}
 			if seq := e.interrupts[id]; seq > n.Held[id].InterruptSeq {

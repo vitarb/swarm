@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -15,6 +16,11 @@ func TestBoardProvenanceValidityAndCorrections(t *testing.T) {
 		seq++
 		if err := r.Apply(Event{Seq: seq, Time: t0.Add(time.Duration(seq) * time.Second), Actor: actor, Body: body}); err != nil {
 			t.Fatalf("event %d (%T): %v", seq, body, err)
+		}
+		for _, want := range r.BoardEntries() {
+			if got, ok := r.BoardEntry(want.ID); !ok || !reflect.DeepEqual(got, want) {
+				t.Fatalf("event %d: lookup of %q = %+v, want %+v", seq, want.ID, got, want)
+			}
 		}
 	}
 	reject := func(actor string, body Body, want error) {
