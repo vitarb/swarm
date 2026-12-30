@@ -106,13 +106,14 @@ duplicate evidence on the board. Select warnings before observing outcomes.
 
 ## 3. How much does delivery cost?
 
-The server now indexes candidate messages per task and reads board status
-from the fold. Acknowledgments belong to individual inboxes. A worker that
+The server indexes direct messages by task and board notices by attempt.
+It reads board status from the fold. Acknowledgments belong to individual inboxes. A worker that
 never received a message can still be at sequence zero after thousands of
 unrelated posts. Searching the entire log from that sequence would still
 scan the full history on each idle poll.
 
-Run the comparison with the same benchmark file on both revisions.
+Use the same benchmark file on both revisions. For the full-scan baseline,
+copy `internal/server/delivery_bench_test.go` into a worktree at `4c42556`.
 Use an idle host and pin both runs to the same CPU.
 
 ```sh
@@ -124,14 +125,14 @@ Go 1.27.5. One simulated node holds 128 workers. Half received the 10,000
 prior direct messages in rotation. The other half received none. The
 baseline used a full scan for each worker.
 
-| Operation | Full scan | Per-task index |
+| Operation | Full scan | Indexed delivery |
 |---|---:|---:|
-| Idle poll response | 5.56 ms | 19 µs |
-| One new direct message | 5.58 ms | 20 µs |
-| Broadcast to all workers | 5.33 ms | 60 µs |
-| One board decision notifying all workers | 11.21 ms | 62 µs |
-| Redeliver the full backlog | 8.55 ms | 1.61 ms |
-| Index the 10,000 prior posts once | 0.76 ms | 1.08 ms |
+| Idle poll response | 5.60 ms | 19 µs |
+| One new direct message | 5.63 ms | 20 µs |
+| Broadcast to all workers | 5.76 ms | 38 µs |
+| One board decision notifying all workers | 11.77 ms | 51 µs |
+| Redeliver the full backlog | 8.77 ms | 0.65 ms |
+| Index the 10,000 prior posts once | 0.73 ms | 1.08 ms |
 
 Poll rows measure response construction under the engine lock. They exclude
 encoding, transport, waiting and inference. The index row measures replay

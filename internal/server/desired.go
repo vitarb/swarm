@@ -20,27 +20,24 @@ func MustStop(run *model.Run, a *model.Attempt) bool {
 		a.SpecRev != t.SpecRev || (t.Winner != "" && t.Winner != a.ID)
 }
 
-// indexInbox runs on both live writes and replay. Keep only event sequences.
-// Direct messages follow a task across retries. Board notices share its
-// ordering but must still match the exact attempt at delivery time.
-func (rs *runState) indexInbox(seq uint64, m *model.MessagePosted) {
-	add := func(task model.TaskID) {
-		if rs.inboxes == nil {
-			rs.inboxes = make(map[model.TaskID][]uint64)
-		}
-		inbox := rs.inboxes[task]
-		if len(inbox) == 0 || inbox[len(inbox)-1] != seq {
-			rs.inboxes[task] = append(inbox, seq)
-		}
+// Direct notes follow the task across retries. Board notices belong only to
+// the target attempt. Both indexes store ordered event sequences on write and replay.
+type inboxIndex[K comparable] map[K][]uint64
+
+func (idx inboxIndex[K]) add(id K, seq uint64) {
+	seqs := idx[id]
+	if len(seqs) == 0 || seqs[len(seqs)-1] != seq {
+		idx[id] = append(seqs, seq)
 	}
-	for _, to := range m.Recipients {
-		if !model.IsLeadActor(to) {
-			add(model.TaskID(to))
-		}
+}
+
+func (idx inboxIndex[K]) after(id K, confirmed uint64) []uint64 {
+	seqs := idx[id]
+	if len(seqs) == 0 || seqs[len(seqs)-1] <= confirmed {
+		return nil
 	}
-	for _, id := range m.NotifyAttempts {
-		add(rs.run.Attempt(id).Task)
-	}
+	start := sort.Search(len(seqs), func(i int) bool { return seqs[i] > confirmed })
+	return seqs[start:]
 }
 
 // owedForAttempt returns the messages an active governing attempt should
@@ -57,28 +54,33 @@ func (rs *runState) owedForAttempt(a *model.Attempt, confirmed uint64) []model.M
 	if a.Lost != nil {
 		return nil
 	}
-	seqs := rs.inboxes[a.Task]
-	if len(seqs) == 0 || seqs[len(seqs)-1] <= confirmed {
+	direct := rs.inboxes.after(a.Task, confirmed)
+	notices := rs.boardNotices.after(a.ID, confirmed)
+	if len(direct) == 0 && len(notices) == 0 {
 		return nil
 	}
 	if g := run.Tasks[a.Task].GoverningAttempt(); g == nil || g.ID != a.ID {
 		return nil
 	}
-	start := sort.Search(len(seqs), func(i int) bool { return seqs[i] > confirmed })
-	var out []model.Message
-	for _, seq := range seqs[start:] {
+	if a.Started.IsZero() && len(notices) > 0 {
+		// Apply the startup barrier before allocating the response.
+		end, _ := slices.BinarySearch(direct, notices[0])
+		direct, notices = direct[:end], nil
+	}
+	// Merge in event order without reserving space for stale notices.
+	out := make([]model.Message, 0, len(direct))
+	for len(direct) > 0 || len(notices) > 0 {
+		var seq uint64
+		if len(notices) == 0 || len(direct) > 0 && direct[0] < notices[0] {
+			seq, direct = direct[0], direct[1:]
+		} else {
+			seq, notices = notices[0], notices[1:]
+		}
 		ev := rs.events[seq-1]
 		m := model.Message{Seq: seq, Time: ev.Time, MessagePosted: *ev.Body.(*model.MessagePosted)}
 		if m.To != model.AddrBoard {
 			out = append(out, m)
 			continue
-		}
-		if !slices.Contains(m.NotifyAttempts, a.ID) {
-			continue
-		}
-		// Barrier: wait until AttemptStarted confirms exact materialized Board.IDs.
-		if a.Started.IsZero() {
-			break
 		}
 		// Suppress if startup /inputs/_board.md already materialized this exact entry.
 		if a.Board != nil && slices.Contains(a.Board.IDs, m.ID) {

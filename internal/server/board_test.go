@@ -82,26 +82,24 @@ func TestRunBoardIsolationCapsDedupAndStats(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected 4th board post on same attempt to hit cap")
 	}
-	// Retraction does NOT consume cap.
+	// Leave the notification unacknowledged so the next poll has to check
+	// its current standing after the retraction.
+	deliveries := n.poll().Deliveries
+	if len(deliveries) != 1 || deliveries[0].Attempt != byTask["b"] || len(deliveries[0].Messages) != 1 {
+		t.Fatalf("expected a single warning for sibling b, got %+v", deliveries)
+	}
+	warning := deliveries[0].Messages[0]
+	if warning.ID != m2.ID || warning.To != "b" || warning.Kind != model.MsgNote || !strings.Contains(warning.Body, "SWARM_TEST=1") {
+		t.Fatalf("unexpected projected warning: %+v", warning)
+	}
+	// Retraction does not consume the cap.
 	if _, err := h.e.Post(run, Caller{Attempt: byTask["a"]}, api.MessageRequest{
 		To: model.AddrBoard, Kind: model.MsgRetraction, Supersedes: m2.ID,
 	}); err != nil {
 		t.Fatalf("retraction should succeed at cap: %v", err)
 	}
-
-	// Verify polling delivers the NotifyActive board warning as a targeted
-	// inbox note ONLY to sibling b, never to isolated task iso, and never leaves raw
-	// AddrBoard messages in deliveries.
-	pollResp := n.poll()
-	for _, d := range pollResp.Deliveries {
-		for _, m := range d.Messages {
-			if m.To == model.AddrBoard {
-				t.Fatalf("raw board post leaked into active inbox delivery: %+v", m)
-			}
-			if d.Attempt == byTask["iso"] && strings.Contains(m.Body, "SWARM_TEST=1") {
-				t.Fatalf("board notification leaked to isolated task: %+v", m)
-			}
-		}
+	if got := n.poll().Deliveries; len(got) != 0 {
+		t.Fatalf("retracted warning redelivered: %+v", got)
 	}
 
 	// S8: Server read-boundary isolation!

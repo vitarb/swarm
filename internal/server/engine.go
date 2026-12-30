@@ -80,7 +80,8 @@ type runState struct {
 	run             *model.Run
 	keys            map[string]uint64 // idempotency key -> seq
 	events          []model.Event
-	inboxes         map[model.TaskID][]uint64 // candidate message event sequences in delivery order
+	inboxes         inboxIndex[model.TaskID]
+	boardNotices    inboxIndex[model.AttemptID]
 	pending         map[model.TaskID]string
 	starved         map[model.AttemptID]time.Time       // Cluster.Starved for this run
 	lastProgress    map[model.AttemptID]api.Progress    // monotonic cumulative progress per active/lost attempt
@@ -210,7 +211,14 @@ func (e *Engine) restoreNodes() error {
 }
 
 func newRunState(id model.RunID, run *model.Run) *runState {
-	return &runState{id: id, run: run, keys: map[string]uint64{}, lastProgress: map[model.AttemptID]api.Progress{}, feed: &feed{}}
+	return &runState{
+		id: id, run: run,
+		keys:         map[string]uint64{},
+		inboxes:      make(inboxIndex[model.TaskID]),
+		boardNotices: make(inboxIndex[model.AttemptID]),
+		lastProgress: map[model.AttemptID]api.Progress{},
+		feed:         &feed{},
+	}
 }
 
 func (rs *runState) recordProgress(id model.AttemptID, p api.Progress) {
@@ -363,7 +371,14 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 		e.abortLiveDiffsLocked(b.Attempt, "attempt lost before live diff completed")
 		rs.closePhase(b.Attempt, ev.Time)
 	case *model.MessagePosted:
-		rs.indexInbox(ev.Seq, b)
+		for _, to := range b.Recipients {
+			if !model.IsLeadActor(to) {
+				rs.inboxes.add(model.TaskID(to), ev.Seq)
+			}
+		}
+		for _, id := range b.NotifyAttempts {
+			rs.boardNotices.add(id, ev.Seq)
+		}
 		if !e.loading && b.To == model.AddrBoard {
 			e.obs.applyRunBoardStats(rs)
 		}
