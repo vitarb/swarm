@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/authz"
 	"github.com/vitarb/swarm/internal/config"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/repo"
@@ -25,6 +26,7 @@ type Options struct {
 	LeadHarness   string         // MCP host name, including lead-only hosts. Empty infers it from the environment.
 	Config        *config.Config // nil = config.Load for Dir
 	API           *api.Client    // nil = from the config, starting the local server when needed
+	Authorize     authz.Policy   // optional local policy before applying a patch to this checkout
 	Cache         string         // snapshot stores; empty = $XDG_CACHE_HOME/<AppName>/snapshots
 	State         string         // session cursors; empty = <state dir>/sessions
 	Self          string         // the swarm binary, for starting the server; empty = os.Executable()
@@ -57,6 +59,7 @@ type Session struct {
 	cfgFixed     bool // true when Options.Config was handed in (do not reload from disk)
 	getenv       func(string) string
 	api          *api.Client
+	authorize    authz.Policy
 	cache        string
 	state        string
 	now          func() time.Time
@@ -125,7 +128,7 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	}
 	s := &Session{
 		dir: dir, now: o.Now, getenv: o.Getenv, me: model.AddrLead, hints: o.Hints,
-		version: o.Version, selfSHA: o.SelfSHA, checkStale: o.CheckStale,
+		version: o.Version, selfSHA: o.SelfSHA, checkStale: o.CheckStale, authorize: o.Authorize,
 		views: map[model.RunID]*api.RunView{}, answers: map[model.Digest]answerSummary{},
 	}
 	if a, sock, ok, err := detectAttempt(o.Getenv, o.API != nil); err != nil {

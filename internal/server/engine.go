@@ -6,6 +6,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 // sandbox; Member+ClientID binds an external participant call to a joined
 // member on the run.
 type Caller struct {
+	Context  context.Context
 	Attempt  model.AttemptID
 	Member   string
 	ClientID string
@@ -68,6 +70,10 @@ type Engine struct {
 	skippedArtifacts []model.Digest
 	skippedCommits   []model.GitHash
 	pruneBlocked     bool
+
+	dispatch map[model.AttemptID]*dispatchCheck
+	authCtx  context.Context
+	stopAuth context.CancelFunc
 
 	feeds feeds
 	quit  chan struct{}
@@ -156,6 +162,10 @@ func New(st Store, cfg Config, now func() time.Time) (*Engine, error) {
 	if err := e.restoreAlertAcks(); err != nil {
 		return nil, err
 	}
+	if cfg.Authorize != nil {
+		e.dispatch = make(map[model.AttemptID]*dispatchCheck)
+	}
+	e.authCtx, e.stopAuth = context.WithCancel(context.Background())
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.commit() // loading marked every run dirty, so this publishes them all
@@ -393,6 +403,7 @@ func (e *Engine) index(rs *runState, ev model.Event) {
 // changed, wake nodes whose desired state may have changed.
 func (e *Engine) commit() {
 	e.pruneExpiredLeasesLocked(e.now())
+	e.settleDispatch()
 	e.settle()
 	now := e.now()
 	e.syncNodeLiveness(now)
@@ -585,5 +596,15 @@ func (e *Engine) Tick() {
 
 // Shutdown wakes every waiter; long-polls return what they have.
 func (e *Engine) Shutdown() {
-	e.once.Do(func() { close(e.quit) })
+	e.once.Do(func() {
+		e.stopAuth()
+		// A dispatch callback could already be committing a refusal. Let
+		// it finish before the owner closes the event store.
+		if e.cfg.Authorize != nil {
+			e.mu.Lock()
+			clear(e.dispatch)
+			e.mu.Unlock()
+		}
+		close(e.quit)
+	})
 }

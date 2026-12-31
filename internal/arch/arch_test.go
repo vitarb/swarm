@@ -29,7 +29,7 @@ var rules = []struct {
 }{
 	{pkgs: []string{"model"}, deny: []string{anything}, stdOnly: true},
 	{pkgs: []string{"stream", "scrub"}, deny: []string{anything}},
-	{pkgs: []string{"api", "config", "store"}, deny: []string{"server", "node", "inference", "runtime", "repo", "harness", "stream", "scrub", "client", "mcp", "ui", "tui", "install"}},
+	{pkgs: []string{"api", "authz", "config", "store"}, deny: []string{"server", "node", "inference", "runtime", "repo", "harness", "stream", "scrub", "client", "mcp", "ui", "tui", "install"}},
 	{pkgs: []string{"harness", "stream"}, deny: []string{"server", "node", "store", "api", "client", "mcp", "runtime", "repo", "config"}},
 	{pkgs: []string{"node", "inference", "runtime", "repo", "scrub"}, deny: []string{"server", "store"}},
 	{pkgs: []string{"server"}, deny: []string{"node", "inference", "runtime"}},

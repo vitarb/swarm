@@ -5,12 +5,16 @@ import (
 	"time"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/authz"
 	"github.com/vitarb/swarm/internal/model"
 )
 
 // Config is what the server's owner may change. Zero durations take the
 // defaults in limits.go.
 type Config struct {
+	// Authorize checks task mutations and resolved worker assignments. Nil disables it.
+	Authorize authz.Policy
+
 	PollWait      time.Duration
 	Lease         time.Duration
 	PlacedTimeout time.Duration

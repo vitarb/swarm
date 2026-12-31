@@ -325,7 +325,10 @@ func (e *Engine) desired(n *NodeState) api.PollResponse {
 		for _, tid := range rs.run.Order {
 			for _, a := range rs.run.Tasks[tid].Attempts {
 				if offered(n, a) && !MustStop(rs.run, a) {
-					resp.Assignments = append(resp.Assignments, assignment(rs.run, a))
+					asg := assignment(rs.run, a)
+					if e.cfg.Authorize == nil || e.permitDispatch(a, &asg) {
+						resp.Assignments = append(resp.Assignments, asg)
+					}
 				}
 			}
 		}

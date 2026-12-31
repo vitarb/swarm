@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/authz"
 	"github.com/vitarb/swarm/internal/model"
 )
 
@@ -486,19 +487,16 @@ func (e *Engine) UpdateTask(run model.RunID, c Caller, task model.TaskID, req ap
 	if why := e.unrunnable(rs.run, &spec); why != "" {
 		return 0, invalidf("%s", why)
 	}
-	if retirePending != "" {
-		evs := []model.Event{
-			{Actor: rc.actor(), Body: &model.AttemptFinished{Attempt: retirePending, Outcome: model.OutcomeStopped}},
-			{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec, DefaultReason: reason}},
-		}
-		seq, err := e.appendBatch(rs, evs)
-		if err != nil {
-			return 0, apiError(err)
-		}
-		e.commit()
-		return seq, nil
+	action := authz.Action{Operation: authz.Update, Attempt: retirePending}
+	if t.Spec.Hold && !spec.Hold {
+		action.Operation = authz.Release
 	}
-	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec, DefaultReason: reason}})
+	var evs []model.Event
+	if retirePending != "" {
+		evs = append(evs, model.Event{Actor: rc.actor(), Body: &model.AttemptFinished{Attempt: retirePending, Outcome: model.OutcomeStopped}})
+	}
+	evs = append(evs, model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec, DefaultReason: reason}})
+	return e.writeMutation(rs, c, spec, action, evs...)
 }
 
 func (e *Engine) applyUpdateSpec(run *model.Run, caller model.TaskID, t *model.Task, req api.UpdateTaskRequest) (model.TaskSpec, error) {
@@ -917,9 +915,10 @@ func (e *Engine) AcceptTask(run model.RunID, c Caller, task model.TaskID, req ap
 	if err := rs.run.CheckAcceptance(t); err != nil {
 		return 0, apiError(err)
 	}
-	return e.write(rs, model.Event{Actor: rc.actor(), Body: &model.TaskAccepted{
+	ev := model.Event{Actor: rc.actor(), Body: &model.TaskAccepted{
 		Task: task, Attempt: req.Attempt, Reason: req.Reason,
-	}})
+	}}
+	return e.writeMutation(rs, c, t.Spec, authz.Action{Operation: authz.Accept, Attempt: req.Attempt}, ev)
 }
 
 // Retry creates a new attempt of a task that is not done, not cancelled, not
@@ -946,6 +945,8 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 	if !ok {
 		return 0, conflict("task %s is blocked on %v", task, t.BlockedOn)
 	}
+	var evs []model.Event
+	spec, rev := t.Spec, t.SpecRev
 	if req.HasOverrides() {
 		if t.Spec.Kind != model.KindAgent {
 			return 0, invalidf("spec overrides are only valid on agent tasks")
@@ -953,7 +954,7 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 		if req.ExpectedRev != t.SpecRev {
 			return 0, conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, req.ExpectedRev)
 		}
-		spec, err := applyRoleHarnessOverrides(rs.run, t.Spec, specOverrides{
+		spec, err = applyRoleHarnessOverrides(rs.run, t.Spec, specOverrides{
 			Title:        req.Title,
 			Role:         req.Role,
 			Harness:      req.Harness,
@@ -975,8 +976,6 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 		if why := e.unrunnable(rs.run, &spec); why != "" {
 			return 0, invalidf("%s", why)
 		}
-		var evs []model.Event
-		newRev := rs.run.Seq + 1
 		// An unplaced pending attempt (e.g. waiting on an offline model or
 		// missing node label) can be cleanly retired and re-targeted in one
 		// atomic batch without cancelling the task or its downstream DAG.
@@ -990,30 +989,18 @@ func (e *Engine) Retry(run model.RunID, c Caller, task model.TaskID, req api.Ret
 				Actor: rc.actor(),
 				Body:  &model.AttemptFinished{Attempt: cur.ID, Outcome: model.OutcomeStopped},
 			})
-			newRev = rs.run.Seq + 2
 		}
-		evs = append(evs,
-			model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec, DefaultReason: reason}},
-			model.Event{Actor: rc.actor(), Body: &model.AttemptCreated{
-				Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
-				Cause: model.CauseManual, SpecRev: newRev, From: from, Ref: ref, OptionalRef: opt,
-			}},
-		)
-		seq, err := e.appendBatch(rs, evs)
-		if err != nil {
-			return 0, apiError(err)
-		}
-		e.commit()
-		return seq, nil
-	}
-	if req.ExpectedRev != 0 && req.ExpectedRev != t.SpecRev {
+		evs = append(evs, model.Event{Actor: rc.actor(), Body: &model.TaskUpdated{Task: task, Spec: spec, DefaultReason: reason}})
+		rev = rs.run.Seq + uint64(len(evs))
+	} else if req.ExpectedRev != 0 && req.ExpectedRev != t.SpecRev {
 		return 0, conflict("task %s is at spec_rev %d, not %d; refresh and retry", task, t.SpecRev, req.ExpectedRev)
 	}
 	body := &model.AttemptCreated{
 		Task: task, Attempt: attemptID(rs.id, attemptCount(rs.run)+1),
-		Cause: model.CauseManual, SpecRev: t.SpecRev, From: from, Ref: ref, OptionalRef: opt,
+		Cause: model.CauseManual, SpecRev: rev, From: from, Ref: ref, OptionalRef: opt,
 	}
-	return e.write(rs, model.Event{Actor: rc.actor(), Body: body})
+	evs = append(evs, model.Event{Actor: rc.actor(), Body: body})
+	return e.writeMutation(rs, c, spec, authz.Action{Operation: authz.Retry, Attempt: body.Attempt}, evs...)
 }
 
 const (

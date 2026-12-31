@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vitarb/swarm/internal/api"
+	"github.com/vitarb/swarm/internal/authz"
 	"github.com/vitarb/swarm/internal/model"
 	"github.com/vitarb/swarm/internal/repo"
 )
@@ -154,6 +155,49 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 		return nil, fmt.Errorf("the result of %s does not match its recorded patch, so it was not applied: %w", r.ID, err)
 	}
 
+	// Ask once per verified patch, outside the checkout lock. Rebuild the
+	// binding with fresh inputs under the lock before writing anything.
+	var approved authz.Action
+	opts := repo.ApplyOptions{DryRun: r.DryRun}
+	bind := func(f found, attempt *model.Attempt, bypassed, includes []string) (authz.Action, error) {
+		// --revs-only returns an empty string for an unborn HEAD.
+		head, err := git(ctx, s.root, "rev-parse", "--revs-only", "HEAD")
+		if err != nil {
+			return authz.Action{}, err
+		}
+		run := f.view.Run
+		rev := op.joinedRev // a lazy join can postdate the initial run view
+		if m := run.Members[op.memberID]; m.Active() {
+			rev = m.Rev
+		}
+		return authz.Bind(authz.Action{
+			Operation: authz.Apply, Run: run.ID, Task: f.task.Spec.ID,
+			Attempt: attempt.ID, Patch: attempt.Result.Patch.Digest, Force: r.Force,
+		}, []any{
+			run.Spec.RepoKey, run.EffectiveBase(f.task), f.task.Spec, f.task.SpecRev, f.task.State,
+			attempt.Result.Patch, bypassed, includes, s.checkoutID, head, opts.Expected.InputTree, opts.Expected.Tree,
+			op.memberID, op.clientID, rev,
+		})
+	}
+	authorize := s.authorize != nil && !r.DryRun
+	if authorize {
+		err = s.withCheckoutLock(ctx, func() error {
+			plan, err := st.Apply(ctx, s.root, patchBase, patch.Commit, repo.ApplyOptions{DryRun: true})
+			if err != nil {
+				return err
+			}
+			opts.Expected = &plan
+			approved, err = bind(f, deciding, bypassedChecks, ag.Includes)
+			return err
+		})
+		if err != nil {
+			return nil, s.applyError(err, f.view.Run.ID, r.ID, patch.Digest)
+		}
+		if err := s.authorize.Check(ctx, approved); err != nil {
+			return nil, err
+		}
+	}
+
 	// Hold the canonical per-worktree checkout lock around the final protocol,
 	// membership, applicability, disk apply and HEAD read. Release it before
 	// any retried receipt call. When a dry-run batch already holds the lock,
@@ -206,6 +250,15 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 			return fmt.Errorf("%s changed concurrently (deciding attempt is now %s, sha %s); inspect with %s and re-apply",
 				r.ID, freshDeciding.ID, shortSHA, s.hints.inspect(r.ID, ViewDiff))
 		}
+		if authorize {
+			current, err := bind(freshFound, freshDeciding, freshBypassed, freshAg.Includes)
+			if err != nil {
+				return err
+			}
+			if current != approved {
+				return fmt.Errorf("apply inputs for %s changed during authorization; review and re-apply", r.ID)
+			}
+		}
 		deciding, patch, bypassedChecks, ag = freshDeciding, freshPatch, freshBypassed, freshAg
 
 		if preview != nil {
@@ -233,7 +286,7 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 		}
 
 		var applyErr error
-		applied, applyErr = st.Apply(ctx, s.root, patchBase, patch.Commit, repo.ApplyOptions{DryRun: r.DryRun})
+		applied, applyErr = st.Apply(ctx, s.root, patchBase, patch.Commit, opts)
 		if applyErr != nil {
 			return applyErr
 		}
@@ -247,22 +300,8 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 	} else {
 		err = s.withCheckoutLock(ctx, runLocked)
 	}
-	var ce *repo.ConflictError
-	if errors.As(err, &ce) {
-		return nil, &ConflictError{ID: r.ID, Paths: ce.Paths, byHand: s.hints.byHand(r.ID)}
-	}
-	var pwe *repo.PartialWriteError
-	if errors.As(err, &pwe) {
-		return nil, &PartialApplyError{
-			Run:   string(f.view.Run.ID),
-			Task:  r.ID,
-			SHA:   string(patch.Digest),
-			Paths: slices.Clone(pwe.Paths),
-			Cause: pwe,
-		}
-	}
 	if err != nil {
-		return nil, err
+		return nil, s.applyError(err, f.view.Run.ID, r.ID, patch.Digest)
 	}
 	res := &ApplyResult{
 		SHA:            string(patch.Digest),
@@ -304,6 +343,24 @@ func (s *Session) applyOne(ctx context.Context, r ApplyRequest, preview *batchPr
 		}
 	}
 	return res, nil
+}
+
+func (s *Session) applyError(err error, run model.RunID, id string, sha model.Digest) error {
+	var ce *repo.ConflictError
+	if errors.As(err, &ce) {
+		return &ConflictError{ID: id, Paths: ce.Paths, byHand: s.hints.byHand(id)}
+	}
+	var pwe *repo.PartialWriteError
+	if errors.As(err, &pwe) {
+		return &PartialApplyError{
+			Run:   string(run),
+			Task:  id,
+			SHA:   string(sha),
+			Paths: slices.Clone(pwe.Paths),
+			Cause: pwe,
+		}
+	}
+	return err
 }
 
 func (s *Session) applyRequiresMembership(run model.RunID) error {

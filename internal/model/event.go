@@ -286,6 +286,7 @@ var AllOutcomes = []Outcome{
 // and why; Error.Message is for people.
 const (
 	// Assigned by the server.
+	FailAuthorization = "authorization" // no permission to dispatch this assignment
 	FailUnschedulable = "unschedulable" // no node could take the task before the pending timeout
 	FailLost          = "lost"          // its node went away and no replacement was left
 

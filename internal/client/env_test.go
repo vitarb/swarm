@@ -17,6 +17,7 @@ import (
 	"github.com/vitarb/swarm/internal/node"
 	"github.com/vitarb/swarm/internal/repo"
 	"github.com/vitarb/swarm/internal/runtime"
+	"github.com/vitarb/swarm/internal/server"
 	"github.com/vitarb/swarm/internal/server/httpapi"
 )
 
@@ -35,6 +36,7 @@ type testEnv struct {
 	home    string // HOME and XDG dirs the session sees
 	repo    string // the Lead's checkout
 
+	engine server.Config
 	srv    *httpapi.Server
 	cancel context.CancelFunc
 	served chan struct{}
@@ -66,7 +68,7 @@ func newEnv(t *testing.T, files map[string]string) *testEnv {
 
 func (e *testEnv) startServer() {
 	e.t.Helper()
-	srv, err := httpapi.Open(e.ctx, httpapi.Options{Dir: e.dir, Objects: e.objects, Token: testToken, Version: "test"})
+	srv, err := httpapi.Open(e.ctx, httpapi.Options{Dir: e.dir, Objects: e.objects, Token: testToken, Version: "test", Engine: e.engine})
 	if err != nil {
 		e.t.Fatal(err)
 	}

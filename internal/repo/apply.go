@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"os"
 
 	"github.com/vitarb/swarm/internal/model"
@@ -9,14 +10,16 @@ import (
 
 // ApplyOptions controls Apply.
 type ApplyOptions struct {
-	DryRun bool // plan and report, write nothing
+	DryRun   bool     // plan and report, write nothing
+	Expected *Applied // if set, require both checkout trees to match this preview
 }
 
 // Applied describes an Apply.
 type Applied struct {
-	Paths []string      // changed, added or deleted, sorted
-	Tree  model.GitHash // tree of the checkout after the apply, as SnapshotCheckout would see it
-	Exact bool          // Tree equals the result's tree, including after earlier applies
+	Paths     []string      // changed, added or deleted, sorted
+	InputTree model.GitHash // checkout tree before the apply (unset for Pull)
+	Tree      model.GitHash // tree of the checkout after the apply, as SnapshotCheckout would see it
+	Exact     bool          // Tree equals the result's tree, including after earlier applies
 }
 
 // Apply merges a result into the user's checkout: the checkout as it is now
@@ -44,6 +47,10 @@ func (s *Store) Apply(ctx context.Context, checkout string, base, result model.G
 		return Applied{}, err
 	}
 	a := plan.applied()
+	a.InputTree = ours.Tree
+	if want := opts.Expected; want != nil && (a.InputTree != want.InputTree || a.Tree != want.Tree) {
+		return Applied{}, errors.New("checkout changed since the patch preview; review and re-apply")
+	}
 	if opts.DryRun {
 		return a, nil
 	}
@@ -97,6 +104,8 @@ func (p *ApplyPreview) Apply(ctx context.Context, base, result model.GitHash) (A
 			return Applied{}, err
 		}
 	}
+	a := plan.applied()
+	a.InputTree = p.tree
 	p.tree = plan.merged
-	return plan.applied(), nil
+	return a, nil
 }

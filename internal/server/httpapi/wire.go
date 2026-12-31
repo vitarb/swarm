@@ -73,6 +73,7 @@ func invalid(format string, args ...any) *api.Error {
 // caller is who makes the call: an attempt, a named member, or the legacy Lead.
 func caller(r *http.Request) server.Caller {
 	return server.Caller{
+		Context:  r.Context(),
 		Attempt:  model.AttemptID(r.Header.Get(api.HeaderAttempt)),
 		Member:   r.Header.Get(api.HeaderMember),
 		ClientID: r.Header.Get(api.HeaderClient),
