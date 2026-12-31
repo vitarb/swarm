@@ -34,6 +34,24 @@ go test ./internal/ui -run ^TestProjectGolden$ -update
 
 Keep `internal/model/testdata/preview.jsonl` fixed. It exercises replay of a previously written log. For incompatible event semantics or layouts, bump `formatVersion` in `internal/store/bolt.go`, replace the fixture deliberately and update the [upgrade notes](docs/operations.md#upgrades-and-recovery).
 
+### Verifying a maintainer push
+
+Before a direct fast-forward to `master`, run `make check` and verify the
+candidate on the GitHub runner. Push your worktree branch and dispatch the
+same CI workflow that runs on `master`.
+
+```sh
+branch=$(git branch --show-current)
+git push origin "HEAD:refs/heads/$branch"
+gh workflow run ci.yml --ref "$branch"
+gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)"
+```
+
+Wait for that run with `gh run watch RUN_ID --exit-status`. Verify the
+`check` job passed on the commit you intend to publish. A rebase or merge
+changes the commit and requires a new check. After pushing, verify the
+`master` run too. Keep the candidate branch until the push succeeds.
+
 ## Testing the monitors at scale
 
 The fixtures use generated work and loopback HTTP. They require no harness login or provider calls. The browser tests need Chromium or Google Chrome on `PATH` and Playwright in Python 3. Check verbose output for skips.
