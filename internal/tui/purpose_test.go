@@ -69,6 +69,23 @@ func TestPurposeAndProgress(t *testing.T) {
 	}
 }
 
+func TestLiveTitlesRemainScrubbableAcrossRedraws(t *testing.T) {
+	p := briefRun().Page
+	p.Agents[1].Title = "Review  /tmp/demo/one.go"
+	p.Agents[2].Title = "Review\n/tmp/other/one.go"
+	stats := summarizeRun(p)
+	for _, scrub := range []bool{true, false, true} {
+		got := currentWork(p, stats, p.Run.Title, NewScrubber(scrub), 120)
+		want := "Review /tmp/demo/one.go · Review /tmp/other/one.go"
+		if scrub {
+			want = "Review one.go +1"
+		}
+		if got != want {
+			t.Fatalf("scrub=%v: got %q, want %q", scrub, got, want)
+		}
+	}
+}
+
 func TestPickerLivePreview(t *testing.T) {
 	s := briefRun()
 	p := s.Page

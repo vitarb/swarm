@@ -412,7 +412,7 @@ func renderTopBar(s Snapshot, opts Options, sc Scrubber, w int, stats runStats, 
 	if len(p.Run.Members) > 1 {
 		add(paint(ansiCyan, quantity(len(p.Run.Members), "member")))
 	}
-	live, other := stats.live, stats.unsettled-stats.live
+	live, other := len(stats.liveTitles), stats.unsettled-len(stats.liveTitles)
 	unsettled, failed, checks := stats.unsettled, stats.failed, stats.checks
 	switch {
 	case p.Run.Fault != "":

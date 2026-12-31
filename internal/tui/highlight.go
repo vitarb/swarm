@@ -263,9 +263,18 @@ func wrapLine(line string, w int, words bool) iter.Seq2[int, string] {
 }
 
 func wrapProse(s string, w int) []string {
+	return wrapProseFit(s, w, 0)
+}
+
+// wrapProseFit stops as soon as the text would exceed a positive row budget.
+// A tile that cannot fit the whole message shows a single truncated line.
+func wrapProseFit(s string, w, rows int) []string {
 	var lines []string
 	for raw := range strings.SplitSeq(s, "\n") {
 		for _, line := range wrapLine(sanitizeLine(raw), w, true) {
+			if rows > 0 && len(lines) == rows {
+				return nil
+			}
 			lines = append(lines, line)
 		}
 	}

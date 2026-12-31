@@ -261,8 +261,8 @@ func renderActivityLines(r ui.Row, st *AgentStream, sc Scrubber, w, h int) []str
 	for i, e := range entries {
 		width := w - visibleLen(e.lead) - 1
 		if i > 0 && spare > 0 && width > 8 && visibleLen(e.text) > width {
-			parts := wrapProse(e.text, width)
-			if extra := len(parts) - 1; extra <= spare && extra <= 4 {
+			parts := wrapProseFit(e.text, width, min(spare, 4)+1)
+			if extra := len(parts) - 1; extra >= 0 {
 				indent := strings.Repeat(" ", visibleLen(e.lead))
 				for j := extra; j > 0; j-- {
 					out = append(out, indent+paint(e.detail, parts[j]))

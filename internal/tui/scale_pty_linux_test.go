@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,7 +46,8 @@ func TestScalePTY(t *testing.T) {
 	})
 	var mu sync.Mutex
 	var frames, logs int
-	var waiting atomic.Bool
+	markWaiting := make(chan struct{})
+	var waiting bool
 	requests := func() (int, int) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -61,11 +61,23 @@ func TestScalePTY(t *testing.T) {
 		v := *view
 		v.Version = after + 1
 		v.Live = maps.Clone(view.Live)
+		mu.Lock()
+		select {
+		case <-markWaiting:
+			waiting = true
+		default:
+		}
+		waitingNow := waiting
+		mu.Unlock()
+		action := "initial"
+		if after > 0 {
+			action = fmt.Sprintf("refresh-%d", v.Version)
+		}
 		for _, task := range view.Run.Order[:12] {
 			id := view.Run.Tasks[task].Current().ID
 			l := v.Live[id]
-			l.Waiting = task == "agent-0007" && waiting.Load()
-			l.Progress.LastAction = fmt.Sprintf("revision-%d", v.Version)
+			l.Waiting = task == "agent-0007" && waitingNow
+			l.Progress.LastAction = action
 			v.Live[id] = l
 		}
 		if json.NewEncoder(w).Encode(v) == nil {
@@ -118,7 +130,7 @@ func TestScalePTY(t *testing.T) {
 
 	// Match output from the PTY, including writes split across reads. Time each key until
 	// the last tile on the new page appears.
-	expect := func(key string, want string) time.Duration {
+	expect := func(key string, want ...string) time.Duration {
 		t.Helper()
 		start := time.Now()
 		if _, err := master.WriteString(key); err != nil {
@@ -129,16 +141,29 @@ func TestScalePTY(t *testing.T) {
 		}
 		var b bytes.Buffer
 		var buf [8192]byte
-		for !bytes.Contains(b.Bytes(), []byte(want)) {
-			n, err := master.Read(buf[:])
-			if err != nil {
-				t.Fatalf("key %q waiting for %q: %v, terminal tail %q", key, want, err, b.Bytes()[max(0, b.Len()-256):])
+		for _, marker := range want {
+			for !bytes.Contains(b.Bytes(), []byte(marker)) {
+				n, err := master.Read(buf[:])
+				if err != nil {
+					frames, logs := requests()
+					t.Fatalf("key %q waiting for %q: %v (frames=%d, log reads=%d), terminal tail %q",
+						key, marker, err, frames, logs, b.Bytes()[max(0, b.Len()-256):])
+				}
+				b.Write(buf[:n])
 			}
-			b.Write(buf[:n])
 		}
 		return time.Since(start)
 	}
-	expect("", "revision-2")
+	// Wait for the actual log tails before checking the subscription set.
+	// Log readers and the run watch advance independently.
+	var tails []string
+	for _, task := range view.Run.Order[:6] {
+		tails = append(tails, "tail-"+string(view.Run.Tasks[task].Current().ID))
+	}
+	expect("", tails...)
+	// A busy terminal can coalesce revisions. Require a rendered response
+	// to a nonzero cursor, without depending on one particular revision.
+	expect("", "refresh-")
 	mu.Lock()
 	firstPage := maps.Clone(reads)
 	mu.Unlock()
@@ -186,7 +211,13 @@ func TestScalePTY(t *testing.T) {
 	expect("\x1b[6~", "agent-0012")
 	// Worker 7, selected on page two, stops executing. Worker 13 should
 	// fill the free slot without sending the operator back to page one.
-	waiting.Store(true)
+	// Publish the change at a poll boundary. A response already in flight
+	// still contains worker 7 and cannot show the replacement.
+	select {
+	case markWaiting <- struct{}{}:
+	case <-time.After(8 * time.Second):
+		t.Fatal("monitor did not request another run update")
+	}
 	expect("", "agent-0013")
 	// End must switch subscriptions and render the final attempt's log.
 	last := view.Run.Tasks[view.Run.Order[count-1]].Current()

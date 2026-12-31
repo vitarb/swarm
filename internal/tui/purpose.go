@@ -10,7 +10,9 @@ import (
 )
 
 type runStats struct {
-	live, unsettled, failed, checks                               int
+	liveTitles                                                    []string
+	livePhase                                                     string
+	unsettled, failed, checks                                     int
 	waiting, checking, queued, gates, blocked, lost, reconnecting int
 }
 
@@ -43,7 +45,11 @@ func summarizeRun(p *ui.Page) runStats {
 			stats.unsettled++
 			switch {
 			case r.IsExecuting():
-				stats.live++
+				// The page is immutable across key presses and log redraws.
+				stats.liveTitles = append(stats.liveTitles, strings.Join(strings.Fields(r.Title), " "))
+				if r.Activity != nil {
+					stats.livePhase = r.Activity.Phase
+				}
 			case r.State == string(model.StateDone):
 				var hasActive, hasLost, hasReconnecting, hasPending bool
 				for _, c := range r.Checks {
@@ -137,23 +143,52 @@ func shortPhrase(text string, w int) string {
 // currentWork follows what is executing in tree order, independently of
 // keyboard focus. Avoid repeating the run title as its own progress.
 func currentWork(p *ui.Page, stats runStats, goal string, sc Scrubber, w int) string {
-	var titles []string
-	var check, why, phase string
-	var done, applied, passed, reports int
-	var failedCheck bool
-	remaining := stats.live
-	for _, r := range p.Agents {
-		if r.IsExecuting() {
-			title := strings.Join(strings.Fields(sc.Text(r.Title)), " ")
-			if title != "" && strings.EqualFold(title, goal) && remaining == stats.live {
-				remaining--
-			} else if title != "" && !strings.EqualFold(title, goal) && len(titles) < 2 && (len(titles) == 0 || titles[0] != title) {
+	if len(stats.liveTitles) > 0 {
+		var titles []string
+		remaining := len(stats.liveTitles)
+		for _, title := range stats.liveTitles {
+			title = sc.Text(title)
+			if title == "" {
+				continue
+			}
+			if strings.EqualFold(title, goal) {
+				if remaining == len(stats.liveTitles) {
+					remaining--
+				}
+			} else if len(titles) < 2 && (len(titles) == 0 || titles[0] != title) {
 				titles = append(titles, title)
 			}
-			if r.Activity != nil {
-				phase = r.Activity.Phase
+		}
+		if len(titles) > 0 {
+			text := titles[0]
+			n := remaining - 1
+			if len(titles) > 1 && visibleLen(text)+visibleLen(titles[1])+3 <= w-4 {
+				text += " · " + titles[1]
+				n--
+			}
+			if n > 0 {
+				more := fmt.Sprintf(" +%d", n)
+				return shortPhrase(text, w-len(more)) + more
+			}
+			return text
+		}
+		if len(stats.liveTitles) == 1 {
+			switch stats.livePhase {
+			case "preparing":
+				return "Preparing the workspace"
+			case "thinking":
+				return "Thinking"
+			case "writing":
+				return "Writing"
 			}
 		}
+		return fmt.Sprintf("%d running", len(stats.liveTitles))
+	}
+
+	var check, why string
+	var done, applied, passed, reports int
+	var failedCheck bool
+	for _, r := range p.Agents {
 		if !r.Settled && why == "" {
 			why = sc.Text(r.Why)
 		}
@@ -178,32 +213,6 @@ func currentWork(p *ui.Page, stats runStats, goal string, sc Scrubber, w int) st
 				passed++
 			}
 		}
-	}
-	if stats.live > 0 {
-		if len(titles) > 0 {
-			text := titles[0]
-			n := remaining - 1
-			if len(titles) > 1 && visibleLen(text)+visibleLen(titles[1])+3 <= w-4 {
-				text += " · " + titles[1]
-				n--
-			}
-			if n > 0 {
-				more := fmt.Sprintf(" +%d", n)
-				return shortPhrase(text, w-len(more)) + more
-			}
-			return text
-		}
-		if stats.live == 1 {
-			switch phase {
-			case "preparing":
-				return "Preparing the workspace"
-			case "thinking":
-				return "Thinking"
-			case "writing":
-				return "Writing"
-			}
-		}
-		return fmt.Sprintf("%d running", stats.live)
 	}
 	switch {
 	case p.Run.Fault != "":
@@ -242,7 +251,7 @@ func progressWithAttention(s Snapshot, sc Scrubber, stats runStats, goal string,
 	if len(items) > 1 {
 		room = w - 65
 	}
-	if stats.live > 0 && items[0].Kind == ui.AttnUnapplied && room >= 20 {
+	if len(stats.liveTitles) > 0 && items[0].Kind == ui.AttnUnapplied && room >= 20 {
 		text := currentWork(s.Page, stats, goal, sc, room)
 		left := " " + paint(ansiCyan, shortPhrase(text, room)) + paint(ansiMuted, "  · ")
 		return left + attentionLine(s, sc, w-visibleLen(left))
@@ -293,7 +302,7 @@ func pickerStatus(r api.RunSummary, p *ui.Page, stats runStats) (string, string)
 	attention, busy := r.AttentionKind, priority >= api.RunQueued
 	live := r.ExecutingAgents()
 	if p != nil {
-		attention, busy, live = "", stats.unsettled > 0, stats.live
+		attention, busy, live = "", stats.unsettled > 0, len(stats.liveTitles)
 		if len(p.Attention) > 0 {
 			attention = p.Attention[0].Kind
 		}

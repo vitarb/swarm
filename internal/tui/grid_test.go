@@ -234,3 +234,21 @@ func TestActivityWrapsInSpareRows(t *testing.T) {
 		t.Error("compact activity must preserve the most recent events")
 	}
 }
+
+func TestActivityFitsWholeMessageOrTruncates(t *testing.T) {
+	row := gridSnapshot(1).Page.Agents[0]
+	for _, tc := range []struct {
+		text  string
+		lines int
+	}{
+		{"one\ntwo\nthree\nfour\nfive", 6},
+		{"one\ntwo\nthree\nfour\nfive\nsix", 2},
+		{"one " + strings.Repeat("界", 4096), 2},
+	} {
+		st := &AgentStream{Events: []api.LogEvent{{Kind: "message", Summary: tc.text}}}
+		lines := renderActivityLines(row, st, Scrubber{}, 18, 10)
+		if len(lines) != tc.lines || !strings.Contains(lines[0], "one") || !strings.Contains(lines[len(lines)-1], row.Activity.Doing) {
+			t.Fatalf("wanted %d rows with current activity last, got %q", tc.lines, lines)
+		}
+	}
+}
